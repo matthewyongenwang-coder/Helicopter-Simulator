@@ -47,22 +47,28 @@ try {
   await page.waitForFunction(() => window.__game && window.__game.ready, null, { timeout: 90000 });
   check(true, 'game loads and first terrain is ready', `${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
-  // Spawn menu: every aircraft is listed with its specs, selecting one shows its model, Fly starts the flight.
+  // Spawn menu: pages for deploy and the hangar, hover details, selecting an aircraft shows its model, Fly starts the flight.
   if (args.menu !== '0') {
     await page.waitForSelector('#menu.open');
-    const rows = await page.$$eval('#menu [aria-label="Aircraft"] .row', (r) => r.map((n) => n.textContent));
-    check(rows.length === 7, 'menu lists all seven aircraft', rows.join(' | '));
-    const table = await page.$eval('#menu .specs table', (t) => ({ rows: t.querySelectorAll('tbody tr').length, cols: t.querySelectorAll('thead th').length }));
-    check(table.rows >= 12 && table.cols === 8, 'spec table compares all seven', `${table.rows} rows x ${table.cols - 1} aircraft`);
+    const cards = await page.$$eval('#menu [aria-label="Aircraft"] .card', (r) => r.map((n) => n.textContent));
+    check(cards.length === 7, 'hangar lists all seven aircraft', cards.join(' | '));
     const pads = await page.$$eval('#menu [aria-label="Start location"] .row', (r) => r.map((n) => n.textContent));
-    check(pads.length >= 3 && pads.some((p) => p.includes('Free flight')), 'menu offers helipads and free flight', `${pads.length} choices`);
-    const seedShown = await page.$eval('#menu .seed input', (i) => i.value);
-    check(/^[2-9A-Z]{4}-[2-9A-Z]{3}$/.test(seedShown), 'seed is shown on screen', seedShown);
+    check(pads.length >= 3 && pads.some((p) => p.includes('Free flight')), 'deploy page offers helipads and free flight', `${pads.length} choices`);
+    const seedShown = await page.$eval('#menu input[aria-label="World seed"]',(i) => i.value);
+    check(/^[2-9A-Z]{4}-[2-9A-Z]{3}$/.test(seedShown), 'seed is shown in settings', seedShown);
     await page.waitForTimeout(600);
     await page.screenshot({ path: join(out, 'menu.png') });
-    const count = (await page.$$('#menu [aria-label="Aircraft"] .row')).length;
+    await page.click('#menu #tab-hangar');
+    // Pointing at an aircraft shows its details (armament included) beside the cards.
+    const card = (i) => page.$$('#menu [aria-label="Aircraft"] .card').then((c) => c[i]);
+    await (await card(4)).hover();
+    const det = await page.$eval('#menu .details', (d) => ({ name: d.querySelector('h3')?.textContent, tiles: d.querySelectorAll('.arm').length, bars: d.querySelectorAll('.bar').length }));
+    check(det.name === 'Shrike' && det.tiles === 4 && det.bars >= 5, 'hovering an aircraft shows its details', JSON.stringify(det));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(out, 'hangar.png') });
+    const count = (await page.$$('#menu [aria-label="Aircraft"] .card')).length;
     for (let i = 0; i < count; i++) {
-      await (await page.$$('#menu [aria-label="Aircraft"] .row'))[i].click();
+      await (await card(i)).click();
       await page.waitForFunction(() => window.__game.ready, null, { timeout: 60000 });
       await page.waitForTimeout(350);
       const id = await page.evaluate(() => window.__game.aircraft.id);
@@ -70,8 +76,8 @@ try {
       await page.screenshot({ path: join(out, `model_${id}.png`) });
       await page.evaluate(() => (document.getElementById('menu').style.visibility = ''));
     }
-    await (await page.$$('#menu [aria-label="Aircraft"] .row'))[2].click();
-    await page.click('#menu .btn.primary');
+    await (await card(2)).click();
+    await page.click('#menu .go .fly');
     await page.waitForFunction(() => window.__game.mode === 'fly' && window.__game.ready, null, { timeout: 60000 });
     const flying = await page.evaluate(() => ({ menu: document.getElementById('menu').classList.contains('open'), id: window.__game.aircraft.id }));
     check(!flying.menu && flying.id === 'medium', 'Fly closes the menu and starts in the chosen aircraft', JSON.stringify(flying));
