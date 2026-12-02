@@ -171,6 +171,12 @@ export interface EffectsFrame {
 
 const RAIN_BOX = 90;
 
+/** Particles owed to one aircraft's smoke and fire trail. */
+export interface TrailState {
+  smoke: number;
+  fire: number;
+}
+
 /**
  * Particle effects: rotor downwash dust and spray, engine smoke and fire when
  * damaged, an explosion when destroyed, and rain or snow around the camera.
@@ -186,8 +192,7 @@ export class Effects {
   private snowMat: THREE.PointsMaterial;
   private drops: number;
   private washAcc = 0;
-  private smokeAcc = 0;
-  private fireAcc = 0;
+  private ownTrail: TrailState = { smoke: 0, fire: 0 };
   private wasDestroyed = false;
   readonly flashLight = new THREE.PointLight(0xffa040, 0, 140, 1.6);
   private rnd = Math.random;
@@ -287,33 +292,45 @@ export class Effects {
   }
 
   private emitDamage(f: EffectsFrame): void {
-    const r = this.rnd;
     if (f.destroyed && !this.wasDestroyed) {
-      // Explosion: a fireball, a column of smoke and a flash.
-      for (let i = 0; i < 90; i++) {
-        const a = r() * Math.PI * 2, e = r() * Math.PI - Math.PI / 2, s = 4 + 14 * r();
-        this.fire.emit(f.exX, f.exY, f.exZ, Math.cos(a) * Math.cos(e) * s + f.velX * 0.3, Math.abs(Math.sin(e)) * s + 2, Math.sin(a) * Math.cos(e) * s + f.velZ * 0.3, 0.5 + 0.7 * r(), 1.5 + 1.5 * r(), 6 + 4 * r(), 1.0, 0.38 + 0.25 * r(), 0.08, 0.3, 2.2, 3);
-      }
-      for (let i = 0; i < 70; i++) {
-        const a = r() * Math.PI * 2, s = 2 + 7 * r();
-        this.soft.emit(f.exX, f.exY, f.exZ, Math.cos(a) * s, 2 + 6 * r(), Math.sin(a) * s, 4 + 4 * r(), 3, 16 + 8 * r(), 0.08, 0.075, 0.07, 0.75, 0.6, 1.5);
-      }
+      this.blowUp(f.exX, f.exY, f.exZ, f.velX, f.velZ);
       this.flashLight.intensity = 320;
     }
     this.wasDestroyed = f.destroyed;
-    // Smoke from a damaged engine; thick and black once burning.
-    const smoke = f.destroyed ? 26 : f.health < 0.6 ? 6 + 24 * (0.6 - f.health) : 0;
-    this.smokeAcc += smoke * f.dt;
-    while (this.smokeAcc >= 1) {
-      this.smokeAcc -= 1;
-      const g = f.destroyed || f.health < 0.3 ? 0.06 : 0.32;
-      this.soft.emit(f.exX + (r() - 0.5), f.exY, f.exZ + (r() - 0.5), f.velX * 0.6 + (r() - 0.5) * 1.5, f.velY * 0.6 + 1.5 + r(), f.velZ * 0.6 + (r() - 0.5) * 1.5, 3 + 3 * r(), 1.2, 9 + 6 * r(), g, g * 0.97, g * 0.94, f.destroyed ? 0.7 : 0.5, 0.35, 1.2);
+    this.trail(this.ownTrail, f.exX, f.exY, f.exZ, f.velX, f.velY, f.velZ, f.health, f.destroyed, f.dt);
+  }
+
+  /** An aircraft blowing up: a fireball and a column of smoke. */
+  blowUp(x: number, y: number, z: number, vx: number, vz: number): void {
+    const r = this.rnd;
+    for (let i = 0; i < 90; i++) {
+      const a = r() * Math.PI * 2, e = r() * Math.PI - Math.PI / 2, s = 4 + 14 * r();
+      this.fire.emit(x, y, z, Math.cos(a) * Math.cos(e) * s + vx * 0.3, Math.abs(Math.sin(e)) * s + 2, Math.sin(a) * Math.cos(e) * s + vz * 0.3, 0.5 + 0.7 * r(), 1.5 + 1.5 * r(), 6 + 4 * r(), 1.0, 0.38 + 0.25 * r(), 0.08, 0.3, 2.2, 3);
     }
-    const fire = f.destroyed ? 40 : f.health < 0.3 ? 22 : 0;
-    this.fireAcc += fire * f.dt;
-    while (this.fireAcc >= 1) {
-      this.fireAcc -= 1;
-      this.fire.emit(f.exX + (r() - 0.5) * 1.2, f.exY + (r() - 0.5) * 0.6, f.exZ + (r() - 0.5) * 1.2, f.velX * 0.8, f.velY * 0.8 + 2 + 2 * r(), f.velZ * 0.8, 0.35 + 0.35 * r(), 1.4, 0.4, 1.0, 0.42 + 0.3 * r(), 0.1, 0.55, 1.5, 4);
+    for (let i = 0; i < 70; i++) {
+      const a = r() * Math.PI * 2, s = 2 + 7 * r();
+      this.soft.emit(x, y, z, Math.cos(a) * s, 2 + 6 * r(), Math.sin(a) * s, 4 + 4 * r(), 3, 16 + 8 * r(), 0.08, 0.075, 0.07, 0.75, 0.6, 1.5);
+    }
+  }
+
+  /**
+   * Smoke from a damaged engine, thick and black once burning, and fire when
+   * it is badly hit or wrecked. `st` keeps each aircraft's emission steady.
+   */
+  trail(st: TrailState, x: number, y: number, z: number, vx: number, vy: number, vz: number, health: number, destroyed: boolean, dt: number): void {
+    const r = this.rnd;
+    const smoke = destroyed ? 26 : health < 0.6 ? 6 + 24 * (0.6 - health) : 0;
+    st.smoke += smoke * dt;
+    while (st.smoke >= 1) {
+      st.smoke -= 1;
+      const g = destroyed || health < 0.3 ? 0.06 : 0.32;
+      this.soft.emit(x + (r() - 0.5), y, z + (r() - 0.5), vx * 0.6 + (r() - 0.5) * 1.5, vy * 0.6 + 1.5 + r(), vz * 0.6 + (r() - 0.5) * 1.5, 3 + 3 * r(), 1.2, 9 + 6 * r(), g, g * 0.97, g * 0.94, destroyed ? 0.7 : 0.5, 0.35, 1.2);
+    }
+    const fire = destroyed ? 40 : health < 0.3 ? 22 : 0;
+    st.fire += fire * dt;
+    while (st.fire >= 1) {
+      st.fire -= 1;
+      this.fire.emit(x + (r() - 0.5) * 1.2, y + (r() - 0.5) * 0.6, z + (r() - 0.5) * 1.2, vx * 0.8, vy * 0.8 + 2 + 2 * r(), vz * 0.8, 0.35 + 0.35 * r(), 1.4, 0.4, 1.0, 0.42 + 0.3 * r(), 0.1, 0.55, 1.5, 4);
     }
   }
 

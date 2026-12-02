@@ -59,6 +59,11 @@ export class RemoteAircraft {
   }
 
   update(dt: number, p: RemotePose, daylight: number, time: number): void {
+    // Back from a wreck (they respawned): a fresh, unburnt airframe.
+    if (this.charred && !p.destroyed) {
+      this.dispose();
+      this.model = this.build(this.aircraftId);
+    }
     const m = this.model, d = AIRCRAFT[this.aircraftId];
     this.engine.toScene(p.x, p.y, p.z, m.root.position);
     m.root.quaternion.set(p.qx, p.qy, p.qz, p.qw);

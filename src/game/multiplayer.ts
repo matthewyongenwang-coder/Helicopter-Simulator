@@ -1,10 +1,11 @@
 import { PoseBuffer } from '../net/interp';
 import type { Incoming, NetClient } from '../net/netClient';
-import { cleanName, encodePose, Flag, INTERP_DELAY, isEvent, isPose, SEND_RATE, type GameEvent, type PeerInfo } from '../net/protocol';
+import { cleanName, encodePose, Flag, INTERP_DELAY, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
 import { PVP } from '../data/weapons';
+import type { TrailState } from '../render/effects';
 import { RemoteAircraft, type RemotePose } from '../render/remoteView';
-import { Owner, type PilotTarget } from './combat';
+import type { PilotTarget } from './combat';
 import type { Game } from './game';
 
 /**
@@ -17,6 +18,12 @@ import type { Game } from './game';
  * other aircraft and sends them; the target's game applies the damage and,
  * when it goes down, says who did it. Each game also checks its own aircraft
  * against the others for mid-air collisions.
+ *
+ * What everyone sees is shared too: every round fired (so tracers and impacts
+ * show for all), each missile's track while it flies (so a missile locked on
+ * you is marked like a SAM), blasts, and each aircraft's smoke, fire and
+ * explosion. The pilot who has been in the room longest keeps the clock and
+ * the weather, so the time of day and the sky are the same for everyone.
  */
 
 export interface Peer {
@@ -36,14 +43,25 @@ export interface Peer {
   rotorN: number;
   /** Rotor disc radius for collisions, m. */
   discR: number;
-  gunTimer: number;
   swapTimer: number;
+  /** Was wrecked as of the last pose (null before the first), to blow it up as it happens. */
+  wasDestroyed: boolean | null;
+  vx: number;
+  vy: number;
+  vz: number;
+  health: number;
+  trail: TrailState;
   /** What combat aims at and hits. */
   target: PilotTarget;
 }
 
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
 const DRAW_RANGE = 6000;
+/** Rounds and missile tracks go out this often, s. */
+const SHOT_SEND = 0.1;
+const TRACK_SEND = 0.1;
+/** The room's clock and weather go out this often, s. */
+const WEATHER_SEND = 2.5;
 
 export class Multiplayer {
   readonly peers = new Map<number, Peer>();
@@ -57,11 +75,27 @@ export class Multiplayer {
   /** Missiles locked on this aircraft by other pilots, until they should have arrived. */
   private threats: { from: number; until: number }[] = [];
   private lastHit: { id: number; at: number } | null = null;
+  private shotTimer = 0;
+  private trackTimer = 0;
+  private tracksSent = 0;
+  private weatherTimer = 0;
+  private weatherRev: number;
+  /** Wall-clock time of the last update, to catch the weather up after a hidden tab. */
+  private lastWall = performance.now();
   private wasDown = false;
   private readonly tmp = new Array<number>(10).fill(0);
   private readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true };
 
-  constructor(private game: Game, readonly client: NetClient) {}
+  constructor(private game: Game, readonly client: NetClient) {
+    game.combat.recordShots = true;
+    this.weatherRev = game.weather.revision;
+  }
+
+  /** This game keeps the room's clock and weather: nobody here has been in the room longer. */
+  get keepsWeather(): boolean {
+    for (const id of this.peers.keys()) if (id < this.client.id) return false;
+    return true;
+  }
 
   /** Pilots in the room, this one included. */
   get count(): number {
@@ -70,9 +104,16 @@ export class Multiplayer {
 
   update(dt: number): void {
     const now = performance.now() / 1000;
+    // A hidden tab draws no frames: run the clock on through the gap like everyone else's.
+    const wall = performance.now(), gap = (wall - this.lastWall) / 1000 - dt;
+    this.lastWall = wall;
+    if (gap > 1) this.game.weather.skip(gap);
     for (const m of this.client.take()) this.receive(m);
     this.forwardLocalEvents(dt);
     this.sendHits(dt);
+    this.sendShots(dt);
+    this.sendTracks(dt);
+    this.syncWeather(dt);
     this.sendPose(dt);
     this.drawPeers(dt, now - INTERP_DELAY);
     this.collide(dt);
@@ -90,6 +131,10 @@ export class Multiplayer {
   dispose(): void {
     this.client.close();
     this.clearPeers();
+    const c = this.game.combat;
+    c.recordShots = false;
+    c.firedRounds.length = 0;
+    this.game.weather.follower = false;
   }
 
   // ---- Incoming -----------------------------------------------------------------------
@@ -112,6 +157,8 @@ export class Multiplayer {
       }
       case 'join':
         this.onNotice?.(`${this.addPeer(msg).name} joined`, 'info');
+        // The newcomer takes on this room's time and sky straight away.
+        if (this.keepsWeather) this.weatherTimer = 0;
         break;
       case 'leave': {
         const p = this.peers.get(msg.id);
@@ -144,7 +191,19 @@ export class Multiplayer {
     switch (e.k) {
       case 'part': g.combat.applyRemotePart(e.id, e.i); break;
       case 'cmp': g.combat.applyRemoteCompound(e.id); break;
-      case 'boom': g.injected.push({ type: 'explosion', x: e.x, y: e.y, z: e.z, size: Math.min(4, Math.max(0.1, e.s)), remote: true }); break;
+      case 'boom':
+        g.injected.push({ type: 'explosion', x: e.x, y: e.y, z: e.z, size: Math.min(4, Math.max(0.1, e.s)), remote: true });
+        g.combat.remoteBlast(from, e.x, e.y, e.z);
+        break;
+      case 'wx':
+        // From whoever keeps the room's weather (anyone here longer than this game), or a change made by hand.
+        if (e.set || from < this.client.id) {
+          g.weather.apply({ hour: e.h, mode: e.m, target: e.tg, previous: e.pv, blend: e.b, hold: e.hd, t: e.t, windDir: e.wd, windSpeed: e.ws, from: e.fr, to: e.to });
+          this.weatherRev = g.weather.revision;
+        }
+        break;
+      case 'shot': this.takeShots(e.b, from); break;
+      case 'msl': this.takeTracks(e.m, from); break;
       case 'launch': {
         g.injected.push({ type: 'missileLaunch', enemy: false, x: e.x, y: e.y, z: e.z, remote: true });
         if (e.at === this.client.id && !g.sim.heli.destroyed) {
@@ -165,6 +224,39 @@ export class Multiplayer {
         break;
       }
     }
+  }
+
+  /**
+   * Another pilot's rounds. Their aircraft is drawn INTERP_DELAY behind, so
+   * each round waits until it is seen leaving the gun.
+   */
+  private takeShots(b: number[], from: number): void {
+    const p = this.peers.get(from);
+    if (!p || !p.shown) return;
+    const me = this.game.renderPos;
+    if (Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z) > DRAW_RANGE) return;
+    const c = this.game.combat;
+    for (let i = 0; i + SHOT_STRIDE <= b.length; i += SHOT_STRIDE) {
+      const age = Math.max(0, b[i + 6]);
+      c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], b[i + 7] > 0, INTERP_DELAY - age, age - INTERP_DELAY);
+    }
+  }
+
+  /** Where another pilot's missiles are now. A first report of one locked on this aircraft replaces the launch warning. */
+  private takeTracks(m: number[], from: number): void {
+    if (!this.peers.has(from)) return;
+    const c = this.game.combat, me = this.client.id, alive = !this.game.sim.heli.destroyed;
+    const live = new Set<number>();
+    for (let i = 0; i + MSL_STRIDE <= m.length; i += MSL_STRIDE) {
+      const id = m[i], atMe = alive && m[i + 9] === me;
+      live.add(id);
+      const fresh = c.trackRemoteMissile(from, id, m[i + 1], m[i + 2], m[i + 3], m[i + 4], m[i + 5], m[i + 6], m[i + 7], m[i + 8], atMe);
+      if (fresh && atMe) {
+        const k = this.threats.findIndex((t) => t.from === from);
+        if (k >= 0) this.threats.splice(k, 1);
+      }
+    }
+    c.endRemoteMissiles(from, live);
   }
 
   /** Another pilot's shots hit this aircraft. */
@@ -263,7 +355,7 @@ export class Multiplayer {
     }
     const peer: Peer = {
       id: p.id, name, buf: new PoseBuffer(), view: null, x: 0, y: 0, z: 0, heading: 0, shown: false, destroyed: false,
-      onGround: false, rotorN: 0, discR: 5, gunTimer: 0, swapTimer: 0,
+      onGround: false, rotorN: 0, discR: 5, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
     };
     this.peers.set(p.id, peer);
@@ -273,6 +365,8 @@ export class Multiplayer {
   private removePeer(p: Peer): void {
     p.view?.dispose();
     this.peers.delete(p.id);
+    this.game.combat.dropRemote(p.id);
+    this.threats = this.threats.filter((t) => t.from !== p.id);
     this.hitAcc.delete(p.id);
     this.refreshTargets();
   }
@@ -301,6 +395,71 @@ export class Multiplayer {
     }
   }
 
+  /** Every round this aircraft fired, in small batches, so the others draw the same tracers. */
+  private sendShots(dt: number): void {
+    const c = this.game.combat, f = c.firedRounds;
+    this.shotTimer -= dt;
+    if (!f.length || this.shotTimer > 0) return;
+    this.shotTimer = SHOT_SEND;
+    if (this.peers.size && this.client.status === 'online') {
+      const per = 8; // fields recorded per round in Combat.firedRounds
+      for (let i = 0; i < f.length; i += per * MAX_SHOTS) {
+        const b: number[] = [];
+        for (let k = i; k < Math.min(f.length, i + per * MAX_SHOTS); k += per) {
+          b.push(r2(f[k]), r2(f[k + 1]), r2(f[k + 2]), r1(f[k + 3]), r1(f[k + 4]), r1(f[k + 5]), Math.round(Math.max(0, c.time - f[k + 6]) * 1000) / 1000, f[k + 7]);
+        }
+        this.client.send({ t: 'ev', e: { k: 'shot', b } });
+      }
+    }
+    f.length = 0;
+  }
+
+  /** Where this aircraft's missiles are, several times a second while any fly, then once more with none. */
+  private sendTracks(dt: number): void {
+    this.trackTimer -= dt;
+    if (this.trackTimer > 0) return;
+    this.trackTimer = TRACK_SEND;
+    const mine = this.game.combat.missiles.filter((q) => q.alive && !q.enemy && !q.remote && q.id !== undefined).slice(0, MAX_TRACKS);
+    if (!mine.length && !this.tracksSent) return;
+    this.tracksSent = mine.length;
+    if (!this.peers.size || this.client.status !== 'online') return;
+    const m: number[] = [];
+    for (const q of mine) {
+      // Before the motor lights it is falling off the rail: send the fall as its heading and speed.
+      const dropping = q.age < q.delay;
+      const vx = dropping ? q.vx : q.dx * q.speed, vy = dropping ? q.vy : q.dy * q.speed, vz = dropping ? q.vz : q.dz * q.speed;
+      const sp = Math.hypot(vx, vy, vz);
+      const dx = sp > 1e-3 ? vx / sp : q.dx, dy = sp > 1e-3 ? vy / sp : q.dy, dz = sp > 1e-3 ? vz / sp : q.dz;
+      m.push(q.id!, r2(q.x), r2(q.y), r2(q.z), r4(dx), r4(dy), r4(dz), r1(sp), r2(q.age), q.target.kind === 'pilot' ? q.target.id : 0);
+    }
+    this.client.send({ t: 'ev', e: { k: 'msl', m } });
+  }
+
+  /**
+   * The room's clock and weather. The pilot here longest sends it every few
+   * seconds (and at once to a newcomer); everyone else follows it. A change
+   * made from the menu by anyone goes to everyone.
+   */
+  private syncWeather(dt: number): void {
+    const W = this.game.weather;
+    const online = this.client.status === 'online' && this.client.id > 0;
+    const keeper = !online || this.keepsWeather;
+    W.follower = !keeper;
+    if (!online) return;
+    const byHand = W.revision !== this.weatherRev;
+    this.weatherRev = W.revision;
+    this.weatherTimer -= dt;
+    if (!byHand && (!keeper || this.weatherTimer > 0 || !this.peers.size)) return;
+    this.weatherTimer = WEATHER_SEND;
+    const s = W.snapshot();
+    const e: WeatherSnap = {
+      k: 'wx', h: r4(s.hour), m: s.mode, tg: s.target, pv: s.previous, b: r4(s.blend), hd: r2(s.hold), t: r2(s.t),
+      wd: r4(s.windDir), ws: r2(s.windSpeed), fr: s.from.map(r4), to: s.to.map(r4),
+    };
+    if (byHand) e.set = true;
+    this.client.send({ t: 'ev', e });
+  }
+
   private sendPose(dt: number): void {
     const g = this.game;
     this.sendTimer -= dt;
@@ -316,6 +475,8 @@ export class Multiplayer {
     if (h.rotorOk) f |= Flag.RotorOk;
     if (h.tailRotorOk) f |= Flag.TailOk;
     if (h.tel.onGround) f |= Flag.OnGround;
+    if (h.health < 0.6) f |= Flag.Smoking;
+    if (h.health < 0.3) f |= Flag.Burning;
     // Parked in the menu: no velocity, so others do not see it drift.
     const still = g.mode !== 'fly' || g.paused;
     this.client.send(encodePose(g.aircraft.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w, still ? 0 : h.vel.x, still ? 0 : h.vel.y, still ? 0 : h.vel.z, h.rotorN, f));
@@ -346,6 +507,8 @@ export class Multiplayer {
       const fx = -2 * (qx * qz + qw * qy), fz = -(1 - 2 * (qx * qx + qy * qy));
       peer.heading = Math.atan2(fx, -fz);
       peer.destroyed = (sample.f & Flag.Destroyed) !== 0;
+      peer.health = peer.destroyed ? 0 : sample.f & Flag.Burning ? 0.2 : sample.f & Flag.Smoking ? 0.45 : 1;
+      peer.vx = s[7]; peer.vy = s[8]; peer.vz = s[9];
       peer.onGround = (sample.f & Flag.OnGround) !== 0;
       peer.rotorN = Math.max(0, Math.min(1.2, sample.r));
       const ac = Object.hasOwn(AIRCRAFT, sample.a) ? AIRCRAFT[sample.a] : AIRCRAFT.medium;
@@ -355,10 +518,18 @@ export class Multiplayer {
       tg.radius = Math.max(2.4, ac.body.length * 0.28);
       tg.alive = !peer.destroyed;
       const dist = Math.hypot(s[0] - me.x, s[1] - me.y, s[2] - me.z);
+      // Going down: the same fireball and blast everyone sees for their own aircraft.
+      const blewUp = peer.wasDestroyed === false && peer.destroyed;
+      peer.wasDestroyed = peer.destroyed;
       if (dist > DRAW_RANGE) {
         if (peer.view) peer.view.visible = false;
         continue;
       }
+      if (blewUp) {
+        g.effects.blowUp(s[0], s[1] + 0.5, s[2], s[7], s[9]);
+        g.injected.push({ type: 'explosion', x: s[0], y: s[1] + 0.5, z: s[2], size: 1.3, remote: true });
+      }
+      g.effects.trail(peer.trail, s[0], s[1] + 0.6, s[2], s[7], s[8], s[9], peer.health, peer.destroyed, dt);
       peer.swapTimer -= dt;
       if (!peer.view) peer.view = new RemoteAircraft(g.engine, sample.a);
       else if (sample.a !== peer.view.aircraftId && peer.swapTimer <= 0) {
@@ -375,14 +546,10 @@ export class Multiplayer {
       pose.rotorOk = (sample.f & Flag.RotorOk) !== 0;
       pose.tailRotorOk = (sample.f & Flag.TailOk) !== 0;
       peer.view.update(dt, pose, g.sky.daylight, time);
-      // Their guns: muzzle flashes and distant gunfire.
-      peer.gunTimer -= dt;
-      if ((sample.f & Flag.Gun) && !peer.destroyed && peer.gunTimer <= 0) {
-        peer.gunTimer = 0.09;
-        g.injected.push({ type: 'enemyFire', x: s[0] + fx * 3, y: s[1] - 0.6, z: s[2] + fz * 3, kind: Owner.Mg, dist, remote: true });
-      }
     }
   }
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const r4 = (v: number) => Math.round(v * 1e4) / 1e4;

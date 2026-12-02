@@ -17,6 +17,24 @@ interface Mix {
   swing: number;
 }
 
+/** Mix fields in the order they travel over the network. */
+const MIX_KEYS: (keyof Mix)[] = ['overcast', 'cover', 'cloudBase', 'haze', 'windTarget', 'gust', 'precip', 'snow', 'lightning', 'chop', 'swing'];
+
+/** Everything needed to put another game's sky in the same state (see WeatherSnap in net/protocol). */
+export interface WeatherState {
+  hour: number;
+  mode: string;
+  target: string;
+  previous: string;
+  blend: number;
+  hold: number;
+  t: number;
+  windDir: number;
+  windSpeed: number;
+  from: number[];
+  to: number[];
+}
+
 interface GroundRoughness {
   relief: number;
   urban: number;
@@ -73,6 +91,13 @@ export class WeatherSystem {
   hour: number;
   /** Whether the clock runs. */
   clock = true;
+  /**
+   * Online and not the pilot who sets the room's weather: the automatic cycle
+   * waits for the room to choose the next preset instead of drawing its own.
+   */
+  follower = false;
+  /** Goes up whenever the weather or time is set by hand, so multiplayer can pass it on. */
+  revision = 0;
   /** What the world shows: the blended preset plus its swells. */
   readonly cur: Mix;
   /** The blended preset before swells. */
@@ -155,6 +180,67 @@ export class WeatherSystem {
   setMode(mode: string, now = true): void {
     this.mode = Object.hasOwn(WEATHER, mode) ? mode : 'auto';
     if (this.mode !== 'auto') this.goTo(this.mode, now);
+    this.revision++;
+  }
+
+  /** Set the clock by hand. */
+  setHour(hour: number): void {
+    this.hour = ((hour % 24) + 24) % 24;
+    this.revision++;
+  }
+
+  /** The state another game needs to show the same sky. */
+  snapshot(): WeatherState {
+    return {
+      hour: this.hour, mode: this.mode, target: this.target, previous: this.previous, blend: this.blend, hold: this.hold,
+      t: this.t, windDir: this.windDir, windSpeed: this.windSpeed,
+      from: MIX_KEYS.map((k) => this.from[k]), to: MIX_KEYS.map((k) => this.to[k]),
+    };
+  }
+
+  /** Take on another game's sky. Unknown presets or malformed numbers are ignored. */
+  apply(s: WeatherState): boolean {
+    const known = (id: string) => Object.hasOwn(WEATHER, id);
+    if (!known(s.target) || !known(s.previous) || !(s.mode === 'auto' || known(s.mode))) return false;
+    if (s.from.length !== MIX_KEYS.length || s.to.length !== MIX_KEYS.length || ![...s.from, ...s.to].every(Number.isFinite)) return false;
+    this.hour = ((s.hour % 24) + 24) % 24;
+    this.mode = s.mode;
+    this.target = s.target;
+    this.previous = s.previous;
+    this.blend = Math.min(1, Math.max(0, s.blend));
+    this.hold = s.hold;
+    this.t = s.t;
+    this.windDir = s.windDir;
+    this.windSpeed = Math.max(0, s.windSpeed);
+    MIX_KEYS.forEach((k, i) => {
+      this.from[k] = s.from[i];
+      this.to[k] = s.to[i];
+    });
+    const b = this.blend, e = b * b * (3 - 2 * b);
+    for (const k of MIX_KEYS) this.base[k] = this.from[k] + (this.to[k] - this.from[k]) * e;
+    this.applySwells();
+    return true;
+  }
+
+  /**
+   * Run the clock and the blend on through time the game did not see (a
+   * hidden tab draws no frames), so it comes back at the same time of day as
+   * everyone else in the room.
+   */
+  skip(seconds: number): void {
+    let left = Math.min(seconds, 6 * 3600);
+    while (left > 0) {
+      const dt = Math.min(left, 20);
+      left -= dt;
+      if (this.clock) this.hour = (this.hour + (dt / DAY_CYCLE.secondsPerHour) * this.clockRate()) % 24;
+      this.t += dt;
+      if (this.blend < 1) this.blend = Math.min(1, this.blend + dt / WEATHER_CYCLE.blend);
+      else if (this.mode === 'auto' && !this.follower && (this.hold -= dt) <= 0) this.goTo(this.pick(), false);
+    }
+    const b = this.blend, e = b * b * (3 - 2 * b);
+    for (const k of MIX_KEYS) this.base[k] = this.from[k] + (this.to[k] - this.from[k]) * e;
+    this.windSpeed = this.to.windTarget;
+    this.applySwells();
   }
 
   private goTo(id: string, now: boolean): void {
@@ -181,7 +267,7 @@ export class WeatherSystem {
       this.blend = Math.min(1, this.blend + dt / WEATHER_CYCLE.blend);
       const k = this.blend * this.blend * (3 - 2 * this.blend);
       for (const key of Object.keys(this.base) as (keyof Mix)[]) this.base[key] = this.from[key] + (this.to[key] - this.from[key]) * k;
-    } else if (this.mode === 'auto' && (this.hold -= dt) <= 0) {
+    } else if (this.mode === 'auto' && !this.follower && (this.hold -= dt) <= 0) {
       this.goTo(this.pick(), false);
     }
     this.applySwells();

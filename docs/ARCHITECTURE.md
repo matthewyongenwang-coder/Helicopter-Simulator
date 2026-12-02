@@ -114,8 +114,20 @@ One seed drives everything. All generation is a deterministic function of positi
   the room empties. A part wrecked by
   someone else blows up locally but sets off no secondary blasts: the wrecking pilot's world
   sends its own chain. Wrecks for compounds not yet loaded wait and apply silently on load.
-- Explosions, missile launches, flares and gunfire from others are injected into the local
-  combat event stream marked `remote`, so effects and sounds play and nothing is sent back.
+- Explosions, missile launches and flares from others are injected into the local combat
+  event stream marked `remote`, so effects and sounds play and nothing is sent back.
+- Every round a pilot fires goes out in `shot` batches (10 a second). Others queue each round
+  until its shooter, drawn 180 ms behind, is seen firing it, then fly it as a `remote` bullet:
+  tracer, muzzle flash, impact sparks and near-miss cracks, but no damage (the shooter's game
+  scores hits). Missiles in flight go out as `msl` tracks (10 a second, and an empty list when
+  the last ends); others fly them on between reports and ease onto each one. A missile tracked
+  at you counts as incoming, with the same marker and warning as a SAM.
+- Pose flags carry damage (smoking, burning, wrecked), so others draw your smoke and fire and
+  see you blow up.
+- The clock and weather are the room's: the pilot there longest (lowest id) sends a `wx`
+  snapshot every 2.5 s and at once to a newcomer; the others follow it and never draw their
+  own next preset. A change made from the menu is sent marked `set` and everyone takes it.
+  Online, pausing does not stop the clock, and a hidden tab catches up when it returns.
 - The relay is a dumb, validating fan-out: stamps the sender id, rebuilds poses field by
   field, rate-limits per socket and caps stored wrecks. It uses the WebSocket hibernation
   API, so an idle room costs nothing.

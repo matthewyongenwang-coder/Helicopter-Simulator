@@ -224,7 +224,7 @@ menu = new Menu(menuRoot, {
   openControls: () => controls.open(),
   saveSettings: () => saveSettings(settings),
   setWeather: (id) => game.weather.setMode(id, true),
-  setHour: (h) => (game.weather.hour = h < 0 ? DAY_CYCLE.defaultHour : h),
+  setHour: (h) => game.weather.setHour(h < 0 ? DAY_CYCLE.defaultHour : h),
   setVolume: (v) => {
     audio.setVolume(v);
     saveSettings(settings);

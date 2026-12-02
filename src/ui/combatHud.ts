@@ -1,4 +1,4 @@
-import { compoundHealth, type Combat, type CombatEvent, type CompoundState } from '../game/combat';
+import { chasesPlayer, compoundHealth, type Combat, type CombatEvent, type CompoundState } from '../game/combat';
 import type { SupplyEvent, SupplyStatus } from '../game/resupply';
 import { el } from './menu';
 
@@ -171,7 +171,7 @@ export class CombatHud {
     // Threat ticks round the reticle: compounds shooting, and missiles inbound (flashing).
     const rx = -f.camFz, rz = f.camFx;
     const dirs: [number, boolean][] = c.threats.map((b) => [b, false]);
-    for (const m of c.missiles) if (m.enemy && m.target.kind === 'player') dirs.push([Math.atan2(m.x - f.x, m.z - f.z), true]);
+    for (const m of c.missiles) if (chasesPlayer(m)) dirs.push([Math.atan2(m.x - f.x, m.z - f.z), true]);
     this.threats.forEach((t, i) => {
       const d = dirs[i];
       t.style.display = d ? '' : 'none';
@@ -290,7 +290,7 @@ export class CombatHud {
     const W = window.innerWidth, H = window.innerHeight, pad = 40;
     const list = f.alive
       ? f.combat.missiles
-          .filter((m) => m.alive && m.enemy && m.target.kind === 'player')
+          .filter(chasesPlayer)
           .map((m) => ({ m, d: Math.hypot(m.x - f.x, m.y - f.y, m.z - f.z) }))
           .sort((a, b) => a.d - b.d)
       : [];

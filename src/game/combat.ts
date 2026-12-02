@@ -144,6 +144,23 @@ export interface Bullet {
   splash: number;
   tracer: boolean;
   nearMissed: boolean;
+  /** Fired by another pilot: drawn and stopped by what it hits, but their game decides the damage. */
+  remote?: boolean;
+}
+
+/** Another pilot's missile, flown by their game and followed here from its reported track. */
+export interface RemoteTrack {
+  /** Pilot who fired it, and their id for it. */
+  from: number;
+  id: number;
+  /** It is chasing this aircraft. */
+  atMe: boolean;
+  /** Combat time of the last report. */
+  seenAt: number;
+  /** Distance still to close on the reported position, eased out over a few frames. */
+  cx: number;
+  cy: number;
+  cz: number;
 }
 
 export type MissileTarget =
@@ -178,6 +195,23 @@ export interface Missile {
   decoyAt?: number;
   /** The seeker's lagging picture of an aircraft target: position, velocity, acceleration, and the last true velocity. */
   seen?: number[];
+  /** This aircraft's missiles: a number other pilots' games know it by. */
+  id?: number;
+  /** Another pilot's missile (see RemoteTrack). */
+  remote?: RemoteTrack;
+}
+
+/** A missile coming for this aircraft: a SAM, or another pilot's missile locked on to it. */
+export function chasesPlayer(m: Missile): boolean {
+  return m.alive && ((m.enemy && m.target.kind === 'player') || !!m.remote?.atMe);
+}
+
+/** A round another pilot fired, waiting to appear when their aircraft is drawn firing it. */
+interface QueuedRound {
+  at: number;
+  b: Bullet;
+  advance: number;
+  from: number;
 }
 
 export interface Flare {
@@ -275,8 +309,14 @@ export class Combat {
   pilots: PilotTarget[] = [];
   /** Hits scored on other pilots since multiplayer last collected them. */
   pvpHits: PvpHit[] = [];
-  /** Missiles other pilots have fired at this aircraft (their games fly them). */
+  /** Missiles other pilots have fired at this aircraft that have not reported a track yet. */
   extraIncoming = 0;
+  /**
+   * Online: every round this aircraft fires is noted here (x, y, z, vx, vy, vz,
+   * combat time, tracer) for multiplayer to pass on, which empties it.
+   */
+  recordShots = false;
+  readonly firedRounds: number[] = [];
   /** Start position: no compounds near it. */
   home = { x: 0, z: 0 };
 
@@ -297,6 +337,10 @@ export class Combat {
   private lockVisible = false;
   private aimTimer = 0;
   private pending: PendingBlast[] = [];
+  private nextMissileId = 1;
+  /** The aircraft as of the last update. */
+  private lastP: PlayerState | null = null;
+  private queuedRounds: QueuedRound[] = [];
   private gunAcc = 0;
   private flareAcc = 0;
   private missileAcc = 0;
@@ -401,6 +445,7 @@ export class Combat {
   update(dt: number, p: PlayerState, input: CombatInput, live: boolean): void {
     if (dt <= 0) return;
     this.time += dt;
+    this.lastP = p;
     this.refreshTimer -= dt;
     if (this.refreshTimer <= 0) {
       this.refreshTimer = 1;
@@ -414,11 +459,12 @@ export class Combat {
       this.updateEnemies(dt, p);
     }
     this.updateFlares(dt);
+    this.releaseRounds();
     this.updateBullets(dt, p);
     this.updateMissiles(dt, p);
     this.updatePending(dt);
     this.incoming = this.extraIncoming;
-    for (const m of this.missiles) if (m.enemy && m.target.kind === 'player') this.incoming++;
+    for (const m of this.missiles) if (chasesPlayer(m)) this.incoming++;
   }
 
   // ---- Compounds ------------------------------------------------------------------
@@ -895,6 +941,10 @@ export class Combat {
       life: 4, owner: Owner.Player, damage: gun.damage, splash: gun.splash,
       tracer: this.gunAmmo % gun.tracerEvery === 0, nearMissed: true,
     });
+    if (this.recordShots) {
+      const b = this.bullets[this.bullets.length - 1];
+      this.firedRounds.push(b.x, b.y, b.z, b.vx, b.vy, b.vz, this.time, b.tracer ? 1 : 0);
+    }
     this.events.push({ type: 'gunFire', x: ox, y: oy, z: oz });
   }
 
@@ -917,7 +967,7 @@ export class Combat {
       enemy: false, x, y, z,
       dx: f[0] / fl, dy: f[1] / fl, dz: f[2] / fl, speed: 0,
       vx: p.vx, vy: p.vy - 2.5, vz: p.vz,
-      age: 0, delay: 0.2, target, minDist: Infinity, alive: true, source: null,
+      age: 0, delay: 0.2, target, minDist: Infinity, alive: true, source: null, id: this.nextMissileId++,
     });
     this.events.push({ type: 'missileLaunch', enemy: false, x, y, z, at: target.kind === 'pilot' ? target.id : undefined });
     // The next missile has to settle its lock again.
@@ -1091,7 +1141,23 @@ export class Combat {
       b.z += b.vz * dt;
       b.life -= dt;
       let gone = false;
-      if (b.owner === Owner.Player) {
+      if (b.remote) {
+        // Stopped by an aircraft or a compound, with sparks; the pilot who fired it scores the hit.
+        const meD = p.alive ? segPointDist(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z) : Infinity;
+        const pilot = meD < p.radius ? null : this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0);
+        const hit = meD < p.radius || pilot ? null : this.segmentPart(ax, ay, az, b.x, b.y, b.z);
+        if (meD < p.radius || pilot) {
+          this.events.push({ type: 'impact', x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true });
+          gone = true;
+        } else if (hit) {
+          const t = hit.t;
+          this.events.push({ type: 'impact', x: ax + (b.x - ax) * t, y: ay + (b.y - ay) * t, z: az + (b.z - az) * t, water: false, hit: true, player: true });
+          gone = true;
+        } else if (meD < 22 && !b.nearMissed) {
+          b.nearMissed = true;
+          this.events.push({ type: 'nearMiss' });
+        }
+      } else if (b.owner === Owner.Player) {
         const pilot = this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0);
         const hit = pilot ? null : this.segmentPart(ax, ay, az, b.x, b.y, b.z);
         if (pilot) {
@@ -1126,7 +1192,7 @@ export class Combat {
         const s = this.surface(b.x, b.z);
         if (b.y < s) {
           if (Math.hypot(b.x - p.x, b.z - p.z) < 3000) this.events.push({ type: 'impact', x: b.x, y: s, z: b.z, water: s <= 0.01, hit: false, player: b.owner === Owner.Player });
-          if (b.owner === Owner.Player && b.splash > 0) this.blast(b.x, s, b.z, b.damage * 0.35, b.splash, true);
+          if (b.owner === Owner.Player && !b.remote && b.splash > 0) this.blast(b.x, s, b.z, b.damage * 0.35, b.splash, true);
           gone = true;
         }
       }
@@ -1178,10 +1244,128 @@ export class Combat {
     let n = 0;
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
-      this.stepMissile(m, dt, p);
+      if (m.remote) this.stepRemoteMissile(m, dt);
+      else this.stepMissile(m, dt, p);
       if (m.alive) list[n++] = m;
     }
     list.length = n;
+  }
+
+  /** Another pilot's missile: carry on along its last reported heading, easing onto each new report. */
+  private stepRemoteMissile(m: Missile, dt: number): void {
+    const r = m.remote!;
+    if (this.time - r.seenAt > 0.8) {
+      // Reports stopped (their game paused, or the message was lost): it is gone.
+      m.alive = false;
+      return;
+    }
+    m.age += dt;
+    const k = 1 - Math.exp(-dt * 10);
+    m.x += m.dx * m.speed * dt + r.cx * k;
+    m.y += m.dy * m.speed * dt + r.cy * k;
+    m.z += m.dz * m.speed * dt + r.cz * k;
+    r.cx -= r.cx * k;
+    r.cy -= r.cy * k;
+    r.cz -= r.cz * k;
+  }
+
+  /**
+   * A report of another pilot's missile: where it is, which way it points,
+   * how fast it goes. Returns true when this is the first word of it.
+   */
+  trackRemoteMissile(from: number, id: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, speed: number, age: number, atMe: boolean): boolean {
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    let m = this.missiles.find((q) => q.remote?.from === from && q.remote.id === id);
+    const fresh = !m;
+    if (!m) {
+      m = {
+        enemy: false, x, y, z, dx: 0, dy: 0, dz: -1, speed: 0, vx: 0, vy: 0, vz: 0, age, delay: 0.2,
+        target: { kind: 'none' }, minDist: Infinity, alive: true, source: null,
+        remote: { from, id, atMe, seenAt: this.time, cx: 0, cy: 0, cz: 0 },
+      };
+      this.missiles.push(m);
+    }
+    const r = m.remote!;
+    m.dx = dx / dl;
+    m.dy = dy / dl;
+    m.dz = dz / dl;
+    m.speed = Math.max(0, Math.min(2000, speed));
+    m.age = Math.max(m.age, age);
+    r.atMe = atMe;
+    r.seenAt = this.time;
+    const ex = x - m.x, ey = y - m.y, ez = z - m.z;
+    if (fresh || Math.hypot(ex, ey, ez) > 80) {
+      m.x = x; m.y = y; m.z = z;
+      r.cx = r.cy = r.cz = 0;
+    } else {
+      r.cx = ex; r.cy = ey; r.cz = ez;
+    }
+    return fresh;
+  }
+
+  /** Another pilot's report of their missiles in flight: any of theirs not in it has ended. */
+  endRemoteMissiles(from: number, live: Set<number>): void {
+    for (const m of this.missiles) if (m.remote?.from === from && !live.has(m.remote.id)) m.alive = false;
+  }
+
+  /** Another pilot's missile went off here: its track ends now rather than on the next report. */
+  remoteBlast(from: number, x: number, y: number, z: number): void {
+    let best: Missile | null = null, bd = 60;
+    for (const m of this.missiles) {
+      if (m.remote?.from !== from) continue;
+      const d = Math.hypot(m.x - x, m.y - y, m.z - z);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    if (best) best.alive = false;
+  }
+
+  /** Every missile from one pilot is gone (they left). */
+  dropRemote(from: number): void {
+    for (const m of this.missiles) if (m.remote?.from === from) m.alive = false;
+    this.missiles.splice(0, this.missiles.length, ...this.missiles.filter((m) => m.alive));
+    this.queuedRounds = this.queuedRounds.filter((q) => q.from !== from);
+  }
+
+  /**
+   * A round another pilot fired. It appears `delay` seconds from now (when
+   * their aircraft, drawn a little in the past, is seen firing it), already
+   * `advance` seconds into its flight.
+   */
+  addRemoteRound(from: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, tracer: boolean, delay: number, advance: number): void {
+    if (this.queuedRounds.length > 400) return;
+    this.queuedRounds.push({
+      at: this.time + Math.max(0, delay),
+      advance: Math.max(0, Math.min(2, advance)),
+      from,
+      b: { x, y, z, vx, vy, vz, life: 4, owner: Owner.Player, damage: 0, splash: 0, tracer, nearMissed: false, remote: true },
+    });
+  }
+
+  private releaseRounds(): void {
+    const q = this.queuedRounds;
+    if (!q.length) return;
+    let n = 0;
+    for (const r of q) {
+      if (r.at > this.time) {
+        q[n++] = r;
+        continue;
+      }
+      const b = r.b, a = r.advance;
+      const me = this.lastP;
+      this.events.push({ type: 'enemyFire', x: b.x, y: b.y, z: b.z, kind: Owner.Mg, dist: me ? Math.hypot(b.x - me.x, b.y - me.y, b.z - me.z) : 1000, remote: true });
+      if (a > 0) {
+        b.x += b.vx * a;
+        b.y += b.vy * a - 0.5 * G * a * a;
+        b.z += b.vz * a;
+        b.vy -= G * a;
+        b.life -= a;
+      }
+      this.bullets.push(b);
+    }
+    q.length = n;
   }
 
   private stepMissile(m: Missile, dt: number, p: PlayerState): void {

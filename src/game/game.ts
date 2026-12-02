@@ -327,7 +327,8 @@ export class Game {
 
     const w = this.rig.world;
     this.updateCombat(dt, live);
-    this.updateWeather(live ? dt : this.mode === 'menu' ? dt : 0, w.y);
+    // Online, the clock is the room's: pausing does not stop it.
+    this.updateWeather(live || this.mode === 'menu' || this.onNet ? dt : 0, w.y);
     this.updateEffects(live ? dt : 0, dt);
     this.terrain.update(w.x, w.y, w.z);
     const night = 1 - THREE.MathUtils.smoothstep(this.sky.daylight, 0.12, 0.5);

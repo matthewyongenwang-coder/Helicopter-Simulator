@@ -172,8 +172,9 @@ cd relay && npm install && npm run dev
 npm run dev
 ```
 
-Open the game in two windows with `?seed=TEST&online=1`. `node tests/net/relay.mjs` and
-`node tests/e2e/multiplayer.mjs` test it against the local relay.
+Open the game in two windows with `?seed=TEST&online=1`. `node tests/net/relay.mjs`,
+`node tests/e2e/multiplayer.mjs` and `node tests/e2e/sync.mjs` (shared weather, tracers,
+missiles and explosions) test it against the local relay.
 
 Put it online:
 

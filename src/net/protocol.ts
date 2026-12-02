@@ -34,7 +34,45 @@ export const Flag = {
   TailOk: 32,
   /** Resting on its gear. */
   OnGround: 64,
+  /** Damaged: the engine trails smoke. */
+  Smoking: 128,
+  /** Badly damaged: on fire. */
+  Burning: 256,
 } as const;
+
+/** Numbers in a weather blend (`fr`, `to` in a `wx` event), in WeatherSystem's order. */
+export const WX_MIX = 11;
+/** Numbers per round in a `shot` event: x, y, z, vx, vy, vz, age (s), tracer (0/1). */
+export const SHOT_STRIDE = 8;
+/** Numbers per missile in a `msl` event: id, x, y, z, dx, dy, dz, speed, age (s), target pilot (0 none). */
+export const MSL_STRIDE = 10;
+/** Most rounds in one `shot` event, and most missiles in one `msl` event. */
+export const MAX_SHOTS = 16;
+export const MAX_TRACKS = 16;
+
+/**
+ * The room's clock and weather, sent by the pilot who has been in the room
+ * longest (lowest id) every few seconds and whenever someone joins, so
+ * everyone has the same time of day and sky. `set` marks a pilot changing it
+ * from the menu, which everyone adopts.
+ */
+export interface WeatherSnap {
+  k: 'wx';
+  /** Hour 0–24, weather mode ('auto' or a preset), target and previous presets. */
+  h: number;
+  m: string;
+  tg: string;
+  pv: string;
+  /** Blend progress 0–1, seconds left in the current preset, swell clock, wind direction and speed. */
+  b: number;
+  hd: number;
+  t: number;
+  wd: number;
+  ws: number;
+  fr: number[];
+  to: number[];
+  set?: boolean;
+}
 
 /** A pilot's pose: position, rotation, velocity, rotor speed and state flags. */
 export interface PoseMsg {
@@ -59,7 +97,12 @@ export type GameEvent =
   | { k: 'hit'; to: number; a: number; c: number; m: boolean }
   /** The sender was shot down by pilot `by`. */
   | { k: 'kill'; by: number }
-  | { k: 'flare'; x: number; y: number; z: number };
+  | { k: 'flare'; x: number; y: number; z: number }
+  | WeatherSnap
+  /** Rounds the sender's gun fired since the last one, SHOT_STRIDE numbers each. */
+  | { k: 'shot'; b: number[] }
+  /** Where the sender's missiles in flight are, MSL_STRIDE numbers each; an empty list once none are left. */
+  | { k: 'msl'; m: number[] };
 
 export interface EventMsg {
   t: 'ev';
@@ -159,6 +202,9 @@ export function isPose(m: unknown): m is PoseMsg {
 }
 
 const isId = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e6;
+const isNums = (v: unknown, stride: number, most: number): v is number[] =>
+  Array.isArray(v) && v.length % stride === 0 && v.length <= stride * most && v.every(Number.isFinite);
+const isKey = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length < 16;
 
 /** True when a decoded message is a well-formed game event. */
 export function isEvent(m: unknown): m is EventMsg {
@@ -172,6 +218,13 @@ export function isEvent(m: unknown): m is EventMsg {
     case 'flare': return [e.x, e.y, e.z].every(Number.isFinite);
     case 'hit': return isId(e.to) && Number.isFinite(e.a) && e.a > 0 && e.a <= 1 && Number.isFinite(e.c) && e.c >= 0 && e.c <= 1 && typeof e.m === 'boolean';
     case 'kill': return isId(e.by);
+    case 'wx':
+      return Number.isFinite(e.h) && e.h >= 0 && e.h <= 24 && isKey(e.m) && isKey(e.tg) && isKey(e.pv)
+        && [e.b, e.hd, e.t, e.wd, e.ws].every(Number.isFinite) && e.b >= 0 && e.b <= 1 && e.ws >= 0 && e.ws < 80
+        && isNums(e.fr, WX_MIX, 1) && e.fr.length === WX_MIX && isNums(e.to, WX_MIX, 1) && e.to.length === WX_MIX
+        && (e.set === undefined || typeof e.set === 'boolean');
+    case 'shot': return isNums(e.b, SHOT_STRIDE, MAX_SHOTS) && e.b.length > 0;
+    case 'msl': return isNums(e.m, MSL_STRIDE, MAX_TRACKS);
     default: return false;
   }
 }
