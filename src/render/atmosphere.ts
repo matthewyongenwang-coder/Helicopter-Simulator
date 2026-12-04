@@ -63,12 +63,14 @@ export function installAtmosphere(): void {
 #ifdef USE_FOG
   #ifdef FOG_EXP2
     float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+    // Outdoor haze toward the sun is lit by it: the same glow the sky dome draws at the horizon.
+    float fogMu = max( dot( normalize( vFogDir ), fogSunDir ), 0.0 );
+    vec3 fogCol = fogColor + fogSunColor * ( pow( fogMu, 4.0 ) * 0.2 + pow( fogMu, 24.0 ) * 0.38 );
   #else
+    // Linear fog is the indoor hangar: no sun in there.
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+    vec3 fogCol = fogColor;
   #endif
-  // Haze toward the sun is lit by it: the same glow the sky dome draws at the horizon.
-  float fogMu = max( dot( normalize( vFogDir ), fogSunDir ), 0.0 );
-  vec3 fogCol = fogColor + fogSunColor * ( pow( fogMu, 4.0 ) * 0.2 + pow( fogMu, 24.0 ) * 0.38 );
   gl_FragColor.rgb = mix( gl_FragColor.rgb, fogCol, fogFactor );
 #endif
 `;
