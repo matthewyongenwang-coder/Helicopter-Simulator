@@ -477,7 +477,9 @@ export class Multiplayer {
     if (h.tel.onGround) f |= Flag.OnGround;
     if (h.health < 0.6) f |= Flag.Smoking;
     if (h.health < 0.3) f |= Flag.Burning;
-    // Parked in the menu: no velocity, so others do not see it drift.
+    // In the menu the aircraft sits on a spawn pad: others leave it out, so no one spawning there flies into it.
+    if (g.mode !== 'fly') f |= Flag.InMenu;
+    // Parked in the menu or paused: no velocity, so others do not see it drift.
     const still = g.mode !== 'fly' || g.paused;
     this.client.send(encodePose(g.aircraft.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w, still ? 0 : h.vel.x, still ? 0 : h.vel.y, still ? 0 : h.vel.z, h.rotorN, f));
   }
@@ -495,7 +497,9 @@ export class Multiplayer {
     const time = g.engine.timeUniform.value;
     for (const peer of this.peers.values()) {
       const sample = peer.buf.sample(t, s);
-      if (!sample) {
+      if (!sample || sample.f & Flag.InMenu) {
+        // Still in the menu: not in the world yet, so nothing to draw, aim at or collide with.
+        if (sample) peer.wasDestroyed = null;
         peer.shown = false;
         if (peer.view) peer.view.visible = false;
         continue;

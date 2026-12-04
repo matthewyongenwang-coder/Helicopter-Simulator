@@ -38,6 +38,8 @@ export const Flag = {
   Smoking: 128,
   /** Badly damaged: on fire. */
   Burning: 256,
+  /** In the menu, parked on a pad: not in the shared world, so it is not drawn, hit or flown into. */
+  InMenu: 512,
 } as const;
 
 /** Numbers in a weather blend (`fr`, `to` in a `wx` event), in WeatherSystem's order. */

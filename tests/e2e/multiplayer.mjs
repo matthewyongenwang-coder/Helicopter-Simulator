@@ -74,6 +74,20 @@ try {
   await a.page.screenshot({ path: join(out, 'mp-alpha-sees-bravo.png') });
   check(await a.page.$eval('.marker.pilot span', (s) => s.textContent.startsWith('Bravo')).catch(() => false), 'name tag over Bravo');
 
+  // In the menu, Bravo sits parked on a spawn pad: Alpha leaves it out of the world, so no
+  // one spawning there flies into it. Back in the air, Bravo is there again.
+  await b.page.evaluate(() => window.__game.setMode('menu'));
+  await a.page.waitForFunction(() => [...window.__net().peers.values()].every((q) => !q.shown && !q.view?.model.root.visible), null, { timeout: 5000 }).then(
+    () => check(true, 'a pilot in the menu is not drawn for the others'),
+    () => check(false, 'a pilot in the menu is not drawn for the others'),
+  );
+  check(await a.page.evaluate(() => window.__game.combat.pilots.length === 0), 'a pilot in the menu cannot be aimed at');
+  await b.page.evaluate(() => window.__game.setMode('fly'));
+  await a.page.waitForFunction(() => [...window.__net().peers.values()].some((q) => q.shown && q.view?.model.root.visible), null, { timeout: 5000 }).then(
+    () => check(true, 'leaving the menu brings the pilot back'),
+    () => check(false, 'leaving the menu brings the pilot back'),
+  );
+
   // Alpha flies to the nearest compound and wrecks one part, then the whole compound.
   const site = await a.page.evaluate(async () => {
     const g = window.__game;
