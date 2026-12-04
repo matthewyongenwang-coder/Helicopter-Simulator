@@ -412,6 +412,7 @@ export class Game {
       cam.updateProjectionMatrix();
       sun.shadow.bias = -0.0004;
       sun.shadow.normalBias = 0.04;
+      sun.shadow.radius = q.shadowSoftness;
     }
     this.envScene.add(this.sky.envDome());
     this.pmrem = new THREE.PMREMGenerator(this.engine.renderer);

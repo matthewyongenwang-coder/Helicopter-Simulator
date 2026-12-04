@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setFogSun } from './atmosphere';
 import type { Engine } from './engine';
 
 /** GLSL shared by the sky dome and anything that reflects it (water). */
@@ -12,9 +13,12 @@ uniform float uOvercast;
 vec3 skyColor(vec3 d) {
   float h = max(d.y, 0.0);
   vec3 c = mix(uHorizon, uZenith, pow(h, 0.42));
+  // A thin bright band right at the horizon, where the eye looks through the most air.
+  c += uHorizon * 0.16 * exp(-h * 14.0) * (1.0 - 0.6 * uOvercast);
   c = mix(c, uGroundColor, smoothstep(0.0, -0.12, d.y));
   float s = max(dot(d, uSunDir), 0.0);
-  float glow = pow(s, 6.0) * 0.14 + pow(s, 64.0) * 0.3;
+  // Mie scattering round the sun: a wide warm glow, a tighter halo, and a hot aureole that blooms.
+  float glow = pow(s, 4.0) * 0.2 + pow(s, 24.0) * 0.38 + pow(s, 420.0) * 1.6;
   c += uSunColor * glow * (1.0 - 0.85 * uOvercast) * smoothstep(-0.1, 0.05, d.y);
   return c;
 }
@@ -96,7 +100,7 @@ export class Sky {
           vec3 c = skyColor(d);
           float s = dot(d, uSunDir);
           // Sun (or moon) disc.
-          c += uSunColor * smoothstep(0.99955, 0.9998, s) * 6.0 * (1.0 - uOvercast);
+          c += uSunColor * smoothstep(0.99955, 0.9998, s) * 26.0 * (1.0 - uOvercast);
           // Stars.
           if (uStars > 0.01 && d.y > 0.0) {
             vec3 q = d * 420.0;
@@ -183,5 +187,11 @@ export class Sky {
     this.dome.scale.setScalar(1000);
     this.sun.target.position.copy(focus);
     this.sun.position.copy(focus).addScaledVector(this.uniforms.uSunDir.value, 400);
+    // Share the light with the haze and the particles.
+    const u = this.uniforms;
+    const e = this.engine;
+    e.sunDir.value.copy(u.uSunDir.value);
+    e.sunColor.value.copy(this.sun.color).multiplyScalar(this.sun.intensity / 3.2);
+    setFogSun(u.uSunDir.value, u.uSunColor.value, (1 - 0.85 * this.overcast) * THREE.MathUtils.smoothstep(u.uSunDir.value.y, -0.1, 0.05));
   }
 }

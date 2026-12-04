@@ -9,6 +9,7 @@ class ParticlePool {
   private posAttr: THREE.BufferAttribute;
   private colAttr: THREE.BufferAttribute;
   private sizeAttr: THREE.BufferAttribute;
+  private lifeAttr: THREE.BufferAttribute;
   // World position (doubles), velocity, life.
   private px: Float64Array;
   private py: Float64Array;
@@ -42,8 +43,17 @@ class ParticlePool {
     this.geo.setAttribute('position', this.posAttr);
     this.geo.setAttribute('color', this.colAttr);
     this.geo.setAttribute('size', this.sizeAttr);
+    this.lifeAttr = new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage);
+    this.geo.setAttribute('life', this.lifeAttr);
     const mat = new THREE.ShaderMaterial({
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...this.uniforms },
+      uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+        ...this.uniforms,
+        uSunDir: engine.sunDir,
+        uSunColor: engine.sunColor,
+        uHdr: engine.hdrGain,
+      },
+      defines: additive ? { ADDITIVE: 1 } : {},
       transparent: true,
       depthWrite: false,
       fog: true,
@@ -51,26 +61,75 @@ class ParticlePool {
       vertexShader: /* glsl */ `
         attribute float size;
         attribute vec4 color;
+        attribute float life;
         uniform float uScale;
+        uniform vec3 uSunDir;
         varying vec4 vColor;
+        varying float vSeed;
+        varying float vLife;
+        varying vec3 vSun;
         #include <fog_pars_vertex>
         void main() {
           vColor = color;
+          vLife = life;
+          vSeed = fract(float(gl_VertexID) * 0.61803398875);
+          vSun = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mvPosition;
-          gl_PointSize = min(size * uScale / max(-mvPosition.z, 0.5), 480.0);
+          gl_PointSize = min(size * uScale / max(-mvPosition.z, 0.5), 520.0);
           if (color.a <= 0.0) gl_PointSize = 0.0;
           #include <fog_vertex>
         }`,
       fragmentShader: /* glsl */ `
+        uniform vec3 uSunColor;
+        uniform float uHdr;
         varying vec4 vColor;
+        varying float vSeed;
+        varying float vLife;
+        varying vec3 vSun;
         #include <fog_pars_fragment>
+        float hash12(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
+        float fbm(vec2 p) {
+          return vnoise(p) * 0.55 + vnoise(p * 2.1 + 3.7) * 0.3 + vnoise(p * 4.3 - 1.3) * 0.15;
+        }
         void main() {
           vec2 d = gl_PointCoord - 0.5;
-          float r = dot(d, d) * 4.0;
-          if (r > 1.0) discard;
-          float a = vColor.a * (1.0 - r) * (1.0 - r);
-          gl_FragColor = vec4(vColor.rgb, a);
+          d.y = -d.y;
+          float r2 = dot(d, d) * 4.0;
+          if (r2 > 1.0) discard;
+          // Each puff has its own turned, slowly churning shape rather than a perfect disc.
+          float ang = vSeed * 6.2831 + vLife * (vSeed - 0.5) * 3.0;
+          vec2 q = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * d;
+          float n = fbm(q * 4.2 + vSeed * 31.0 + vLife * 0.6);
+          float shape = 1.0 - r2;
+          // Cauliflower edges: noise eats into the rim, the middle stays dense.
+          float body = smoothstep(0.12, 0.62, shape * 1.15 + (n - 0.5) * 1.35);
+        #ifdef ADDITIVE
+          // Fire: white-hot at the core and when young, cooling to orange, then a dull red.
+          float cool = clamp(vLife * 1.2 + (1.0 - shape) * 0.5 + (0.5 - n) * 0.4, 0.0, 1.0);
+          vec3 hot = vec3(1.0, 0.86, 0.62);
+          vec3 c = mix(hot, vColor.rgb, smoothstep(0.0, 0.45, cool));
+          c = mix(c, vec3(0.55, 0.1, 0.03), smoothstep(0.55, 1.0, cool));
+          float heat = 1.0 + 0.9 * (1.0 - smoothstep(0.0, 0.5, cool));
+          gl_FragColor = vec4(c * uHdr * heat, vColor.a * body);
+        #else
+          // Smoke and dust: a lumpy ball lit by the sun on one side, self-shadowed through its middle.
+          vec3 nrm = normalize(vec3(d * 2.0 + (vec2(n) - 0.5) * 0.9, sqrt(max(1.0 - r2, 0.0)) + 0.2));
+          float sunLit = max(dot(nrm, vSun), 0.0);
+          float sunS = max(uSunColor.r, max(uSunColor.g, uSunColor.b));
+          vec3 light = vec3(0.62 - 0.12 * shape) + uSunColor * (0.75 * sunLit + 0.18 * pow(max(-vSun.z, 0.0), 4.0)) * (0.55 + 0.45 * n);
+          light /= 0.7 + 0.45 * sunS;
+          gl_FragColor = vec4(vColor.rgb * light * (0.82 + 0.36 * n), vColor.a * body);
+        #endif
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
@@ -97,6 +156,7 @@ class ParticlePool {
   update(dt: number, ox: number, oz: number, windX: number, windZ: number, scale: number, light: number): void {
     this.uniforms.uScale.value = scale;
     const pos = this.posAttr.array as Float32Array, col = this.colAttr.array as Float32Array, size = this.sizeAttr.array as Float32Array;
+    const lf = this.lifeAttr.array as Float32Array;
     for (let i = 0; i < this.n; i++) {
       const t = this.age[i] / this.life[i];
       if (t >= 1) {
@@ -115,6 +175,7 @@ class ParticlePool {
       pos[i * 3 + 1] = this.py[i];
       pos[i * 3 + 2] = this.pz[i] - oz;
       size[i] = this.size0[i] + (this.size1[i] - this.size0[i]) * Math.sqrt(t);
+      lf[i] = t;
       const fadeIn = Math.min(1, t * 8);
       col[i * 4] = this.rgba[i * 4] * light;
       col[i * 4 + 1] = this.rgba[i * 4 + 1] * light;
@@ -124,6 +185,7 @@ class ParticlePool {
     this.posAttr.needsUpdate = true;
     this.colAttr.needsUpdate = true;
     this.sizeAttr.needsUpdate = true;
+    this.lifeAttr.needsUpdate = true;
   }
 
   clear(): void {

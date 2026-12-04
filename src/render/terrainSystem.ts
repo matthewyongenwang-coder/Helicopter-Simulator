@@ -84,6 +84,30 @@ export class TerrainSystem {
             (shadows ? '#define CLOUD_SHADOWS 1\nuniform vec3 uSunDir;\nuniform float uCloudShadow;\n' + CLOUD_GLSL : ''),
         )
         .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          {
+            // Ground relief too fine for the mesh: hummocks, ruts and rock, lit by the sun.
+            float nDist = length(vViewPosition);
+            float fadeFine = 1.0 - smoothstep(60.0, 700.0, nDist);
+            float fadeMid = 1.0 - smoothstep(300.0, 4500.0, nDist);
+            if (fadeMid > 0.0) {
+              vec2 p = vDetail;
+              vec2 g = vec2(0.0);
+              if (fadeFine > 0.0) {
+                float f0 = vnoise(p * 0.55), fx = vnoise((p + vec2(0.35, 0.0)) * 0.55), fz = vnoise((p + vec2(0.0, 0.35)) * 0.55);
+                float h0 = vnoise(p * 1.9), hx = vnoise((p + vec2(0.12, 0.0)) * 1.9), hz = vnoise((p + vec2(0.0, 0.12)) * 1.9);
+                g += (vec2(fx - f0, fz - f0) / 0.35 * 0.55 + vec2(hx - h0, hz - h0) / 0.12 * 0.12) * fadeFine;
+              }
+              float m0 = vnoise(p * 0.06), mx = vnoise((p + vec2(4.0, 0.0)) * 0.06), mz = vnoise((p + vec2(0.0, 4.0)) * 0.06);
+              g += vec2(mx - m0, mz - m0) / 4.0 * 3.2 * fadeMid;
+              // Flat ground (roads, water's edge, pads) stays smoother than slopes.
+              g *= 0.55 + 0.45 * smoothstep(0.98, 0.85, dot(normal, normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0))));
+              normal = normalize(normal - mat3(viewMatrix) * vec3(g.x, 0.0, g.y));
+            }
+          }`,
+        )
+        .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
           {

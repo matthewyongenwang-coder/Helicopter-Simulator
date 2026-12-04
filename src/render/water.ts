@@ -92,8 +92,14 @@ export class Water {
           vec3 body = (uDeep + uScatter * 0.25 * facing) * (0.08 + 0.92 * uDaylight);
           vec3 col = mix(body, refl, F);
           // Sun glint.
-          float spec = pow(max(dot(normalize(R), uSunDir), 0.0), 320.0);
-          col += uSunColor * spec * 2.2 * (1.0 - uOvercast);
+          // Sun glint: a hot core that blooms, over a broader sheen on the wave faces.
+          float rs = max(dot(normalize(R), uSunDir), 0.0);
+          float spec = pow(rs, 1400.0) * 10.0 + pow(rs, 160.0) * 0.22;
+          col += uSunColor * spec * (1.0 - uOvercast);
+          // Whitecaps on steep crests when the sea is rough.
+          float steep = length(sl);
+          float foam = smoothstep(0.32, 0.55, steep) * smoothstep(0.6, 1.4, uChop) * (1.0 - smoothstep(300.0, 2500.0, dist));
+          col = mix(col, vec3(0.85, 0.9, 0.92) * (0.1 + 0.9 * uDaylight), foam * 0.6);
           float alpha = mix(0.78, 1.0, F);
           alpha = max(alpha, smoothstep(250.0, 2200.0, dist));
           gl_FragColor = vec4(col, alpha);

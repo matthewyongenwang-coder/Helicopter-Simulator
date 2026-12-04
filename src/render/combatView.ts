@@ -214,38 +214,77 @@ interface Burst {
   rise: number;
 }
 
+const NOISE3_GLSL = /* glsl */ `
+  float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float noise3(vec3 x) {
+    vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }
+  float fbm3(vec3 p) {
+    float a = 0.5, s = 0.0;
+    for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + vec3(1.7, -3.1, 2.3); a *= 0.5; }
+    return s / 0.9375;
+  }
+`;
+
 const FIREBALL_VERT = /* glsl */ `
+  uniform float uT;
+  uniform float uSeed;
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vV;
+  ${NOISE3_GLSL}
   void main() {
     vP = position;
+    // Billowing lobes: push the surface out along its normal by rolling noise.
+    float lobes = fbm3(position * 1.7 + vec3(uSeed, uSeed * 0.7 - uT * 0.9, uT * 0.35));
+    vec3 pos = position + normal * (lobes - 0.45) * 0.55;
     vN = normalize(normalMatrix * normal);
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     vV = normalize(-mv.xyz);
     gl_Position = projectionMatrix * mv;
   }`;
 
 const FIREBALL_FRAG = /* glsl */ `
   uniform float uT;
+  uniform float uAge;
   uniform float uAlpha;
   uniform float uHot;
+  uniform float uSoot;
+  uniform float uHdr;
+  uniform float uSeed;
   uniform vec3 uCol;
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vV;
-  float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-  float noise(vec3 x) {
-    vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
-               mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  ${NOISE3_GLSL}
+  // Colour of hot gas by temperature (0 cold soot … 1.2 white-hot).
+  vec3 blackbody(float t) {
+    vec3 c = mix(vec3(0.3, 0.035, 0.0), vec3(1.0, 0.3, 0.05), smoothstep(0.12, 0.5, t));
+    c = mix(c, vec3(1.0, 0.68, 0.28), smoothstep(0.5, 0.85, t));
+    return mix(c, vec3(1.0, 0.95, 0.85), smoothstep(0.85, 1.2, t));
   }
   void main() {
     float fr = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
-    float n = noise(vP * 3.2 + vec3(0.0, -uT * 2.5, uT)) * 0.6 + noise(vP * 7.5 - uT * 3.0) * 0.4;
-    vec3 c = mix(uCol, vec3(1.0, 0.94, 0.72), pow(fr, 2.0) * uHot) * (0.55 + 0.9 * n);
-    float a = uAlpha * smoothstep(0.0, 0.55, fr) * (0.45 + 0.55 * n);
-    gl_FragColor = vec4(c, a);
+    float n = fbm3(vP * 2.4 + vec3(uSeed, -uT * 1.7, uT * 0.5));
+    float edge = smoothstep(0.0, 0.5, fr);
+    if (uSoot < 0.5) {
+      // The flash of compressed air: bright, smooth, no soot.
+      vec3 c = uCol * (0.55 + 0.9 * n) * uHdr * 0.7;
+      gl_FragColor = vec4(c * uAlpha * edge, 0.0);
+      return;
+    }
+    // Hotter where we see deep into the ball and early on; it cools from the outside in.
+    float temp = fr * 0.7 * uHot + (n - 0.5) * 1.3 + 0.38 - uAge * 1.1;
+    float glow = smoothstep(0.12, 0.6, temp) * (0.8 + 1.1 * smoothstep(0.7, 1.3, temp));
+    vec3 tint = mix(vec3(1.0), uCol * 1.7, 0.35);
+    vec3 emissive = blackbody(temp) * tint * glow * uHdr;
+    // Soot wraps the cooling fire: dark, opaque, rimmed by light.
+    float soot = smoothstep(0.55, 0.0, temp) * (0.45 + 0.55 * n) * smoothstep(0.05, 0.3, uAge + 0.12);
+    vec3 sootCol = vec3(0.06, 0.052, 0.046) * (0.7 + 0.6 * n);
+    float a = uAlpha * edge;
+    gl_FragColor = vec4(emissive * a + sootCol * soot * a, soot * a * 0.92);
   }`;
 
 const RING_FRAG = /* glsl */ `
@@ -291,7 +330,7 @@ export class CombatView {
   private debrisMesh: THREE.InstancedMesh;
   private fires: Fire[] = [];
   private bursts: Burst[] = [];
-  private burstSphere = new THREE.SphereGeometry(1, 32, 20);
+  private burstSphere = new THREE.SphereGeometry(1, 64, 40);
   private burstRing = new THREE.RingGeometry(0.55, 1, 96, 1);
   private timeline: { t: number; fn: () => void }[] = [];
   readonly light = new THREE.PointLight(0xffa860, 0, 3500, 1.25);
@@ -650,7 +689,7 @@ export class CombatView {
     const nFire = Math.min(140, Math.round(22 * s * s + 14));
     for (let i = 0; i < nFire; i++) {
       const a = r() * Math.PI * 2, e = Math.asin(r() * 2 - 1), sp = (3 + 11 * r()) * Math.sqrt(s);
-      fx.glow(x, y, z, Math.cos(a) * Math.cos(e) * sp, Math.abs(Math.sin(e)) * sp * 0.9 + 2, Math.sin(a) * Math.cos(e) * sp, (0.45 + 0.6 * r()) * (0.7 + 0.3 * s), 1.2 * s, (3.5 + 4 * r()) * s, 1, 0.38 + 0.3 * r(), 0.08 + 0.06 * r(), 0.95, 2.4, 3.5);
+      fx.glow(x, y, z, Math.cos(a) * Math.cos(e) * sp, Math.abs(Math.sin(e)) * sp * 0.9 + 2, Math.sin(a) * Math.cos(e) * sp, (0.45 + 0.6 * r()) * (0.7 + 0.3 * s), 1.2 * s, (3.5 + 4 * r()) * s, 1, 0.3 + 0.25 * r(), 0.06 + 0.05 * r(), 0.5, 2.4, 3.5);
     }
     for (let i = 0; i < Math.round(10 * s + 4); i++) {
       const a = r() * Math.PI * 2, sp = 25 + 45 * r();
@@ -671,8 +710,12 @@ export class CombatView {
         fx.smoke(x, Math.max(g, 0) + 0.6, z, Math.cos(a) * sp, 1 + r() * 2, Math.sin(a) * sp, 2 + r() * 2, 1.5 * s, (6 + 4 * r()) * s, c, c * 0.9, c * 0.75, 0.5, 1.4, 0.3);
       }
     }
-    if (s >= 0.85) this.addBurst(false, x, y, z, 0.2 * s, 5.5 * s, 0.38, 0.95);
-    this.flashLight(x, y, z, 9000 * s * s);
+    if (s >= 0.3) this.addBurst(false, x, y, z, 0.3 * s, 4.6 * s, 0.6 + 0.3 * s, 0.95, undefined, 1, 0.12, 1.2 * s);
+    {
+      const d = Math.hypot(x - this.cam.x, y - this.cam.y, z - this.cam.z);
+      this.engine.flash = Math.max(this.engine.flash, Math.min(0.5, (6 * s) / (d + 30)));
+    }
+    this.flashLight(x, y, z, 4500 * s * s);
     this.shake(x, y, z, 0.6 * s);
   }
 
@@ -770,12 +813,18 @@ export class CombatView {
     let b = this.bursts.find((q) => q.age >= q.life && q.ring === ring);
     if (!b) {
       const mat = new THREE.ShaderMaterial({
-        uniforms: { uT: { value: 0 }, uAlpha: { value: 0 }, uHot: { value: 1 }, uCol: { value: new THREE.Color() } },
+        uniforms: {
+          uT: { value: 0 }, uAge: { value: 0 }, uAlpha: { value: 0 }, uHot: { value: 1 }, uSoot: { value: 1 },
+          uSeed: { value: 0 }, uCol: { value: new THREE.Color() }, uHdr: this.engine.hdrGain,
+        },
         vertexShader: FIREBALL_VERT,
         fragmentShader: ring ? RING_FRAG : FIREBALL_FRAG,
         transparent: true,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        // The fireball is premultiplied: emitted light adds, soot covers what is behind it.
+        blending: ring ? THREE.AdditiveBlending : THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
         side: ring ? THREE.DoubleSide : THREE.FrontSide,
       });
       const mesh = new THREE.Mesh(ring ? this.burstRing : this.burstSphere, mat);
@@ -797,6 +846,8 @@ export class CombatView {
     if (ring) b.mat.uniforms.uCol.value.setRGB(1, 0.86, 0.66);
     else b.mat.uniforms.uCol.value.copy(color);
     b.mat.uniforms.uHot.value = hot;
+    b.mat.uniforms.uSoot.value = hot > 0 ? 1 : 0;
+    b.mat.uniforms.uSeed.value = this.rnd() * 50;
     b.mesh.visible = true;
   }
 
@@ -814,6 +865,7 @@ export class CombatView {
       b.mesh.scale.setScalar(b.r0 + (b.r1 - b.r0) * grow);
       b.mesh.position.set(b.x - o.x, b.y + b.rise * b.age, b.z - o.z);
       b.mat.uniforms.uT.value = this.time;
+      b.mat.uniforms.uAge.value = t;
       const fade = t < b.hold ? 1 : Math.pow(1 - (t - b.hold) / (1 - b.hold), 2);
       b.mat.uniforms.uAlpha.value = b.alpha * fade * Math.min(1, t * 12);
     }

@@ -33,13 +33,22 @@ export interface AudioFrame {
  *   gearbox: a filtered sawtooth rumble
  *   wind, rain: filtered noise
  *   alerts:  master caution chime, autohover tones
- *   events:  impacts, explosion, thunder
+ *   events:  layered blasts (shock, thump, body, rumble, debris), ground
+ *            impacts and thunder, built from brown and pink noise through an
+ *            outdoor reverb, so they land as dull and heavy, never metallic
  */
 export class FlightAudio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private outside!: BiquadFilterNode;
   private noise!: AudioBuffer;
+  /** Brown (1/f²) and pink (1/f) noise: the deep, solid stuff blasts and crashes are made of. */
+  private brown!: AudioBuffer;
+  private pink!: AudioBuffer;
+  /** Outdoor reverb send: ground reflections and a long, darkening tail. */
+  private reverbIn!: GainNode;
+  /** Soft saturation for blasts: weight without the harsh edge of clipping. */
+  private boomBus!: WaveShaperNode;
   private nodes: { stop(): void }[] = [];
   private p: {
     slapOsc: OscillatorNode;
@@ -84,8 +93,12 @@ export class FlightAudio {
     const ctx = new AC();
     this.ctx = ctx;
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -14;
-    comp.ratio.value = 4;
+    comp.threshold.value = -12;
+    comp.knee.value = 8;
+    comp.ratio.value = 5;
+    comp.attack.value = 0.004;
+    // A slow release so a blast's tail is not pumped back up under it.
+    comp.release.value = 0.35;
     comp.connect(ctx.destination);
     this.master = ctx.createGain();
     this.master.gain.value = this.muted ? 0 : this.volume;
@@ -99,6 +112,17 @@ export class FlightAudio {
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const ch = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    this.brown = makeBrown(ctx, 4);
+    this.pink = makePink(ctx, 4);
+    const verb = ctx.createConvolver();
+    verb.buffer = makeOutdoorIR(ctx, 3.2);
+    this.reverbIn = ctx.createGain();
+    this.reverbIn.gain.value = 0.55;
+    this.reverbIn.connect(verb).connect(this.outside);
+    this.boomBus = ctx.createWaveShaper();
+    this.boomBus.curve = softClipCurve(2.0);
+    this.boomBus.oversample = '2x';
+    this.boomBus.connect(this.outside);
     if (this.aircraft && this.visual) this.build();
   }
 
@@ -279,36 +303,6 @@ export class FlightAudio {
     }
   }
 
-  /** A burst of filtered noise: impacts, explosions, thunder. */
-  private burst(level: number, f0: number, f1: number, decay: number, delay = 0): void {
-    if (!this.ctx) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime + delay;
-    const s = ctx.createBufferSource();
-    s.buffer = this.noise;
-    const b = ctx.createBiquadFilter();
-    b.type = 'lowpass';
-    b.frequency.setValueAtTime(f0, t);
-    b.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + decay);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(level, t + 0.01);
-    g.gain.setTargetAtTime(0, t + 0.02, decay / 3);
-    s.connect(b).connect(g).connect(this.outside);
-    s.start(t, Math.random());
-    s.stop(t + decay * 2 + 0.5);
-  }
-
-  impact(speed: number): void {
-    const k = Math.min(1, speed / 8);
-    if (k > 0.05) this.burst(0.25 + 0.6 * k, 600 + 1800 * k, 60, 0.15 + 0.25 * k);
-  }
-
-  explode(): void {
-    this.burst(1.2, 3500, 40, 2.2);
-    this.burst(0.8, 200, 30, 3.5, 0.05);
-  }
-
   /** Filtered noise with a sweeping cutoff: gunfire, whooshes, cracks. */
   private noiseHit(level: number, type: BiquadFilterType, f0: number, f1: number, decay: number, delay = 0, q = 0.7, inside = false): void {
     if (!this.ctx) return;
@@ -347,8 +341,9 @@ export class FlightAudio {
 
   /** One round from the aircraft's own gun: a sharp report over a low thump. */
   gunShot(heavy: boolean): void {
-    this.noiseHit(heavy ? 0.5 : 0.36, 'lowpass', heavy ? 2600 : 3600, 160, heavy ? 0.1 : 0.07);
-    this.burst(heavy ? 0.5 : 0.3, 260, 50, heavy ? 0.14 : 0.09);
+    this.noiseHit(heavy ? 0.42 : 0.3, 'lowpass', heavy ? 2600 : 3600, 160, heavy ? 0.1 : 0.07);
+    this.thump(heavy ? 0.5 : 0.3, heavy ? 140 : 180, 55, heavy ? 0.09 : 0.06);
+    this.layer(this.brown, heavy ? 0.35 : 0.2, 'lowpass', 900, 120, 0.002, heavy ? 0.16 : 0.1, 0, 0.7, this.outside, 0.12);
   }
 
   /** Enemy fire heard from a distance (arrives late, sounds duller further off). */
@@ -362,8 +357,8 @@ export class FlightAudio {
   missileLaunch(enemy: boolean, distance: number): void {
     const k = enemy ? Math.max(0.1, 1 - distance / 4000) : 1;
     const delay = enemy ? Math.min(6, distance / 343) : 0;
-    this.burst(0.5 * k, 900, 60, 0.35, delay);
-    this.noiseHit(0.45 * k, 'bandpass', 500, 2600, 1.3, delay, 1.4);
+    this.layer(this.brown, 0.6 * k, 'lowpass', 900, 80, 0.01, 0.4, delay, 0.7, this.boomBus, 0.2);
+    this.noiseHit(0.4 * k, 'bandpass', 500, 2600, 1.3, delay, 1.1);
   }
 
   flarePop(): void {
@@ -371,29 +366,282 @@ export class FlightAudio {
     this.noiseHit(0.12, 'bandpass', 3000, 1400, 0.6, 0.03, 2);
   }
 
-  /** A blast: louder and deeper the bigger it is, late by the distance. */
-  boom(distance: number, size: number): void {
-    const k = Math.max(0.05, 1 - distance / (2500 + 2500 * size));
-    const delay = Math.min(6, distance / 343);
-    this.burst(Math.min(1.4, 0.55 * size * k + 0.1), 600 + 2600 * k, 35, 0.7 + 0.8 * size, delay);
-    this.burst(Math.min(1.2, 0.5 * size * k), 160, 25, 1.4 + 1.2 * size, delay + 0.04);
-  }
-
   /** A round passing close by. */
   crack(): void {
     this.noiseHit(0.32, 'highpass', 4200, 1800, 0.035);
   }
 
-  /** A round striking the airframe. */
-  ping(heavy: boolean): void {
-    this.noiseHit(heavy ? 0.9 : 0.5, 'bandpass', heavy ? 1400 : 2400, 500, heavy ? 0.25 : 0.1, 0, 3, true);
-    if (heavy) this.burst(0.9, 1200, 40, 1.0);
+  // ---- One-shot layers ------------------------------------------------------------
+
+  /**
+   * A shaped noise layer: `buf` through a filter that sweeps f0 → f1, with an
+   * attack and an exponential decay, sent to `dest` and (by `send`) the reverb.
+   */
+  private layer(buf: AudioBuffer, level: number, type: BiquadFilterType, f0: number, f1: number, attack: number, decay: number, delay: number, q: number, dest: AudioNode, send = 0): void {
+    if (!this.ctx || level <= 0.001) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.005 + delay;
+    const s = ctx.createBufferSource();
+    s.buffer = buf;
+    const b = ctx.createBiquadFilter();
+    b.type = type;
+    b.Q.value = q;
+    b.frequency.setValueAtTime(f0, t);
+    b.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + attack + decay);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(level, t + Math.max(0.001, attack));
+    g.gain.setTargetAtTime(0, t + attack, decay / 3);
+    s.connect(b).connect(g).connect(dest);
+    if (send > 0) {
+      const sg = ctx.createGain();
+      sg.gain.value = send;
+      g.connect(sg).connect(this.reverbIn);
+    }
+    s.start(t, Math.random() * Math.max(0, buf.duration - (attack + decay * 2 + 0.6)));
+    s.stop(t + attack + decay * 2.5 + 0.2);
   }
 
+  /** A falling sine: the chest-punch body of a blast or a heavy landing. */
+  private thump(level: number, f0: number, f1: number, decay: number, delay = 0, dest: AudioNode = this.boomBus): void {
+    if (!this.ctx || level <= 0.001) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.005 + delay;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(15, f1), t + decay * 1.2);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(level, t + 0.004);
+    g.gain.setTargetAtTime(0, t + 0.01, decay / 2.5);
+    o.connect(g).connect(dest);
+    o.start(t);
+    o.stop(t + decay * 2.5 + 0.2);
+  }
+
+  /**
+   * Many tiny dull grains spread over time: debris landing, earth and stones
+   * falling back, a crumpling airframe. Low-Q filters keep it from ringing.
+   */
+  private crackle(count: number, spread: number, level: number, fLo: number, fHi: number, delay: number, dest: AudioNode, send = 0): void {
+    if (!this.ctx || level <= 0.001) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + 0.005 + delay;
+    const out = ctx.createGain();
+    out.gain.value = level;
+    out.connect(dest);
+    if (send > 0) {
+      const sg = ctx.createGain();
+      sg.gain.value = send;
+      out.connect(sg).connect(this.reverbIn);
+    }
+    for (let i = 0; i < count; i++) {
+      const r = Math.random();
+      // Most land early, a few straggle in late.
+      const t = t0 + spread * r * r;
+      const dur = 0.008 + Math.random() * 0.04;
+      const s = ctx.createBufferSource();
+      s.buffer = Math.random() < 0.5 ? this.pink : this.brown;
+      const b = ctx.createBiquadFilter();
+      b.type = 'bandpass';
+      b.Q.value = 0.6 + Math.random() * 0.5;
+      b.frequency.value = fLo * Math.pow(fHi / fLo, Math.random());
+      const g = ctx.createGain();
+      const a = (0.35 + 0.65 * Math.random()) * (1 - 0.6 * r);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(a, t + 0.0015);
+      g.gain.setTargetAtTime(0, t + 0.002, dur / 3);
+      s.connect(b).connect(g).connect(out);
+      s.start(t, Math.random() * 3);
+      s.stop(t + dur * 2 + 0.05);
+    }
+  }
+
+  /** A low-pass for one event: the further away, the more the air eats the highs. */
+  private air(distance: number): BiquadFilterNode {
+    const f = this.ctx!.createBiquadFilter();
+    f.type = 'lowpass';
+    f.Q.value = 0.5;
+    f.frequency.value = Math.max(220, 16000 * Math.exp(-distance / 520));
+    f.connect(this.boomBus);
+    return f;
+  }
+
+  /**
+   * An explosion `size` (1 ≈ a missile warhead) at `distance` metres.
+   * Layers, from the front: a short shock crack, a deep falling thump, the
+   * broadband body, a rolling rumble that lingers, and debris pattering down.
+   * Arrives late by the distance; far ones lose their highs and keep the rumble.
+   */
+  private blast(distance: number, size: number, extraDelay = 0): void {
+    if (!this.ctx) return;
+    const near = Math.max(0, 1 - distance / (2600 + 2400 * size));
+    if (near <= 0.01) return;
+    const delay = Math.min(7, distance / 343) + extraDelay;
+    const loud = Math.min(1.5, (0.35 + 0.65 * size) * Math.pow(near, 1.3));
+    const close = Math.max(0, 1 - distance / 700);
+    const air = this.air(distance);
+    const big = Math.min(1, size / 3);
+    const send = 0.25 + 0.5 * (1 - close);
+    // Shock front: only near, a very short dense crack.
+    if (close > 0) this.layer(this.pink, 0.9 * loud * close, 'highpass', 700, 300, 0.001, 0.035, delay, 0.5, air, 0.2);
+    // The punch you feel: two falling sines, the second an octave-ish lower.
+    this.thump(1.0 * loud, 85 - 25 * big, 32, 0.32 + 0.25 * size, delay, air);
+    this.thump(0.7 * loud, 55 - 18 * big, 24, 0.5 + 0.4 * size, delay + 0.012, air);
+    // Body: brown noise that starts wide open and closes down fast.
+    this.layer(this.brown, 1.1 * loud, 'lowpass', 2600 + 2400 * close, 110, 0.004, 0.55 + 0.45 * size, delay, 0.6, air, send);
+    // The "boom" itself: lower mids that give it mass rather than hiss.
+    this.layer(this.pink, 0.7 * loud, 'bandpass', 700, 200, 0.006, 0.3 + 0.2 * size, delay, 0.5, air, send);
+    // Rolling rumble: swells a little after the hit and hangs on.
+    this.layer(this.brown, 0.75 * loud, 'lowpass', 260, 55, 0.12 + 0.1 * size, 1.8 + 1.4 * size, delay + 0.04, 0.7, air, send * 1.2);
+    if (size > 2) this.layer(this.brown, 0.5 * loud, 'lowpass', 140, 40, 0.5, 3 + size, delay + 0.6, 0.8, air, send);
+    // Debris and earth falling back.
+    if (close > 0.05 && size >= 0.6) {
+      this.crackle(Math.round(10 + 14 * size), 0.8 + 1.2 * size, 0.28 * loud * close, 250, 2200, delay + 0.15, air, 0.25);
+    }
+  }
+
+  /** Touching down or striking the ground at `speed` m/s. */
+  impact(speed: number): void {
+    const k = Math.min(1, speed / 9);
+    if (k < 0.04) return;
+    const dest = this.boomBus;
+    // Skids and airframe meeting the ground: a dull thud, never a clang.
+    this.thump(0.25 + 0.75 * k, 95 + 40 * k, 38, 0.12 + 0.2 * k, 0, dest);
+    this.layer(this.brown, 0.3 + 0.9 * k, 'lowpass', 500 + 2200 * k, 90, 0.002, 0.12 + 0.35 * k, 0, 0.6, dest, 0.15 * k);
+    if (k > 0.3) {
+      // Hard: the structure crunches and bits scatter.
+      this.layer(this.pink, 0.5 * k, 'bandpass', 900, 260, 0.003, 0.18 + 0.2 * k, 0.01, 0.5, dest, 0.2);
+      this.crackle(Math.round(8 + 30 * k), 0.25 + 0.6 * k, 0.35 * k, 180, 1600, 0.02, dest, 0.2);
+    }
+  }
+
+  /** Our own aircraft blowing up around us. */
+  explode(): void {
+    this.blast(8, 2.4);
+    // The airframe breaking up: a long crunch and secondary pops as fuel and ammunition go.
+    this.crackle(46, 2.6, 0.45, 160, 1800, 0.05, this.boomBus, 0.3);
+    this.blast(14, 0.7, 0.45 + Math.random() * 0.3);
+    this.blast(20, 0.5, 1.2 + Math.random() * 0.6);
+  }
+
+  /** A blast: louder and deeper the bigger it is, late by the distance. */
+  boom(distance: number, size: number): void {
+    this.blast(distance, size);
+  }
+
+  /** A round striking the airframe: a hard knock through the structure, not a bell. */
+  ping(heavy: boolean): void {
+    if (!this.ctx) return;
+    if (heavy) {
+      this.blast(6, 1.3);
+      this.crackle(30, 1.2, 0.4, 200, 2000, 0.03, this.master, 0.2);
+      return;
+    }
+    this.thump(0.55, 210, 90, 0.05, 0, this.master);
+    this.layer(this.pink, 0.55, 'bandpass', 1600, 700, 0.001, 0.05, 0, 0.6, this.master);
+    this.crackle(4, 0.08, 0.25, 600, 3000, 0.005, this.master);
+  }
+
+  /** Thunder: a crack if the strike is close, then rolling peals that arrive over seconds. */
   thunder(distance: number): void {
+    if (!this.ctx) return;
     const k = Math.max(0.15, 1 - distance / 9000);
     const delay = distance / 343;
-    this.burst(0.5 * k, 900 * k + 120, 35, 2.5 + 2 * (1 - k), delay);
-    this.burst(0.35 * k, 160, 25, 4, delay + 0.25);
+    const air = this.air(distance * 0.6);
+    if (distance < 1500) {
+      const c = 1 - distance / 1500;
+      this.layer(this.pink, 0.8 * c, 'highpass', 1800, 600, 0.002, 0.25, delay, 0.5, air, 0.6);
+      this.thump(0.9 * c, 70, 28, 0.6, delay, air);
+    }
+    const peals = 3 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < peals; i++) {
+      const t = delay + 0.1 + i * (0.5 + Math.random() * 0.9);
+      const l = 0.55 * k * (1 - i / (peals + 1));
+      this.layer(this.brown, l, 'lowpass', 300 + 500 * k, 45, 0.15 + Math.random() * 0.3, 1.4 + Math.random() * 1.6, t, 0.7, air, 0.8);
+    }
   }
+}
+
+/** Brown noise (integrated white), normalised. */
+function makeBrown(ctx: BaseAudioContext, seconds: number): AudioBuffer {
+  const n = Math.floor(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  let last = 0, peak = 0;
+  for (let i = 0; i < n; i++) {
+    last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+    d[i] = last;
+    peak = Math.max(peak, Math.abs(last));
+  }
+  // Remove any DC wander, then scale to full range.
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += d[i];
+  mean /= n;
+  for (let i = 0; i < n; i++) d[i] = (d[i] - mean) / (peak || 1) * 0.95;
+  return buf;
+}
+
+/** Pink noise (Paul Kellet's filter), normalised. */
+function makePink(ctx: BaseAudioContext, seconds: number): AudioBuffer {
+  const n = Math.floor(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, peak = 0;
+  for (let i = 0; i < n; i++) {
+    const w = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + w * 0.0555179;
+    b1 = 0.99332 * b1 + w * 0.0750759;
+    b2 = 0.969 * b2 + w * 0.153852;
+    b3 = 0.8665 * b3 + w * 0.3104856;
+    b4 = 0.55 * b4 + w * 0.5329522;
+    b5 = -0.7616 * b5 - w * 0.016898;
+    const v = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+    b6 = w * 0.115926;
+    d[i] = v;
+    peak = Math.max(peak, Math.abs(v));
+  }
+  for (let i = 0; i < n; i++) d[i] = (d[i] / (peak || 1)) * 0.95;
+  return buf;
+}
+
+/**
+ * An open-air impulse response: two quick ground reflections, then a diffuse
+ * tail (terrain, trees, buildings) that loses its highs as it dies away.
+ */
+function makeOutdoorIR(ctx: BaseAudioContext, seconds: number): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const n = Math.floor(sr * seconds);
+  const buf = ctx.createBuffer(2, n, sr);
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    let y = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      // The tail builds over the first ~60 ms, then decays (about 3 s to -60 dB).
+      const env = Math.min(1, t / 0.06) * Math.exp(-t / 0.45);
+      const cut = Math.max(0.015, 0.75 * Math.exp(-t * 2.4));
+      y += cut * ((Math.random() * 2 - 1) - y);
+      d[i] = y * env * 0.6;
+    }
+    // Ground and near-object reflections, slightly different each side.
+    for (const [ms, a] of [[11 + c * 3, 0.55], [27 + c * 5, 0.32], [46 - c * 4, 0.2]] as [number, number][]) {
+      const i0 = Math.floor((ms / 1000) * sr);
+      for (let k = 0; k < 64 && i0 + k < n; k++) d[i0 + k] += a * Math.exp(-k / 9) * (k % 2 ? -1 : 1) * 0.5;
+    }
+  }
+  return buf;
+}
+
+/** tanh soft clip, normalised so full scale stays full scale. */
+function softClipCurve(drive: number): Float32Array<ArrayBuffer> {
+  const n = 2048;
+  const curve = new Float32Array(n);
+  const norm = Math.tanh(drive);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.tanh(drive * x) / norm;
+  }
+  return curve;
 }

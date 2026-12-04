@@ -20,6 +20,10 @@ export interface GraphicsPreset {
   /** Water wave octaves and cloud detail. */
   waterDetail: number;
   clouds: boolean;
+  /** HDR bloom, sun shafts and colour grading. */
+  postfx: boolean;
+  /** Softening of shadow edges, in shadow-map texels. */
+  shadowSoftness: number;
   workers: number;
 }
 
@@ -39,6 +43,8 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     detailRadius: 600,
     waterDetail: 3,
     clouds: false,
+    postfx: false,
+    shadowSoftness: 1,
     workers: 2,
   },
   medium: {
@@ -56,6 +62,8 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     detailRadius: 900,
     waterDetail: 5,
     clouds: true,
+    postfx: true,
+    shadowSoftness: 2,
     workers: 4,
   },
   high: {
@@ -73,6 +81,8 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     detailRadius: 1200,
     waterDetail: 6,
     clouds: true,
+    postfx: true,
+    shadowSoftness: 3,
     workers: 6,
   },
 };

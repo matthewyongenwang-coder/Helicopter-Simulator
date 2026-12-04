@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { GRAPHICS, TERRAIN_LOD, type GraphicsPreset, type QualityName } from '../data/graphics';
+import { installAtmosphere } from './atmosphere';
 import { NightVision } from './nightVision';
+import { PostFX } from './postfx';
+
+// Sun-lit haze for every fogged material: must be in place before any is compiled.
+installAtmosphere();
 
 /**
  * Renderer, scene, camera and the floating origin.
@@ -24,6 +29,18 @@ export class Engine {
   readonly originUniform = { value: new THREE.Vector2() };
   readonly timeUniform = { value: 0 };
   readonly nightVision: NightVision;
+  /** HDR bloom, sun shafts and grading (null on low quality). */
+  postfx: PostFX | null = null;
+  /** Sun direction (world) and its colour × strength, shared with particle lighting. Set by the sky. */
+  readonly sunDir = { value: new THREE.Vector3(0.4, 0.7, 0.5).normalize() };
+  readonly sunColor = { value: new THREE.Color(1, 1, 1) };
+  /** Linear multiplier on fire and other self-lit effects: bright enough to bloom when post is on. */
+  readonly hdrGain = { value: 1 };
+  /** A flash over the whole frame (big blasts), linear; decays on its own. */
+  flash = 0;
+  private sunUv = new THREE.Vector2();
+  private tmp = new THREE.Vector3();
+  private fwd = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, quality: QualityName) {
     this.canvas = canvas;
@@ -40,11 +57,13 @@ export class Engine {
     this.renderer.toneMappingExposure = 0.82;
     this.renderer.shadowMap.enabled = this.quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.setClearColor(0x000000, 1);
     // Without a reversed depth buffer the far terrain needs a more distant near plane.
     const reversed = this.renderer.capabilities.reversedDepthBuffer;
     this.camera = new THREE.PerspectiveCamera(62, 1, reversed ? 0.35 : 1.2, 60000);
     this.scene.add(this.camera);
     this.nightVision = new NightVision(this.renderer, this.quality.antialias ? 4 : 0);
+    this.setupPost();
     this.resize();
   }
 
@@ -52,7 +71,18 @@ export class Engine {
     this.qualityName = name;
     this.quality = GRAPHICS[name];
     this.renderer.shadowMap.enabled = this.quality.shadows;
+    this.setupPost();
     this.resize();
+  }
+
+  private setupPost(): void {
+    const want = this.quality.postfx;
+    if (want && !this.postfx) this.postfx = new PostFX(this.renderer, this.quality.antialias ? 4 : 0);
+    else if (!want && this.postfx) {
+      this.postfx.dispose();
+      this.postfx = null;
+    }
+    this.hdrGain.value = want ? 1.9 : 1.1;
   }
 
   resize(): void {
@@ -86,7 +116,34 @@ export class Engine {
 
   /** Draw a frame, through the night-vision goggles when they are on. */
   render(dt = 0, daylight = 1): void {
-    if (this.nightVision.enabled) this.nightVision.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure);
-    else this.renderer.render(this.scene, this.camera);
+    const flash = this.flash;
+    this.flash *= Math.exp(-dt * 4);
+    if (this.nightVision.enabled) {
+      this.nightVision.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure);
+      return;
+    }
+    if (!this.postfx) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    // Where the sun is on screen, and how much of it is in front of the camera.
+    const cam = this.camera;
+    const sun = this.sunDir.value;
+    cam.getWorldDirection(this.fwd);
+    const facing = this.fwd.dot(sun);
+    this.tmp.copy(cam.position).addScaledVector(sun, 1000).project(cam);
+    this.sunUv.set(this.tmp.x * 0.5 + 0.5, this.tmp.y * 0.5 + 0.5);
+    const c = this.sunColor.value;
+    const strength = Math.max(c.r, c.g, c.b);
+    const onScreen = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(this.tmp.x), Math.abs(this.tmp.y)), 1.0, 1.6);
+    const amount = facing > 0 ? THREE.MathUtils.smoothstep(facing, 0.0, 0.5) * onScreen * Math.min(1, strength) * THREE.MathUtils.smoothstep(sun.y, -0.02, 0.08) : 0;
+    this.postfx.render(this.scene, cam, {
+      dt,
+      exposure: this.renderer.toneMappingExposure,
+      sunUv: this.sunUv,
+      sunAmount: amount,
+      sunColor: c,
+      flash,
+    });
   }
 }
