@@ -9,6 +9,7 @@ import { SupplyView } from '../render/supplyView';
 import { Clouds } from '../render/clouds';
 import { Effects } from '../render/effects';
 import { Engine } from '../render/engine';
+import { Hangar } from '../render/hangar';
 import { buildHeliModel, type HeliModel } from '../render/heliModel';
 import { PropSystem } from '../render/propSystem';
 import { Sky } from '../render/sky';
@@ -71,6 +72,8 @@ export class Game {
   readonly props: PropSystem;
   readonly sky: Sky;
   readonly rig: CameraRig;
+  /** The menu's backdrop: the chosen aircraft parked indoors, away from the helipads. */
+  readonly hangar: Hangar;
   readonly clouds: Clouds;
   readonly effects: Effects;
   readonly weather: WeatherSystem;
@@ -167,6 +170,7 @@ export class Game {
       onStructures: (key, cell) => this.env.colliders.add(key, cell.x0, cell.z0, cell.colliders),
       onRemove: (key) => this.env.colliders.remove(key),
     });
+    this.hangar = new Hangar(this.engine);
     this.rig = new CameraRig(this.engine, (x, z) => this.env.ground(x, z));
     this.effects = new Effects(this.engine);
     this.combat = new Combat(this.world, { hit: (amount, reason, crit) => this.sim.heli.takeHit(amount, reason, crit) });
@@ -228,6 +232,7 @@ export class Game {
     );
     this.input.attach(this.sim, () => this.sim.actions.releaseAll());
     this.model = buildHeliModel(data);
+    this.hangar.show(data);
     this.engine.scene.add(this.model.root);
     this.charred = false;
     this.castsShadow = true;
@@ -339,7 +344,9 @@ export class Game {
     this.water.update(this.sky.daylight);
     this.updateEnvironmentMap(dt);
     this.onFrame?.(dt);
-    e.render(dt, this.sky.daylight);
+    // The world keeps streaming in round the start point behind the menu, so flying starts at once.
+    if (this.mode === 'menu') this.hangar.render(dt, this.sky.daylight);
+    else e.render(dt, this.sky.daylight);
     if (this.frames % 6 === 0 && this.hud.classList.contains('on')) this.drawDebug();
   }
 
