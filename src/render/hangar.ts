@@ -14,11 +14,19 @@ const DOOR_H = 18;
 /** Truss spacing along the hangar. */
 const BAY = 12;
 
+/** Seconds from pressing Fly to the door starting to move, the door's travel, and the hand-over to the flight. */
+const DOOR_DELAY = 0.3;
+const DOOR_TRAVEL = 1.9;
+const LAUNCH_TIME = 2.5;
+
 /**
  * The menu's backdrop: the chosen aircraft parked in a hangar, with the camera
  * drifting slowly round it. A scene of its own, so the menu never shows (or
  * sits on) a helipad other pilots spawn on. Built once from simple boxes and
  * canvas textures; only the aircraft is rebuilt when the choice changes.
+ *
+ * The door stays shut while the menu is up. Pressing Fly slides it open as the
+ * camera swings round behind the aircraft to look out at the daylight.
  */
 export class Hangar {
   readonly scene = new THREE.Scene();
@@ -34,6 +42,17 @@ export class Hangar {
   private readonly doorLight: THREE.DirectionalLight;
   private readonly blob: THREE.Mesh;
   private readonly aniso: number;
+  /** The two door leaves, left then right, and how far open they are (0–1). */
+  private leaves: THREE.Mesh[] = [];
+  private door = 0;
+  /** Seconds since Fly was pressed, or −1 when not launching. */
+  private launchT = -1;
+  private onOpened: (() => void) | null = null;
+  private yawGoal = 0;
+  private vYaw = 0;
+  /** How much of the frame leaves room for the menu panels (1 in the menu, 0 once they are gone). */
+  private frame = 1;
+  private readonly look = new THREE.Vector3();
 
   constructor(private engine: Engine) {
     const s = this.scene;
@@ -49,6 +68,7 @@ export class Hangar {
 
     this.buildShell();
     this.sky = this.buildDoor();
+    this.setDoor(0);
     this.buildStructure();
     this.buildProps();
 
@@ -117,38 +137,104 @@ export class Hangar {
     this.modelId = data.id;
   }
 
+  /**
+   * Open the door and swing the camera round to look out of it; `done` runs once it
+   * is open. With reduced motion there is nothing to watch, so `done` runs at once.
+   */
+  launch(done: () => void): void {
+    if (this.still) {
+      done();
+      return;
+    }
+    this.launchT = 0;
+    this.onOpened = done;
+    // The camera's drift carries into the swing, so it never jolts.
+    this.vYaw = 0.045;
+    // Behind the tail, a little to one side: whichever way round is nearer.
+    const goal = Math.PI + 0.5;
+    this.yawGoal = goal + Math.round((this.yaw - goal) / (Math.PI * 2)) * Math.PI * 2;
+  }
+
+  /** Cut the door short and go straight to the flight. */
+  skip(): void {
+    if (this.launchT >= 0) this.finish();
+  }
+
+  /** Back to the menu: door shut, framing beside the panels. */
+  reset(): void {
+    this.launchT = -1;
+    this.onOpened = null;
+    this.frame = 1;
+    this.setDoor(0);
+  }
+
+  get launching(): boolean {
+    return this.launchT >= 0;
+  }
+
+  private finish(): void {
+    const done = this.onOpened;
+    this.launchT = -1;
+    this.onOpened = null;
+    done?.();
+  }
+
+  private setDoor(v: number): void {
+    this.door = v;
+    const half = DOOR_W / 4 + 0.05;
+    // Each leaf slides out along its track behind the cladding beside the opening.
+    this.leaves[0].position.x = -half - v * (DOOR_W / 2 + 0.6);
+    this.leaves[1].position.x = half + v * (DOOR_W / 2 + 0.6);
+  }
+
   /** Draw the hangar. `daylight` (0–1) colours the sky seen through the door. */
   render(dt: number, daylight: number): void {
     const r = this.engine.renderer, cam = this.camera;
     const el = r.domElement;
     const w = el.clientWidth || window.innerWidth, h = el.clientHeight || window.innerHeight;
-    if (w !== this.size.w || h !== this.size.h) {
+    let p = 0;
+    if (this.launchT >= 0) {
+      const t = (this.launchT += dt);
+      p = smooth(t / 1.4);
+      // A heavy motorised door: slow to start, slow to stop.
+      this.setDoor(smooth((t - DOOR_DELAY) / DOOR_TRAVEL));
+      // Critically damped swing round to the goal, starting from the drift it had.
+      const k = 6, c = 2 * Math.sqrt(k);
+      this.vYaw += (k * (this.yawGoal - this.yaw) - c * this.vYaw) * dt;
+      this.yaw += this.vYaw * dt;
+      // The panels are gone: let the aircraft come back to the middle of the frame.
+      this.frame = 1 - p;
+      if (t >= LAUNCH_TIME) this.finish();
+    } else if (!this.still) this.yaw += dt * 0.045;
+
+    if (w !== this.size.w || h !== this.size.h || this.launchT >= 0) {
       this.size.w = w;
       this.size.h = h;
       cam.aspect = w / h;
       // The menu's panels cover the left of the screen: frame the aircraft in the space to their right.
-      const shift = w > 1050 ? w * 0.23 : w > 760 ? w * 0.12 : 0;
-      if (shift) cam.setViewOffset(w, h, -shift, 0, w, h);
+      const shift = (w > 1050 ? w * 0.23 : w > 760 ? w * 0.12 : 0) * this.frame;
+      if (shift > 0.5) cam.setViewOffset(w, h, -shift, 0, w, h);
       else cam.clearViewOffset();
       cam.updateProjectionMatrix();
     }
-    if (!this.still) this.yaw += dt * 0.045;
     // Fit the aircraft's bounding sphere to the open part of the view, then drift round it a little above eye level.
     const vFov = THREE.MathUtils.degToRad(cam.fov);
-    const fit = Math.min(vFov, 2 * Math.atan(Math.tan(vFov / 2) * cam.aspect * 0.5));
+    const fit = Math.min(vFov, 2 * Math.atan(Math.tan(vFov / 2) * cam.aspect * (0.5 + 0.2 * p)));
     const dist = THREE.MathUtils.clamp((this.radius / Math.sin(fit / 2)) * 0.8, 9, 44);
-    const elev = 0.26;
+    const elev = 0.26 - 0.12 * p;
     const t = this.target;
     cam.position.set(
       t.x + Math.sin(this.yaw) * Math.cos(elev) * dist,
       Math.max(1.7, t.y + Math.sin(elev) * dist),
       t.z + Math.cos(this.yaw) * Math.cos(elev) * dist,
     );
-    cam.lookAt(t.x, t.y - 0.2, t.z);
+    // While launching, the eye is drawn past the aircraft toward the door.
+    this.look.set(t.x, t.y - 0.2, t.z).lerp(new THREE.Vector3(0, DOOR_H * 0.4, D / 2), 0.22 * p);
+    cam.lookAt(this.look);
 
     const day = THREE.MathUtils.clamp(daylight, 0, 1);
     this.sky.color.setRGB(0.05 + 0.85 * day, 0.07 + 0.86 * day, 0.13 + 0.87 * day);
-    this.doorLight.intensity = 0.15 + 1.4 * day;
+    this.doorLight.intensity = (0.12 + 0.95 * day) * (0.06 + 0.94 * this.door);
     this.doorLight.color.setRGB(0.55 + 0.4 * day, 0.62 + 0.36 * day, 0.85 + 0.15 * day);
     r.render(this.scene, cam);
   }
@@ -235,9 +321,12 @@ export class Hangar {
     back.position.set(0, DOOR_H * 1.4, D / 2 + 70);
     back.rotation.y = Math.PI;
     s.add(back);
-    // The door leaves, slid open behind the cladding either side.
-    const leaf = new THREE.MeshStandardMaterial({ map: claddingTexture(), color: 0x8f949a, roughness: 0.55, metalness: 0.35 });
-    for (const sx of [-1, 1]) this.box(8, DOOR_H, 0.4, leaf, sx * (DOOR_W / 2 + 1), DOOR_H / 2, D / 2 + 0.6);
+    // The door: two leaves on tracks just outside the wall, shut to begin with.
+    const leafTex = claddingTexture();
+    leafTex.repeat.set(DOOR_W / 2 / 12, 1);
+    leafTex.anisotropy = this.aniso;
+    const leaf = new THREE.MeshStandardMaterial({ map: leafTex, color: 0xc4c6c8, roughness: 0.55, metalness: 0.35 });
+    for (const sx of [-1, 1]) this.leaves.push(this.box(DOOR_W / 2 + 0.1, DOOR_H + 0.4, 0.4, leaf, sx * (DOOR_W / 4 + 0.05), (DOOR_H + 0.4) / 2, D / 2 + 0.45));
     const steel = new THREE.MeshStandardMaterial({ color: 0x3a3d41, roughness: 0.5, metalness: 0.6 });
     this.box(DOOR_W + 6, 1.2, 1, steel, 0, DOOR_H + 0.6, D / 2 - 0.2);
     // Apron: concrete running out to the horizon, with the taxi line carried on from the parking spot.
@@ -341,6 +430,12 @@ export class Hangar {
       }
     }
   }
+}
+
+/** Smoothstep on 0–1: eases in and out. */
+function smooth(x: number): number {
+  const t = Math.min(1, Math.max(0, x));
+  return t * t * (3 - 2 * t);
 }
 
 // ---- Canvas textures ----------------------------------------------------------------

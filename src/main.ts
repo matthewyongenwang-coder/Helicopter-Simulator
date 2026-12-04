@@ -183,7 +183,11 @@ function netStatusText(): string {
 let menu: Menu;
 let controls: ControlsOverlay;
 
+/** True from pressing Fly until the hangar door is open and the flight begins. */
+let launching = false;
+
 function startFlying(): void {
+  launching = false;
   game.setMode('fly');
   menu.close();
   ui.classList.add('on');
@@ -191,7 +195,20 @@ function startFlying(): void {
   captureMouse();
 }
 
+/** Fly from the menu: the hangar door rolls open first (a click or Enter skips it). */
+function launch(): void {
+  menu.close();
+  launching = true;
+  // Capture the mouse now, while the Fly click still counts as a user gesture.
+  captureMouse();
+  game.hangar.launch(() => {
+    if (launching) startFlying();
+  });
+}
+
 function openMenu(): void {
+  launching = false;
+  game.hangar.reset();
   releaseMouse();
   const resumable = game.mode === 'fly' && game.flightTime > 0 && !game.sim.heli.destroyed;
   ui.classList.remove('on');
@@ -211,7 +228,7 @@ menu = new Menu(menuRoot, {
     if (pad) game.spawn(AIRCRAFT[id], padPoint(pad), 0, 0, loadOf(id));
     else game.spawn(AIRCRAFT[id], home, 300, 0, loadOf(id));
     game.setSupplyHome(pad ? padPoint(pad) : home);
-    startFlying();
+    launch();
   },
   resume: () => startFlying(),
   reseed: (text) => reload(text && text.trim() ? text.trim() : seedToString(randomSeed())),
@@ -467,7 +484,7 @@ const mouseLooking = () => mouseCaptured() || (lockRefused && hovering && game.m
 let hovering = false;
 canvas.addEventListener('pointerleave', () => (hovering = false));
 function captureMouse(): void {
-  if (mouseCaptured() || game.mode !== 'fly' || !canvas.requestPointerLock) return;
+  if (mouseCaptured() || (game.mode !== 'fly' && !launching) || !canvas.requestPointerLock) return;
   try {
     const p = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
     p?.catch?.(() => {});
@@ -482,6 +499,10 @@ function releaseMouse(): void {
 }
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
+  if (launching) {
+    game.hangar.skip();
+    return;
+  }
   if (controls.isOpen) return;
   // Once the view follows the mouse, the buttons are the triggers: left gun, right missile.
   if (mouseLooking() && game.mode === 'fly' && !game.paused) {
@@ -517,6 +538,7 @@ document.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Backquote') debug.classList.toggle('on');
+  if (launching && (e.code === 'Enter' || e.code === 'NumpadEnter')) game.hangar.skip();
 });
 
 if (autostart) {
