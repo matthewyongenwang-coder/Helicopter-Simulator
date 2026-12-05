@@ -30,8 +30,20 @@ export interface AircraftVisual {
   pods: Blob[];
   /** Extra painted boxes: stub wings, sponsons, fairings. */
   slabs: Slab[];
-  /** Dark boxes: exhausts, guns, sensors. */
+  /** Dark boxes: guns, sensors, hoists. */
   darkSlabs: Slab[];
+  /** Engine exhaust nozzles: [x, y, z (front of the nozzle), radius, length]. Canted out and up. */
+  exhausts?: [number, number, number, number, number][];
+  /** Engine air intakes facing forward: [x, y, z, half-width, half-height]. */
+  intakes?: [number, number, number, number, number][];
+  /** Cabin windows, mirrored both sides: [z centre, y centre, length, height]. */
+  windows?: [number, number, number, number][];
+  /** Sliding cabin door outline, both sides: [z0, z1, y0, y1]. */
+  door?: [number, number, number, number];
+  /** Clear-coated civilian paint (0 matte military … 1 glossy). */
+  gloss?: number;
+  /** A searchlight under the nose. */
+  searchlight?: boolean;
   /** Mast top is at the hub; this is where it leaves the fuselage. */
   mastBase: number;
   /** Blade droop at rest, radians. */
@@ -80,11 +92,13 @@ export const AIRCRAFT_VISUAL: Record<string, AircraftVisual> = {
     // Weapon pylons across the cabin floor.
     slabs: [[0, -0.45, -0.45, 2.9, 0.08, 0.42]],
     darkSlabs: [
-      [0, 0.95, 1.15, 0.2, 0.2, 0.3],
       // Gun pods under the pylons.
       [-1.05, -0.62, -0.55, 0.2, 0.2, 1.45],
       [1.05, -0.62, -0.55, 0.2, 0.2, 1.45],
     ],
+    exhausts: [[0, 0.98, 1.0, 0.1, 0.32]],
+    intakes: [[0, 1.0, -0.36, 0.16, 0.11]],
+    gloss: 0.75,
     mastBase: 1.0,
     droop: 0.05,
     eye: [-0.3, 0.32, -0.95],
@@ -116,7 +130,11 @@ export const AIRCRAFT_VISUAL: Record<string, AircraftVisual> = {
     ],
     pods: [[0, 1.25, 1.2, 0.62, 0.42, 1.5]],
     slabs: [],
-    darkSlabs: [[0, 1.3, 2.75, 0.34, 0.34, 0.5]],
+    darkSlabs: [],
+    exhausts: [[0, 1.3, 2.6, 0.18, 0.5]],
+    intakes: [[0, 1.32, -0.25, 0.32, 0.2]],
+    windows: [[-1.7, 0.28, 0.7, 0.55], [-0.45, 0.28, 0.9, 0.55], [0.75, 0.28, 0.7, 0.55]],
+    door: [-2.15, 0.2, -0.98, 0.72],
     mastBase: 1.25,
     droop: 0.07,
     flybar: true,
@@ -160,12 +178,14 @@ export const AIRCRAFT_VISUAL: Record<string, AircraftVisual> = {
       [1.85, -0.5, -0.5, 1.5, 0.12, 1.05],
     ],
     darkSlabs: [
-      [-0.72, 1.0, 2.35, 0.34, 0.3, 0.4],
-      [0.72, 1.0, 2.35, 0.34, 0.3, 0.4],
       [0, -1.22, -5.3, 0.1, 0.1, 1.0],
       [-2.23, -0.62, -0.55, 0.12, 0.14, 0.9],
       [2.23, -0.62, -0.55, 0.12, 0.14, 0.9],
     ],
+    exhausts: [[-0.72, 1.0, 2.25, 0.17, 0.45], [0.72, 1.0, 2.25, 0.17, 0.45]],
+    intakes: [[-0.72, 1.0, -0.92, 0.3, 0.28], [0.72, 1.0, -0.92, 0.3, 0.28]],
+    windows: [[-2.55, 0.3, 0.5, 0.45], [-0.6, 0.32, 0.6, 0.45], [0.65, 0.32, 0.6, 0.45]],
+    door: [-1.65, 1.0, -1.08, 0.68],
     mastBase: 1.15,
     droop: 0.06,
     eye: [0.55, 0.12, -3.85],
@@ -206,10 +226,12 @@ export const AIRCRAFT_VISUAL: Record<string, AircraftVisual> = {
       [2.25, -1.15, 1.6, 1.3, 0.85, 5.2],
     ],
     darkSlabs: [
-      [-1.5, 1.35, 1.75, 0.42, 0.38, 0.5],
-      [1.5, 1.35, 1.75, 0.42, 0.38, 0.5],
       [0, -0.4, -9.9, 0.12, 0.12, 1.4],
     ],
+    exhausts: [[-1.5, 1.35, 1.4, 0.22, 0.55], [1.5, 1.35, 1.4, 0.22, 0.55]],
+    intakes: [[-1.5, 1.35, -2.62, 0.38, 0.36], [1.5, 1.35, -2.62, 0.38, 0.36]],
+    windows: [[-4.6, 0.45, 0.5, 0.5], [-3.1, 0.45, 0.5, 0.5], [-1.6, 0.45, 0.5, 0.5], [-0.1, 0.45, 0.5, 0.5], [1.4, 0.45, 0.5, 0.5], [2.9, 0.45, 0.5, 0.5]],
+    door: [-6.6, -5.3, -1.5, 0.85],
     mastBase: 1.7,
     droop: 0.09,
     eye: [0.75, 0.15, -7.2],
@@ -253,9 +275,9 @@ export const AIRCRAFT_VISUAL: Record<string, AircraftVisual> = {
     darkSlabs: [
       [0, -1.05, -4.4, 0.16, 0.16, 1.5],
       [0, -0.75, -5.9, 0.4, 0.4, 0.4],
-      [-1.0, 0.25, 2.1, 0.34, 0.34, 0.4],
-      [1.0, 0.25, 2.1, 0.34, 0.34, 0.4],
     ],
+    exhausts: [[-1.0, 0.25, 1.95, 0.19, 0.42], [1.0, 0.25, 1.95, 0.19, 0.42]],
+    intakes: [[-1.0, 0.25, -1.15, 0.3, 0.3], [1.0, 0.25, -1.15, 0.3, 0.3]],
     mastBase: 1.1,
     droop: 0.05,
     eye: [0, 0.82, -2.95],
@@ -306,9 +328,9 @@ export const AIRCRAFT_VISUAL: Record<string, AircraftVisual> = {
     darkSlabs: [
       [0, -1.12, -4.8, 0.17, 0.17, 1.6],
       [0, -0.8, -6.3, 0.42, 0.42, 0.42],
-      [-1.1, 0.28, 2.2, 0.36, 0.36, 0.42],
-      [1.1, 0.28, 2.2, 0.36, 0.36, 0.42],
     ],
+    exhausts: [[-1.1, 0.28, 2.05, 0.2, 0.45], [1.1, 0.28, 2.05, 0.2, 0.45]],
+    intakes: [[-1.1, 0.28, -1.25, 0.33, 0.33], [1.1, 0.28, -1.25, 0.33, 0.33]],
     mastBase: 1.15,
     droop: 0.05,
     eye: [0, 0.86, -3.15],
@@ -345,10 +367,14 @@ export const AIRCRAFT_VISUAL: Record<string, AircraftVisual> = {
       [1.25, -0.85, 0.6, 0.42, 0.42, 2.6],
     ],
     darkSlabs: [
-      [-0.5, 1.05, 2.35, 0.3, 0.26, 0.4],
-      [0.5, 1.05, 2.35, 0.3, 0.26, 0.4],
       [1.3, 0.9, -1.2, 0.3, 0.2, 0.5],
     ],
+    exhausts: [[-0.5, 1.05, 2.2, 0.15, 0.42], [0.5, 1.05, 2.2, 0.15, 0.42]],
+    intakes: [[-0.5, 1.08, -1.4, 0.24, 0.2], [0.5, 1.08, -1.4, 0.24, 0.2]],
+    windows: [[-1.6, 0.35, 0.65, 0.5], [-0.3, 0.35, 0.75, 0.5], [0.9, 0.35, 0.6, 0.5]],
+    door: [-1.95, -0.02, -0.92, 0.76],
+    gloss: 0.85,
+    searchlight: true,
     mastBase: 1.2,
     droop: 0.05,
     eye: [0.5, 0.2, -3.4],
