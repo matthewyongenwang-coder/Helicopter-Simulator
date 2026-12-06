@@ -61,11 +61,15 @@ export interface Peer {
   team: Team;
   /** A pose has arrived, so `team` is theirs rather than the default. */
   known: boolean;
+  /** When their last pose arrived (seconds, performance clock): a tab that stops drawing stops sending. */
+  seen: number;
   vehicle: string;
 }
 
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
 const DRAW_RANGE = 6000;
+/** Seconds without a pose before a player counts as away (a hidden tab), for who runs the match. */
+const HOST_AWAY = 3;
 /** Rounds and missile tracks go out this often, s. */
 const SHOT_SEND = 0.1;
 const TRACK_SEND = 0.1;
@@ -100,6 +104,9 @@ export class Multiplayer {
   private gapFrom = 0;
   /** When the last match snapshot from the host arrived (seconds, performance clock). */
   private snapshotAt = -Infinity;
+  /** The last stretch this tab drew no frames (seconds, performance clock). */
+  private awayFrom = 0;
+  private awayTo = 0;
   private wasDown = false;
   private readonly tmp = new Array<number>(10).fill(0);
   private readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
@@ -126,16 +133,29 @@ export class Multiplayer {
     return true;
   }
 
-  /** The player who runs the match: the one longest in the room. */
+  /**
+   * The player who runs the match: the one longest in the room whose game is running. A
+   * tab that stops drawing (hidden) stops sending poses, and after HOST_AWAY seconds the
+   * next player stands in for it until it is back, so captures and the clock go on.
+   */
   private get hostId(): number {
     let id = this.client.id;
-    for (const k of this.peers.keys()) if (k < id) id = k;
+    const now = performance.now() / 1000;
+    for (const p of this.peers.values()) if (p.id < id && now - p.seen < HOST_AWAY) id = p.id;
     return id;
   }
 
-  /** This game runs the match (the same player who keeps the weather). */
+  /** The longest-present other player still running: who stood in while this tab was away. */
+  private get standIn(): number | null {
+    let id: number | null = null;
+    const now = performance.now() / 1000;
+    for (const p of this.peers.values()) if ((id === null || p.id < id) && now - p.seen < HOST_AWAY) id = p.id;
+    return id;
+  }
+
+  /** This game runs the match. */
   get hosting(): boolean {
-    return this.client.status === 'online' && this.keepsWeather;
+    return this.client.status === 'online' && this.hostId === this.client.id;
   }
 
   /** Players on each team, this one included. */
@@ -165,6 +185,10 @@ export class Multiplayer {
     if (gap > 1) this.game.weather.skip(gap);
     this.matchGap = gap > 1 ? gap : 0;
     this.gapFrom = now - dt - this.matchGap;
+    if (this.matchGap > 0) {
+      this.awayFrom = this.gapFrom;
+      this.awayTo = now;
+    }
     for (const m of this.client.take()) this.receive(m);
     this.forwardLocalEvents(dt);
     this.sendHits(dt);
@@ -327,6 +351,7 @@ export class Multiplayer {
           peer.buf.push(at, msg);
           peer.team = msg.f & Flag.TeamEast ? 1 : 0;
           peer.known = true;
+          peer.seen = at;
         }
         break;
       case 'ev':
@@ -376,8 +401,9 @@ export class Multiplayer {
         break;
       }
       case 'match':
-        // Only from the player running the match.
-        if (!this.hosting && from === this.hostId && this.game.match) {
+        // Only from the player running the match, or from the one who stood in for this
+        // game while its tab was away (it takes up the match where they left it).
+        if (this.game.match && ((!this.hosting && from === this.hostId) || (at >= this.awayFrom && at <= this.awayTo && from === this.standIn))) {
           this.game.match.unpack(e.m);
           this.snapshotAt = at;
         }
@@ -553,7 +579,7 @@ export class Multiplayer {
       id: p.id, name, buf: new PoseBuffer(), view: null, x: 0, y: 0, z: 0, heading: 0, shown: false, destroyed: false,
       onGround: false, rotorN: 0, discR: 5, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
-      team: 0, known: false, vehicle: 'medium',
+      team: 0, known: false, seen: -Infinity, vehicle: 'medium',
     };
     this.peers.set(p.id, peer);
     // Someone new: the player running the match tells them which buildings are already down.
