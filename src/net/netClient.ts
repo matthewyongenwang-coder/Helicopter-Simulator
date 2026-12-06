@@ -62,6 +62,8 @@ export class NetClient {
       const at = performance.now() / 1000;
       // Who is still running, kept apart from the inbox so a dropped pose still counts.
       if ('from' in msg && typeof msg.from === 'number') this.heard.set(msg.from, at);
+      // Gone: a pose of theirs kept aside must not follow the news and bring them back.
+      if (msg.t === 'leave') this.newest.delete(msg.id);
       // A hidden tab stops drawing frames but keeps receiving: poses must not pile up, but the
       // newest are the ones that matter (where everyone is now), so the oldest pose makes room.
       // Events (wrecks, scores) are always kept.

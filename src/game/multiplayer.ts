@@ -135,6 +135,8 @@ export class Multiplayer {
   /** A team has been picked for this player (automatically, or from the menu). */
   teamPicked = false;
   private matchTimer = 0;
+  /** Players who have left, until their id joins again (the relay reuses ids). */
+  private departed = new Set<number>();
   /** Buildings down in this match, by anyone: a player who joins later is told about them. */
   private collapsed = new Set<string>();
   /** Collapses waiting to go out, a few a frame. */
@@ -295,8 +297,12 @@ export class Multiplayer {
       // A game that has stopped (a hidden tab) is out of the match for now. One still running
       // whose latest position has not come through is in it, but marked stale: it keeps a
       // carried flag and takes nothing new.
-      if (!p.shown || !this.active(p, now)) continue;
-      players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: !p.destroyed, stale: !running(p.poseAt, now) });
+      if (!this.active(p, now)) continue;
+      const fresh = running(p.poseAt, now);
+      // A fresh pose in the hangar is out of the match; a stale one says nothing about where
+      // they are, in the hangar or wrecked, so they are held as they were (alive, stale).
+      if (fresh && !p.shown) continue;
+      players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: fresh ? !p.destroyed : true, stale: !fresh });
     }
     m.hostUpdate(dt, players);
     // A hidden tab draws no frames: the clock and any restart run on through the gap. Time a
@@ -363,6 +369,7 @@ export class Multiplayer {
     switch (msg.t) {
       case 'welcome': {
         this.clearPeers();
+        this.departed.clear();
         for (const p of msg.peers) this.addPeer(p);
         const c = this.game.combat;
         for (const key of msg.parts) {
@@ -376,6 +383,8 @@ export class Multiplayer {
         break;
       }
       case 'join':
+        // The relay may give a newcomer the id of someone who left.
+        this.departed.delete(msg.id);
         this.onNotice?.(`${this.addPeer(msg).name} joined`, 'info');
         // The newcomer takes on this room's time and sky, and the match, straight away.
         if (this.keepsWeather) {
@@ -384,6 +393,7 @@ export class Multiplayer {
         }
         break;
       case 'leave': {
+        this.departed.add(msg.id);
         const p = this.peers.get(msg.id);
         if (p) {
           this.removePeer(p);
@@ -399,7 +409,8 @@ export class Multiplayer {
         this.onNotice?.('That room is full', 'warn');
         break;
       case 'p':
-        if (isPose(msg)) {
+        // A pose that trails its player's leaving would bring them back: ignore it.
+        if (isPose(msg) && !this.departed.has(msg.from)) {
           const peer = this.peers.get(msg.from) ?? this.addPeer({ id: msg.from, name: 'Pilot' });
           peer.buf.push(at, msg);
           peer.team = msg.f & Flag.TeamEast ? 1 : 0;
