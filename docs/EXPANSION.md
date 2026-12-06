@@ -3,13 +3,20 @@
 | # | Phase | Status |
 |---|---|---|
 | 0 | Flares lower the odds instead of always decoying | **Done** (`FLARES` in `data/weapons.ts`, `Combat.tryDecoy` / `seekPrey`) |
-| 1 | Title menu: Singleplayer / Multiplayer / Settings | Next |
-| 2 | Destruction: craters, dents, debris, lingering smoke, fire, building holes and collapse | |
-| 3 | Vehicle abstraction (`Body` interface shared by Helicopter, Jet, GroundVehicle) | |
-| 4 | Ground vehicles: MBT, IFV, SPAAG truck, SAM truck, turreted humvee | |
-| 5 | Jets: F-16, F-22, F-35 (fly-by-wire fixed-wing model) | |
-| 6 | Bounded arena map + two teams, half-map spawns, neutral resupply zones, no compounds | |
-| 7 | Game modes: Team Deathmatch, King of the Hill, Capture the Flag, Domination | |
+| 1 | Title menu: Singleplayer / Multiplayer / Settings | **Done** (`ui/title.ts`, match rooms `MODE-SEED`) |
+| 2 | Destruction: craters, dents, debris, lingering smoke, fire, building holes and collapse | **Done** (`world/craters.ts`, `render/deformTiles.ts`, `game/buildings.ts`, `render/buildingView.ts`) |
+| 3 | Vehicle abstraction (`Body` interface shared by Helicopter, Jet, GroundVehicle) | **Done** (`sim/body.ts`, `sim/rigid.ts`) |
+| 4 | Ground vehicles: MBT, IFV, SPAAG truck, SAM truck, turreted humvee | **Done** (`sim/ground.ts`) |
+| 5 | Jets: F-16, F-22, F-35 (fly-by-wire fixed-wing model) | **Done** (`sim/jet.ts`) |
+| 6 | Bounded arena map + two teams, half-map spawns, neutral resupply zones, no compounds | **Done** (`world/arena.ts`) |
+| 7 | Game modes: Team Deathmatch, King of the Hill, Capture the Flag, Domination | **Done** (`game/match.ts`) |
+
+Verified in the browser: tank, IFV and jets driven and flown; a tank's shell killed an
+IFV in a second tab over a local relay and the team score synced; an F-22 took off from
+its team runway. 191 unit tests pass.
+
+The relay must be redeployed (`npm run deploy` in `relay/`) for multiplayer: it shares
+`src/net/protocol.ts`, which gained the `match` and `bld` events.
 
 ## Constraints found in the code
 

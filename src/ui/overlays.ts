@@ -3,10 +3,10 @@ import { keyLabel } from '../game/settings';
 import { el } from './menu';
 
 const GROUPS: [string, Action[]][] = [
-  ['Flight', ['collectiveUp', 'collectiveDown', 'pitchDown', 'pitchUp', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight']],
-  ['Systems', ['engineToggle', 'autohoverToggle', 'wheelBrake', 'landingLight', 'nightVision']],
-  ['Weapons', ['fireGun', 'fireMissile', 'flares']],
-  ['View', ['cameraNext', 'freeLook', 'toggleMap']],
+  ['Flight and driving', ['collectiveUp', 'collectiveDown', 'pitchDown', 'pitchUp', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight']],
+  ['Systems', ['engineToggle', 'autohoverToggle', 'wheelBrake', 'gearToggle', 'airbrake', 'landingLight', 'nightVision']],
+  ['Weapons', ['fireGun', 'fireMissile', 'flares', 'dropBomb', 'switchAmmo']],
+  ['View', ['cameraNext', 'freeLook', 'zoom', 'toggleMap']],
   ['Game', ['toggleControls', 'respawn', 'pause']],
 ];
 

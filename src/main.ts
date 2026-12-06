@@ -5,7 +5,7 @@ import type { QualityName } from './data/graphics';
 import { DAY_CYCLE, WEATHER } from './data/weather';
 import * as THREE from 'three';
 import { Owner } from './game/combat';
-import { AIM_NDC_Y, Game, type SpawnLoad, type SpawnPoint } from './game/game';
+import { Game, type SpawnLoad, type SpawnPoint } from './game/game';
 import { keyLabel, loadSettings, saveSettings } from './game/settings';
 import { CombatHud } from './ui/combatHud';
 import { Hud } from './ui/hud';
@@ -347,6 +347,10 @@ const carrierAt = (id: number) => {
   return p && p.shown ? p : null;
 };
 const matchHud = game.match ? new MatchHud(ui) : null;
+/** Where the gun really points (turrets lag the sight), and the gunner's sight optics. */
+const barrelMark = el('div', { class: 'barrel-mark', 'aria-hidden': 'true' });
+const sightOverlay = el('div', { class: 'sight-overlay', 'aria-hidden': 'true' });
+ui.append(sightOverlay, barrelMark);
 const matchView = game.match ? new MatchView(game.engine, game.match, (x, z) => game.env.ground(x, z), carrierAt) : null;
 if (game.world.arena) hud.minimap.bounds = game.world.arena.half;
 const pilotTags = new PilotTags(ui);
@@ -520,7 +524,7 @@ game.onFrame = (dt) => {
       combat: game.combat,
       events: game.combatEvents,
       project,
-      aimNdcY: AIM_NDC_Y[game.rig.mode],
+      aimNdcY: game.aimNdcY,
       camFx: camDir.x / fl,
       camFz: camDir.z / fl,
       x: h.pos.x, y: h.pos.y, z: h.pos.z,
@@ -530,6 +534,14 @@ game.onFrame = (dt) => {
       supply: game.supply.status,
       supplyEvents: game.supplyEvents,
     }, dt);
+    {
+      const bm = game.barrelMark;
+      const sp = bm.on && !h.destroyed ? project(bm.x, bm.y, bm.z) : null;
+      barrelMark.style.display = sp && sp.front ? '' : 'none';
+      if (sp) barrelMark.style.transform = `translate(${sp.x}px, ${sp.y}px)`;
+      barrelMark.classList.toggle('loading', game.combat.reloading > 0);
+      sightOverlay.classList.toggle('on', game.rig.freeAim && game.rig.mode === 'cockpit' && !h.destroyed);
+    }
     if (game.match && matchHud) {
       matchHud.visible = true;
       matchHud.update({
@@ -560,7 +572,7 @@ game.onFrame = (dt) => {
     }
     if (mp) {
       const me = h.pos;
-      pilotTags.update([...mp.peers.values()].filter((p) => p.shown).map((p) => ({ name: p.name, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed })), project);
+      pilotTags.update([...mp.peers.values()].filter((p) => p.shown).map((p) => ({ name: p.name, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed, friend: game.match ? p.team === game.team : undefined })), project);
     }
   } else if (matchHud) matchHud.visible = false;
   netNoteTimer -= dt;

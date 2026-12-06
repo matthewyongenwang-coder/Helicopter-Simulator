@@ -8,6 +8,8 @@ export interface PilotTag {
   z: number;
   dist: number;
   dead: boolean;
+  /** In a match: on this player's team (blue) or the other (red). */
+  friend?: boolean;
 }
 
 /** Markers show for pilots within this range (the minimap still shows the rest). */
@@ -39,6 +41,8 @@ export class PilotTags {
       t.root.style.display = '';
       t.root.style.transform = `translate(${s.x}px, ${s.y}px)`;
       t.root.classList.toggle('dead', p.dead);
+      t.root.classList.toggle('friend', p.friend === true);
+      t.root.classList.toggle('enemy', p.friend === false);
       // textContent, never innerHTML: callsigns come from other players.
       t.label.textContent = `${p.name} · ${km(p.dist)}`;
     });

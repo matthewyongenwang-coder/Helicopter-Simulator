@@ -2485,3 +2485,60 @@ kbd {
 .team-btn.t1 .team-name {
   color: #ff5a4e;
 }
+.marker.pilot.friend b {
+  border-top-color: #4ba3ff;
+}
+.marker.pilot.enemy b {
+  border-top-color: #ff5a4e;
+}
+.marker.pilot.friend span {
+  color: #9fd0ff;
+}
+.marker.pilot.enemy span {
+  color: #ffb1aa;
+}
+.barrel-mark {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  z-index: 2;
+}
+.barrel-mark.loading {
+  border-color: rgba(255, 214, 10, 0.9);
+}
+.sight-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, transparent 0 34%, rgba(0, 0, 0, 0.92) 36%);
+  display: none;
+  z-index: 1;
+}
+.sight-overlay.on {
+  display: block;
+}
+.sight-overlay::before,
+.sight-overlay::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: rgba(20, 20, 20, 0.9);
+}
+.sight-overlay::before {
+  width: 30vmin;
+  height: 1.5px;
+  transform: translate(-50%, -50%);
+}
+.sight-overlay::after {
+  width: 1.5px;
+  height: 30vmin;
+  transform: translate(-50%, 0);
+}

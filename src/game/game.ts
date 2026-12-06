@@ -576,6 +576,12 @@ export class Game {
     // From the camera through the reticle.
     const cam = this.engine.camera;
     cam.updateMatrixWorld();
+    if (h instanceof Jet) {
+      const f = this.tmpV.set(0, 0, -600).applyQuaternion(this.tmpQ.set(this.renderQ.x, this.renderQ.y, this.renderQ.z, this.renderQ.w));
+      this.engine.toScene(this.renderPos.x + f.x, this.renderPos.y + f.y, this.renderPos.z + f.z, this.aimV);
+      this.aimV.project(cam);
+      this.boresightY = THREE.MathUtils.clamp(this.aimV.y, -0.8, 0.8);
+    }
     this.aimV.set(0, this.aimNdcY, 0.5).unproject(cam).sub(cam.position).normalize();
     const ray = this.combatInput.ray!;
     ray.ox = w.x; ray.oy = w.y; ray.oz = w.z;
@@ -621,7 +627,14 @@ export class Game {
       const tof = Math.hypot(dx, dy, dz) / speed;
       dy += 0.5 * 9.81 * tof * tof;
       h.aimDir = this.aimDir.set(dx, dy, dz).normalize();
-    } else inp.barrel = null;
+      const reach = Math.max(30, Math.min(2500, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)));
+      const bm = this.barrelMark;
+      bm.x = b.x + b.dx * reach; bm.y = b.y + b.dy * reach - 0.5 * 9.81 * tof * tof; bm.z = b.z + b.dz * reach;
+      bm.on = true;
+    } else {
+      inp.barrel = null;
+      this.barrelMark.on = false;
+    }
     if (live) c.update(dt, p, inp, true);
     else if (this.mode === 'menu' && dt > 0) c.update(dt, p, inp, false);
     this.combatEvents = c.takeEvents();
@@ -808,8 +821,16 @@ export class Game {
 
   /** Where the reticle sits on screen (normalised device y) for this vehicle and camera. */
   get aimNdcY(): number {
-    return this.rig.freeAim ? (this.rig.mode === 'cockpit' ? 0 : AIM_NDC_GROUND) : AIM_NDC_Y[this.rig.mode];
+    if (this.rig.freeAim) return this.rig.mode === 'cockpit' ? 0 : AIM_NDC_GROUND;
+    // Jets: the guns are fixed, so the reticle sits where the nose points.
+    if (this.rig.bodyChase && this.rig.mode === 'chase') return this.boresightY;
+    return AIM_NDC_Y[this.rig.mode];
   }
+
+  /** Jets: the nose's line on screen, this frame. */
+  private boresightY = 0.3;
+  /** Ground vehicles: where the gun actually points (world), for the marker beside the reticle. */
+  readonly barrelMark = { x: 0, y: 0, z: 0, on: false };
 
   /** What kind of vehicle is in use. */
   get kind() {

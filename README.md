@@ -1,9 +1,15 @@
-# Helicopter Simulator
+# Combined Arms
 
-A browser helicopter flight simulator with an infinite, seeded open world. Seven aircraft,
-a 6-DOF flight model running at a fixed 120 Hz, and an autohover system that only ever
-moves the same controls the pilot has. Everything you see and hear is generated: there
-are no downloaded models, textures or audio files.
+A browser combined-arms game: helicopters, jets and ground vehicles in a seeded world.
+Singleplayer is an endless open world with enemy outposts; multiplayer is a bounded
+battlefield for two teams with four game modes. Fifteen vehicles (seven helicopters,
+the F-16, F-22 and F-35, a main battle tank, an IFV, an anti-aircraft gun truck, a SAM
+truck and a turreted humvee), each on its own 6-DOF model at a fixed 120 Hz. Everything
+you see and hear is generated: there are no downloaded models, textures or audio files.
+
+Weapons change the world: blasts dig craters with rims, thrown earth and smoke that
+clears over a minute; rounds dent the ground; buildings take bullet holes and blast
+holes and, hit hard enough, collapse into rubble.
 
 Built with Three.js, TypeScript and Vite.
 
@@ -17,8 +23,9 @@ npm install
 npm run dev
 ```
 
-Then open the URL Vite prints (usually http://localhost:5173). Pick an aircraft and a
-helipad in the menu and press **Fly**.
+Then open the URL Vite prints (usually http://localhost:5173). The title screen offers
+**Singleplayer** (the open world) and **Multiplayer** (create or join a match: pick a game
+mode, share the match code). Pick a vehicle in the Hangar and press **Fly** or **Deploy**.
 
 Other scripts:
 
@@ -31,7 +38,61 @@ Other scripts:
 
 URL parameters: `?seed=K7M2-QX9` (any text works), `quality=low|medium|high`,
 `aircraft=scout|utility|medium|heavy|attack|rescue`, `weather=clear|fair|gale|mist|overcast|showers|rain|storm|fog|snow`,
-`hour=0–24`, `autostart=1` (skip the menu).
+`hour=0–24`, `autostart=1` (skip the menu), `mp=TDM-37M2-QX9` (join that match: mode
+`TDM`, `KOTH`, `CTF` or `DOM`, then the map seed). `aircraft=` also takes `f16`, `f22`,
+`f35`, `mbt`, `ifv`, `spaa`, `samtruck`, `humvee`.
+
+## Jets
+
+Fly-by-wire: the stick commands a pitch and roll rate inside the g and angle-of-attack
+limits, and the jet holds its attitude hands off. Lift falls away past the stall; drag
+rises through the transonic.
+
+| Key | Action |
+|---|---|
+| **Space** / **Shift** | Throttle up / down (afterburner past 95 %) |
+| **W** / **S**, **A** / **D**, **Q** / **E** | Pitch, roll, rudder (also nosewheel steering) |
+| **U** | Landing gear |
+| **Z** | Airbrake (wheel brakes on the ground) |
+| **B** | Parking brake |
+| **Y** | Drop a bomb |
+
+In singleplayer jets start in the air; in multiplayer on their team's runway (release
+the parking brake, full throttle, pull back at about 280 km/h).
+
+## Ground vehicles
+
+The mouse aims: the turret and gun follow the sight at their real traverse and
+elevation rates, and a small circle shows where the gun actually points.
+
+| Key | Action |
+|---|---|
+| **W** / **S** | Drive forward / reverse |
+| **A** / **D** | Steer (tanks pivot on the spot at a standstill) |
+| **Space** | Brake |
+| Left click / **F** | Main gun (tank), cannon or machine gun |
+| Right click / **G** | Coaxial machine gun (tank), TOW (IFV: flies down your sight line) |
+| **T** | Switch shell (tank: armour-piercing / high explosive; costs a reload) |
+| **C** | Gunner's sight; **O** zooms it |
+
+Armour is real: rounds carry a penetration figure, and a hit on armour it cannot get
+through does nothing. Tanks are thickest at the front.
+
+## Multiplayer matches
+
+Two teams, West and East, each with a base (vehicle park, helipads, airfield). You can
+only start at your own base. Neutral resupply depots sit between the bases. Leaving the
+battlefield gives a ten-second warning, then the vehicle is lost.
+
+| Mode | How to win |
+|---|---|
+| Team Deathmatch | First to 30 kills |
+| King of the Hill | Hold the zone in the city centre alone; 300 points |
+| Capture the Flag | Take the enemy flag home while yours is at base; 3 captures |
+| Domination | Hold capture points A, B and C; 400 points |
+
+The player who has been in the match longest runs the scores and objectives; every
+other game follows them.
 
 ## Flying
 
