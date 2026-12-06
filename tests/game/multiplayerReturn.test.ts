@@ -301,4 +301,29 @@ describe('handoffs and replays', () => {
       for (let i = 0; i < 300; i++) expect(t.colliders.topAt(10 + (i % 20) * 30, 10 + Math.floor(i / 20) * 30, 1000)).toBeLessThan(8);
     });
   }
+
+  it("a newcomer given a departed player's id does not inherit their arrival time", () => {
+    const { clock, match, mp, deliver, pose } = harness();
+    deliver({ t: 'welcome', id: 1, peers: [{ id: 2, name: 'Old two' }, { id: 3, name: 'Three' }], parts: [], cmps: [], ages: [] });
+    deliver(pose(2, 0, 0));
+    deliver(pose(3, 50, 50));
+    clock.now += 16;
+    mp.update(1 / 60);
+    // Hidden. Old two is heard from, leaves; a newcomer gets id 2 but sends nothing yet;
+    // Three, standing in, sends the match a moment later.
+    clock.now += 4000;
+    deliver(pose(2, 0, 0));
+    clock.now += 100;
+    deliver({ t: 'leave', id: 2 });
+    clock.now += 100;
+    deliver({ t: 'join', id: 2, name: 'New two' });
+    const standIn = new Match('ctf', arena);
+    standIn.state.scores = [0, 2];
+    clock.now += 800;
+    deliver(pose(3, 50, 50));
+    deliver({ t: 'ev', from: 3, e: { k: 'match', m: standIn.pack() } });
+    clock.now += 3000;
+    mp.update(1 / 60);
+    expect(match.state.scores).toEqual([0, 2]);
+  });
 });

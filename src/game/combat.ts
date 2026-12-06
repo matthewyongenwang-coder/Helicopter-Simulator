@@ -494,6 +494,21 @@ export class Combat {
     return !!this.solids && this.solids.test(ax, ay, az, bx, by, bz, this.losHit);
   }
 
+  /**
+   * A round flying a→b bursts beside (px, py, pz): is a building in the way? Seen from where
+   * the path comes closest, as the burst would be, not from the step's start (a round can round
+   * a corner in one step). That point is kept a little short of b, which may lie on a wall it
+   * struck, so it stays on the open side.
+   */
+  burstBlocked(ax: number, ay: number, az: number, bx: number, by: number, bz: number, px: number, py: number, pz: number): boolean {
+    const sx = bx - ax, sy = by - ay, sz = bz - az;
+    const ll = sx * sx + sy * sy + sz * sz;
+    const len = Math.sqrt(ll) || 1;
+    const tMax = Math.max(0, 1 - 0.3 / len);
+    const t = ll > 0 ? Math.max(0, Math.min(tMax, ((px - ax) * sx + (py - ay) * sy + (pz - az) * sz) / ll)) : 0;
+    return this.occluded(ax + sx * t, ay + sy * t, az + sz * t, px, py, pz);
+  }
+
   /** Ground or sea surface under a point. */
   surface(x: number, z: number, detail = 12): number {
     const h = Math.max(0, this.world.sample(x, z, detail, this.sample));
@@ -1405,7 +1420,7 @@ export class Combat {
           this.hitPlayer(b.damage * p.fragility, b.owner === Owner.Aaa ? 'Shot down by anti-aircraft fire' : 'Shot down by machine-gun fire', 0.02, ax, az, false);
           this.events.push({ type: 'impact', x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false });
           gone = true;
-        } else if (b.splash > 0 && d < b.splash && !this.occluded(ax, ay, az, p.x, p.y, p.z)) {
+        } else if (b.splash > 0 && d < b.splash && !this.burstBlocked(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z)) {
           // Flak bursts beside the aircraft.
           this.hitPlayer(b.damage * 0.6 * (1 - d / b.splash) * p.fragility, 'Shot down by anti-aircraft fire', 0.02, ax, az, false);
           this.events.push({ type: 'flak', x: b.x, y: b.y, z: b.z });
@@ -1448,8 +1463,8 @@ export class Combat {
   private airOnSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number, inSight: boolean): PilotTarget | null {
     for (const q of this.pilots) {
       if (!q.alive || !q.air || segPointDist(ax, ay, az, bx, by, bz, q.x, q.y, q.z) >= q.radius + pad) continue;
-      // Behind a building from the segment's start: on to the next.
-      if (inSight && this.occluded(ax, ay, az, q.x, q.y, q.z)) continue;
+      // Behind a building from where the round passes closest: on to the next.
+      if (inSight && this.burstBlocked(ax, ay, az, bx, by, bz, q.x, q.y, q.z)) continue;
       return q;
     }
     return null;

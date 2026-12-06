@@ -397,6 +397,7 @@ export class Multiplayer {
       case 'welcome': {
         this.clearPeers();
         this.departed.clear();
+        this.seenAt.clear();
         for (const p of msg.peers) this.addPeer(p);
         const c = this.game.combat;
         for (const key of msg.parts) {
@@ -410,9 +411,14 @@ export class Multiplayer {
         break;
       }
       case 'join':
-        // The relay may give a newcomer the id of someone who left.
+        // The relay may give a newcomer the id of someone who left: nothing of theirs carries over.
         this.departed.delete(msg.id);
-        this.onNotice?.(`${this.addPeer(msg).name} joined`, 'info');
+        this.seenAt.delete(msg.id);
+        {
+          // Added whether or not anyone is listening for the notice.
+          const peer = this.addPeer(msg);
+          this.onNotice?.(`${peer.name} joined`, 'info');
+        }
         // The newcomer takes on this room's time and sky, and the match, straight away.
         if (this.keepsWeather) {
           this.weatherTimer = 0;
@@ -421,6 +427,7 @@ export class Multiplayer {
         break;
       case 'leave': {
         this.departed.add(msg.id);
+        this.seenAt.delete(msg.id);
         const p = this.peers.get(msg.id);
         if (p) {
           this.removePeer(p);
