@@ -133,16 +133,14 @@ export class CameraRig {
     }
 
     let dist: number, height: number, yaw: number, pitchUp = 0;
-    // Fast jets: the camera hangs further back and higher.
-    const big = rotorRadius > 6;
     if (this.mode === 'orbit') {
       this.orbit += dt * 0.11;
       dist = 7.5 + rotorRadius * 2.5;
       height = 2.2 + rotorRadius * 0.55;
       yaw = heading + 2.5 + this.orbit - this.lookYaw;
     } else {
-      dist = big ? 14 + rotorRadius * 1.6 : 9 + rotorRadius * 1.7;
-      height = big ? 3.2 + rotorRadius * 0.3 : 3 + rotorRadius * 0.45;
+      dist = 9 + rotorRadius * 1.7;
+      height = 3 + rotorRadius * 0.45;
       // Behind the tail. Turning the view left swings the camera round to the right of the aircraft.
       yaw = heading + Math.PI - this.lookYaw;
       pitchUp = this.lookPitch;
