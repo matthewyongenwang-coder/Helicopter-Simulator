@@ -329,6 +329,9 @@ export class Game {
     const cockpit = this.rig.mode === 'cockpit';
     m.shell.visible = !cockpit;
     m.cockpit.visible = cockpit;
+    if (cockpit) {
+      m.updateCockpit({ tel: h.tel, x: h.pos.x, z: h.pos.z, engine: h.engine, stickPitch: h.cmd.wx, stickRoll: h.cmd.wz, daylight: this.sky.daylight, dt });
+    }
 
     const w = this.rig.world;
     this.updateCombat(dt, live);

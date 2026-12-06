@@ -3,6 +3,7 @@ import type { AircraftData } from '../data/aircraft';
 import { AIRCRAFT_VISUAL, type Station } from '../data/aircraftVisual';
 import { LOADOUTS } from '../data/weapons';
 import { bladeGeometry, boxUV, hullSide, PartBatch, skinTextures, stationAt } from './heliDetail';
+import { Cockpit, type CockpitFrame } from './cockpit';
 import { missileGeometry } from './ordnance';
 
 /** A built aircraft model with its moving parts exposed for animation. */
@@ -12,7 +13,7 @@ export interface HeliModel {
   exterior: THREE.Group;
   /** Fuselage shell, hidden from the cockpit camera so it does not block the view. */
   shell: THREE.Group;
-  /** Glareshield and pillars, shown only from the cockpit camera. */
+  /** Cockpit interior, shown only from the cockpit camera. */
   cockpit: THREE.Group;
   rotor: THREE.Group;
   blades: THREE.Object3D;
@@ -36,6 +37,8 @@ export interface HeliModel {
   materials: THREE.MeshStandardMaterial[];
   /** Missiles on the rails, in firing order; hidden as they are fired. */
   missiles: THREE.Object3D[];
+  /** Pose the controls and refresh the instruments; builds the interior the first time. */
+  updateCockpit(f: CockpitFrame): void;
   dispose(): void;
 }
 
@@ -106,66 +109,6 @@ function blurTexture(radius: number, blades: number): THREE.CanvasTexture {
   return t;
 }
 
-/** A static picture for a cockpit display: an attitude display or a moving map. */
-function displayTexture(kind: 'pfd' | 'map'): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#05080b';
-  g.fillRect(0, 0, 128, 128);
-  if (kind === 'pfd') {
-    g.fillStyle = '#1f5f9e';
-    g.fillRect(10, 10, 108, 54);
-    g.fillStyle = '#6b4a24';
-    g.fillRect(10, 64, 108, 54);
-    g.strokeStyle = '#ffffff';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(10, 64);
-    g.lineTo(118, 64);
-    for (const y of [44, 84]) {
-      g.moveTo(50, y);
-      g.lineTo(78, y);
-    }
-    g.stroke();
-    g.strokeStyle = '#ffd60a';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.moveTo(34, 64);
-    g.lineTo(56, 64);
-    g.moveTo(72, 64);
-    g.lineTo(94, 64);
-    g.stroke();
-    g.fillStyle = 'rgba(0,0,0,0.55)';
-    g.fillRect(10, 10, 22, 108);
-    g.fillRect(96, 10, 22, 108);
-  } else {
-    g.strokeStyle = '#1d6b3a';
-    g.lineWidth = 1;
-    for (let k = 0; k < 6; k++) {
-      g.beginPath();
-      g.arc(64, 110, 18 + k * 18, Math.PI, 2 * Math.PI);
-      g.stroke();
-    }
-    g.strokeStyle = '#64d2ff';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(20, 100);
-    g.bezierCurveTo(40, 70, 70, 80, 110, 20);
-    g.stroke();
-    g.fillStyle = '#ffffff';
-    g.beginPath();
-    g.moveTo(64, 98);
-    g.lineTo(58, 112);
-    g.lineTo(70, 112);
-    g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
 /** Build the procedural model for one aircraft. */
 export function buildHeliModel(d: AircraftData): HeliModel {
   const v = AIRCRAFT_VISUAL[d.id] ?? AIRCRAFT_VISUAL.medium;
@@ -203,7 +146,6 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   const rubber = keep(new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.92, metalness: 0 }));
   const chrome = keep(new THREE.MeshStandardMaterial({ color: 0xd2d6da, roughness: 0.14, metalness: 1 }));
   const skinMats = new Set<THREE.Material>([body, paint, accent, dark]);
-  const interior = keep(new THREE.MeshStandardMaterial({ color: 0x101214, roughness: 0.9, metalness: 0 }));
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0) => {
     if (skinMats.has(mat)) boxUV(geo);
@@ -524,38 +466,16 @@ export function buildHeliModel(d: AircraftData): HeliModel {
 
   for (const g of batch.flush()) keep(g);
 
-  // Cockpit frame, seen from the pilot's eye: glareshield, panel, windscreen pillars, roof beam.
+  // The cockpit interior is built the first time the cockpit camera is used.
   const eye = new THREE.Vector3(...v.eye);
-  const c = v.cockpit;
-  const frame = (sx: number, sy: number, sz2: number, x: number, y: number, z: number, rx = 0, rz = 0) => {
-    const m = add(new THREE.BoxGeometry(sx, sy, sz2), interior, cockpit, eye.x + x, eye.y + y, eye.z + z);
-    m.rotation.set(rx, 0, rz);
-    m.castShadow = false;
-    return m;
+  let interior: Cockpit | null = null;
+  const updateCockpit = (f: CockpitFrame) => {
+    if (!interior) {
+      interior = new Cockpit({ eye, c: v.cockpit, analog: d.id === 'scout' || d.id === 'utility', military, engines: (v.exhausts?.length ?? 1) > 1 ? 2 : 1 });
+      cockpit.add(interior.group);
+    }
+    interior.update(f);
   };
-  const shieldY = c.shield - eye.y;
-  frame(c.pillar * 2.6, 0.05, 0.24, -eye.x, shieldY - 0.02, -c.reach + 0.02, 0.12);
-  frame(c.pillar * 2.4, 0.42, 0.06, -eye.x, shieldY - 0.26, -c.reach + 0.16, -0.25);
-  for (const side of [-1, 1]) {
-    frame(0.07, 1.25, 0.07, -eye.x + side * c.pillar, shieldY + 0.5, -c.reach - 0.18, -0.42, side * -0.08);
-    frame(0.06, 0.05, 1.1, -eye.x + side * (c.pillar + 0.05), shieldY - 0.08, -c.reach + 0.75);
-  }
-  frame(c.pillar * 2.3, 0.07, 0.09, -eye.x, c.roof - eye.y + 0.15, -c.reach + 0.28);
-  // Glass displays on the panel face: flight display and moving map, alternating.
-  const screens = c.pillar > 0.7 ? 4 : 2;
-  const panelW = c.pillar * 2.4 * 0.86;
-  const sw = panelW / screens - 0.03;
-  const screenGeo = keep(new THREE.PlaneGeometry(sw, Math.min(0.26, sw * 0.95)));
-  const tex = [displayTexture('pfd'), displayTexture('map')].map((t) => keep(t));
-  const screenMats = tex.map((t) => keep(new THREE.MeshBasicMaterial({ map: t, toneMapped: false })));
-  for (let i = 0; i < screens; i++) {
-    const sx = -panelW / 2 + (i + 0.5) * (panelW / screens);
-    const scr = new THREE.Mesh(screenGeo, screenMats[i % 2 === 0 ? 0 : 1]);
-    scr.position.set(sx, eye.y + shieldY - 0.26 + 0.035 * 0.247, eye.z - c.reach + 0.16 + 0.035 * 0.969);
-    scr.rotation.x = -0.25;
-    cockpit.add(scr);
-  }
-  if (c.pillar > 0.7) frame(0.06, 1.1, 0.06, -eye.x, shieldY + 0.5, -c.reach - 0.2, -0.42);
 
   const materials0: THREE.MeshStandardMaterial[] = [];
   const exhaust = new THREE.Vector3(0, v.mastBase + 0.1, Math.min(1.6, R * 0.12 + 0.5));
@@ -579,9 +499,10 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   const materials = [body, paint, accent, dark, glass, bladeMat, metal, heat, chrome, ...materials0];
   return {
     root, exterior, shell, cockpit, rotor, blades, rotorBlur, tailRotor, tailBlades, tailBlur, eye, beacon, navLights, landingLight,
-    bladeTilts, droop: v.droop, exhaust, materials, missiles,
+    bladeTilts, droop: v.droop, exhaust, materials, missiles, updateCockpit,
     dispose() {
       for (const o of owned) o.dispose();
+      interior?.dispose();
       landingLight.dispose();
     },
   };
