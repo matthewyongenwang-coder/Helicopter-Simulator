@@ -125,4 +125,42 @@ describe('net client event budget', () => {
     expect(queue.length).toBe(0);
     for (let offset = 0; offset < 1000; offset += 25) expect(worstWindow(arrived, offset)).toBeLessThanOrEqual(120);
   });
+
+  it('a frame gap with another event sent first does not forget a backed-up batch', () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const c = new NetClient('ws://test', 'TDM-AAAA-BBB', 'Tester');
+    c.status = 'online';
+    const ws = FakeSocket.last!;
+    let stalled = true;
+    const buffered: number[] = [];
+    const arrived: number[] = [];
+    ws.send = () => {
+      if (stalled) {
+        buffered.push(now);
+        ws.bufferedAmount = buffered.length * 60;
+      } else arrived.push(now);
+    };
+    const queue = Array.from({ length: 300 }, (_, i) => `c|${i}|0`);
+    // A replay batch goes into the stalled socket.
+    for (const id of queue.splice(0, c.spareEvents)) c.send({ t: 'ev', e: { k: 'bld', id } });
+    expect(buffered.length).toBe(80);
+    // Frames stop for 1.5 s. The first thing after is one of the game's own events, sent
+    // before the replay budget is read.
+    now += 1500;
+    c.send({ t: 'ev', e: { k: 'cmp', id: 'own' } });
+    // The link clears: the 81 buffered events land together.
+    stalled = false;
+    arrived.push(...buffered.map(() => now));
+    buffered.length = 0;
+    ws.bufferedAmount = 0;
+    // The replay carries on, frame by frame.
+    for (let frame = 0; frame < 60 * 10 && queue.length; frame++) {
+      now += 1000 / 60;
+      for (const id of queue.splice(0, c.spareEvents)) c.send({ t: 'ev', e: { k: 'bld', id } });
+    }
+    expect(queue.length).toBe(0);
+    for (let offset = 0; offset < 1000; offset += 25) expect(worstWindow(arrived, offset)).toBeLessThanOrEqual(120);
+  });
 });
