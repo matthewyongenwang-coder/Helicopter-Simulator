@@ -640,6 +640,7 @@ export class CombatView {
         break;
       }
       case 'impact':
+        if (e.wall) break; // the building view chips the wall
         if (e.water) {
           for (let k = 0; k < 3; k++) fx.smoke(e.x, e.y + 0.2, e.z, (r() - 0.5) * 2, 5 + r() * 6, (r() - 0.5) * 2, 0.9 + r() * 0.5, 0.4, 2.2, 0.9, 0.93, 0.96, 0.6, 0.6, -6);
         } else if (e.hit) {
@@ -791,6 +792,67 @@ export class CombatView {
     // Smoke that hangs over the hole and slowly clears; sometimes the ground keeps burning.
     this.fires.push({ x, y: y + 0.5, z, until: this.time + 30 + 30 * r() * sq, rate: 1.6 + 1.6 * s, size: 0.6 + 0.5 * s, acc: 0, column: false, smoulder: true });
     if (s >= 0.9 && r() < 0.55) this.fires.push({ x: x + (r() - 0.5) * s, y: y + 0.2, z: z + (r() - 0.5) * s, until: this.time + 10 + 22 * r(), rate: 6 * s, size: 0.45 + 0.25 * s, acc: 0, column: false });
+  }
+
+  /** A fire that burns for `seconds` (inside a building, in rubble). */
+  addFire(x: number, y: number, z: number, seconds: number, size: number): void {
+    this.fires.push({ x, y, z, until: this.time + seconds, rate: 8 * size, size, acc: 0, column: false });
+  }
+
+  /** Pieces of wall blown out of a hole facing (nx, nz). */
+  wallDebris(x: number, y: number, z: number, nx: number, nz: number, s: number): void {
+    const r = this.rnd;
+    const n = Math.round(6 + 10 * s);
+    for (let i = 0; i < n; i++) {
+      if (this.debris.length >= MAX_DEBRIS) this.debris.shift();
+      const sp = (4 + 10 * r()) * Math.sqrt(s);
+      const g = 0.18 + 0.1 * r();
+      this.debris.push({
+        x, y, z, vx: nx * sp + (r() - 0.5) * 6, vy: 2 + 6 * r(), vz: nz * sp + (r() - 0.5) * 6,
+        ax: r() * 6, ay: r() * 6, az: r() * 6, spin: 3 + r() * 8,
+        size: 0.12 + r() * r() * 0.7 * s, age: 0, life: 60 + 40 * r(), burning: false, resting: false,
+        color: this.c3.setRGB(g, g * 0.97, g * 0.92).getHex(), flat: 0.4,
+      });
+    }
+  }
+
+  /**
+   * A building comes down: a wall of dust that rolls out over the street, chunks
+   * thrown clear, a shudder, and fires in the heap.
+   */
+  collapse(x: number, base: number, z: number, hx: number, hz: number, height: number): void {
+    const fx = this.fx, r = this.rnd;
+    const size = Math.max(hx, hz);
+    const n = Math.min(160, Math.round(30 + size * 3 + height));
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2, sp = 4 + 14 * r();
+      const y = base + r() * height * 0.6;
+      const c = 0.42 + 0.14 * r();
+      fx.smoke(x + Math.cos(a) * hx * r(), y, z + Math.sin(a) * hz * r(), Math.cos(a) * sp, 1 + 4 * r(), Math.sin(a) * sp, 9 + 9 * r(), size * 0.5, size * (1.3 + r()), c, c * 0.96, c * 0.9, 0.75, 0.55, 0.6);
+    }
+    for (let i = 0; i < Math.round(n * 0.4); i++) {
+      const a = r() * Math.PI * 2, sp = 10 + 16 * r();
+      const c = 0.5 + 0.12 * r();
+      fx.smoke(x, base + 1, z, Math.cos(a) * sp, 0.5 + r(), Math.sin(a) * sp, 6 + 6 * r(), 3, 10 + 8 * r(), c, c * 0.96, c * 0.9, 0.55, 0.8, 0.2);
+    }
+    for (let i = 0; i < Math.min(60, 10 + Math.round(height)); i++) {
+      if (this.debris.length >= MAX_DEBRIS) this.debris.shift();
+      const a = r() * Math.PI * 2, sp = 3 + 10 * r();
+      const g = 0.2 + 0.1 * r();
+      this.debris.push({
+        x: x + Math.cos(a) * hx * 0.8, y: base + height * (0.2 + 0.5 * r()), z: z + Math.sin(a) * hz * 0.8,
+        vx: Math.cos(a) * sp, vy: 2 + 6 * r(), vz: Math.sin(a) * sp,
+        ax: r() * 6, ay: r() * 6, az: r() * 6, spin: 2 + r() * 6,
+        size: 0.3 + r() * r() * 1.4, age: 0, life: 90 + 60 * r(), burning: r() < 0.15, resting: false,
+        color: this.c3.setRGB(g, g * 0.97, g * 0.92).getHex(), flat: 0.45,
+      });
+    }
+    const fires = Math.min(4, 1 + Math.round(size / 10));
+    for (let i = 0; i < fires; i++) {
+      this.addFire(x + (r() - 0.5) * hx * 1.4, base + 1, z + (r() - 0.5) * hz * 1.4, 60 + 90 * r(), 0.8 + 0.8 * r());
+    }
+    this.fires.push({ x, y: base + 4, z, until: this.time + 70 + 40 * r(), rate: 1.4, size: Math.min(2.5, 0.6 + size / 15), acc: 0, column: true });
+    this.shake(x, base + height / 2, z, Math.min(2.5, 0.4 + height / 25));
   }
 
   /** A round into the ground: a spurt of earth that falls back. */

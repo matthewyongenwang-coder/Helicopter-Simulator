@@ -28,7 +28,12 @@ interface CellRec {
   job: JobHandle | null;
   ready: boolean;
   disposables: { dispose(): void }[];
+  /** Building instances by where they stand (`x|z` in decimetres), to take down fallen ones. */
+  buildings?: Map<string, [THREE.InstancedMesh, number][]>;
 }
+
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+const spot = (x: number, z: number) => `${Math.round(x * 10)}|${Math.round(z * 10)}`;
 
 export interface PropCallbacks {
   onStructures(key: string, cell: StructureCell): void;
@@ -69,6 +74,8 @@ export class PropSystem {
   readonly night = { value: 0 };
   private fogDensity = { value: 0.0001 };
   stats = { structureCells: 0, forestCells: 0, buildings: 0, trees: 0, lights: 0 };
+  /** Fallen buildings (cell key → spots): not drawn, now or when their cell streams back in. */
+  private fallen = new Map<string, Set<string>>();
 
   // Shared geometry and materials.
   private gBox = boxGeometry();
@@ -447,6 +454,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       for (let i = 0; i < n; i++) {
         const o = i * BOX_STRIDE, b = cell.boxes;
         mesh.setMatrixAt(i, compose(b[o], b[o + 1], b[o + 2], b[o + 6], b[o + 3], b[o + 4], b[o + 5]));
+        this.trackBuilding(rec, b[o], b[o + 2], mesh, i);
         style[i * 2] = b[o + 7];
         style[i * 2 + 1] = b[o + 8];
       }
@@ -464,6 +472,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       for (let i = 0; i < n; i++) {
         const o = i * HOUSE_STRIDE, h = cell.houses;
         mesh.setMatrixAt(i, compose(h[o], h[o + 1], h[o + 2], h[o + 6], h[o + 3], h[o + 4], h[o + 5]));
+        this.trackBuilding(rec, h[o], h[o + 2], mesh, i);
         WALLS[h[o + 7] % WALLS.length].toArray(wall, i * 3);
         ROOFS[h[o + 8] % ROOFS.length].toArray(roof, i * 3);
       }
@@ -620,6 +629,31 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     }
   }
 
+  /** Remember which instance stands where; hide it at once if it has already fallen. */
+  private trackBuilding(rec: CellRec, x: number, z: number, mesh: THREE.InstancedMesh, i: number): void {
+    const k = spot(x, z);
+    const map = rec.buildings ?? (rec.buildings = new Map());
+    const list = map.get(k);
+    if (list) list.push([mesh, i]);
+    else map.set(k, [[mesh, i]]);
+    if (this.fallen.get(rec.key)?.has(k)) mesh.setMatrixAt(i, ZERO);
+  }
+
+  /** A building came down: stop drawing it (its rubble is drawn elsewhere). `x`, `z` are cell-relative. */
+  hideBuilding(cell: string, x: number, z: number): void {
+    const k = spot(x, z);
+    let set = this.fallen.get(cell);
+    if (!set) this.fallen.set(cell, (set = new Set()));
+    set.add(k);
+    const list = this.structures.get(cell)?.buildings?.get(k);
+    if (!list) return;
+    for (const [mesh, i] of list) {
+      mesh.setMatrixAt(i, ZERO);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
+  }
+
   private disposeCell(rec: CellRec, structures: boolean): void {
     if (rec.job) rec.job.cancel();
     if (structures) this.callbacks.onRemove(rec.key);
@@ -628,6 +662,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     rec.disposables.length = 0;
     rec.parts.length = 0;
     rec.group = null;
+    rec.buildings = undefined;
   }
 
   dispose(): void {

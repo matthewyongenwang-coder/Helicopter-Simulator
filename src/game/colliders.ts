@@ -5,6 +5,7 @@ const BUCKET = 64;
 const bucketKey = (i: number, j: number) => (i + 33554432) * 67108864 + (j + 33554432);
 
 interface CellData {
+  key: string;
   x0: number;
   z0: number;
   data: Float32Array;
@@ -15,6 +16,35 @@ interface Entry {
   cell: CellData;
   /** Offset of the box in the cell's data. */
   o: number;
+}
+
+/** Where a segment first enters a box. */
+export interface SolidHit {
+  /** Fraction along the segment. */
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  /** Outward normal of the face it entered through. */
+  nx: number;
+  ny: number;
+  nz: number;
+  kind: number;
+  /** The box: its structure cell, offset in the cell's data, and the box itself (world centre, half sizes, yaw). */
+  cell: string;
+  o: number;
+  cx: number;
+  cy: number;
+  cz: number;
+  hx: number;
+  hy: number;
+  hz: number;
+  cos: number;
+  sin: number;
+}
+
+export function newSolidHit(): SolidHit {
+  return { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, kind: 0, cell: '', o: 0, cx: 0, cy: 0, cz: 0, hx: 0, hy: 0, hz: 0, cos: 1, sin: 0 };
 }
 
 /**
@@ -31,7 +61,7 @@ export class ColliderSet {
 
   add(key: string, x0: number, z0: number, data: Float32Array): void {
     this.remove(key);
-    const cell: CellData = { x0, z0, data, keys: [] };
+    const cell: CellData = { key, x0, z0, data, keys: [] };
     this.cells.set(key, cell);
     for (let o = 0; o < data.length; o += COLLIDER_STRIDE) {
       const cx = x0 + data[o], cz = z0 + data[o + 2];
@@ -91,6 +121,87 @@ export class ColliderSet {
       }
     }
     return best;
+  }
+
+  /** The box data of a structure cell (to change a box in place, e.g. a building brought down). */
+  cellData(key: string): Float32Array | null {
+    return this.cells.get(key)?.data ?? null;
+  }
+
+  /**
+   * First box the segment a → b enters (boxes it starts inside are ignored).
+   * Fills `out` and returns true on a hit.
+   */
+  segment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, out: SolidHit): boolean {
+    const i0 = Math.floor(Math.min(ax, bx) / BUCKET), i1 = Math.floor(Math.max(ax, bx) / BUCKET);
+    const j0 = Math.floor(Math.min(az, bz) / BUCKET), j1 = Math.floor(Math.max(az, bz) / BUCKET);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 64) return false;
+    let best = Infinity;
+    const sx = bx - ax, sy = by - ay, sz = bz - az;
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const list = this.buckets.get(bucketKey(i, j));
+        if (!list) continue;
+        for (let n = 0; n < list.length; n++) {
+          const e = list[n], d = e.cell.data, o = e.o;
+          const cx = e.cell.x0 + d[o], cy = d[o + 1], cz = e.cell.z0 + d[o + 2];
+          const hx = d[o + 3], hy = d[o + 4], hz = d[o + 5], cos = d[o + 6], sin = d[o + 7];
+          if (hy <= 0.01) continue;
+          // Into box axes.
+          const px = ax - cx, pz = az - cz;
+          const lx = px * cos + pz * sin, lz = -px * sin + pz * cos, ly = ay - cy;
+          const dx = sx * cos + sz * sin, dz = -sx * sin + sz * cos, dy = sy;
+          let tmin = 0, tmax = 1, axis = -1, sign = 0;
+          const slab = (p: number, dd: number, h: number, ax_: number): boolean => {
+            if (Math.abs(dd) < 1e-9) return Math.abs(p) <= h;
+            let t0 = (-h - p) / dd, t1 = (h - p) / dd, sg = -1;
+            if (t0 > t1) {
+              const tt = t0; t0 = t1; t1 = tt; sg = 1;
+            }
+            if (t0 > tmin) {
+              tmin = t0; axis = ax_; sign = sg;
+            }
+            if (t1 < tmax) tmax = t1;
+            return tmin <= tmax;
+          };
+          if (!slab(lx, dx, hx, 0) || !slab(ly, dy, hy, 1) || !slab(lz, dz, hz, 2)) continue;
+          if (axis < 0 || tmin >= best) continue; // starts inside, or not the nearest
+          best = tmin;
+          out.t = tmin;
+          out.x = ax + sx * tmin; out.y = ay + sy * tmin; out.z = az + sz * tmin;
+          const lnx = axis === 0 ? sign : 0, lny = axis === 1 ? sign : 0, lnz = axis === 2 ? sign : 0;
+          out.nx = lnx * cos - lnz * sin; out.ny = lny; out.nz = lnx * sin + lnz * cos;
+          out.kind = d[o + 8];
+          out.cell = e.cell.key; out.o = o;
+          out.cx = cx; out.cy = cy; out.cz = cz; out.hx = hx; out.hy = hy; out.hz = hz; out.cos = cos; out.sin = sin;
+        }
+      }
+    }
+    return best < Infinity;
+  }
+
+  /** Boxes whose footprint comes within `r` of a point, with their distance to it. */
+  near(x: number, y: number, z: number, r: number, fn: (cell: string, o: number, data: Float32Array, x0: number, z0: number, dist: number) => void): void {
+    const i0 = Math.floor((x - r) / BUCKET), i1 = Math.floor((x + r) / BUCKET);
+    const j0 = Math.floor((z - r) / BUCKET), j1 = Math.floor((z + r) / BUCKET);
+    const seen = new Set<string>();
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        for (const e of this.buckets.get(bucketKey(i, j)) ?? []) {
+          const id = e.cell.key + '#' + e.o;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const d = e.cell.data, o = e.o;
+          if (d[o + 4] <= 0.01) continue;
+          const dx = x - (e.cell.x0 + d[o]), dz = z - (e.cell.z0 + d[o + 2]);
+          const cos = d[o + 6], sin = d[o + 7];
+          const lx = dx * cos + dz * sin, lz = -dx * sin + dz * cos, ly = y - d[o + 1];
+          const qx = Math.max(0, Math.abs(lx) - d[o + 3]), qy = Math.max(0, Math.abs(ly) - d[o + 4]), qz = Math.max(0, Math.abs(lz) - d[o + 5]);
+          const dist = Math.hypot(qx, qy, qz);
+          if (dist <= r) fn(e.cell.key, o, d, e.cell.x0, e.cell.z0, dist);
+        }
+      }
+    }
   }
 
   /** Deepest contact between a sphere and any box. Returns false when clear. */

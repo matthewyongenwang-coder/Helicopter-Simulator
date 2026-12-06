@@ -3,6 +3,7 @@ import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type P
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
 import type { CraterField } from '../world/craters';
+import { newSolidHit, type SolidHit } from './colliders';
 
 /**
  * The shooting war: the player's guns, missiles and flares, the compounds'
@@ -235,8 +236,9 @@ export interface Flare {
 export type CombatEvent =
   | { type: 'gunFire'; x: number; y: number; z: number }
   | { type: 'enemyFire'; x: number; y: number; z: number; kind: Owner; dist: number; remote?: boolean }
-  // `cal`: the round's damage, which sizes the dent it leaves in the ground.
-  | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean; cal?: number }
+  // `cal`: the round's damage, which sizes the dent it leaves in the ground. `wall`: it struck a
+  // building or other structure, facing along this normal.
+  | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean; cal?: number; wall?: [number, number, number] }
   | { type: 'flak'; x: number; y: number; z: number }
   // `remote`: it happened in another pilot's world and was passed on by the relay.
   | { type: 'explosion'; x: number; y: number; z: number; size: number; remote?: boolean }
@@ -433,6 +435,9 @@ export class Combat {
 
   /** Holes blasted in the ground (the game's), which shots and blasts then reach into. */
   craters: CraterField | null = null;
+  /** Buildings, decks and masts: rounds and missiles stop on them (and damage what they hit). */
+  solids: { test(ax: number, ay: number, az: number, bx: number, by: number, bz: number, out: SolidHit): boolean; hit(h: SolidHit, damage: number): void } | null = null;
+  private solidHit = newSolidHit();
 
   /** Ground or sea surface under a point. */
   surface(x: number, z: number, detail = 12): number {
@@ -1201,6 +1206,14 @@ export class Combat {
           this.events.push({ type: 'nearMiss' });
         }
       }
+      if (!gone && this.solids && this.solids.test(ax, ay, az, b.x, b.y, b.z, this.solidHit)) {
+        const h = this.solidHit;
+        const cal = b.owner === Owner.Player ? b.damage || 8 : 8;
+        if (Math.hypot(h.x - p.x, h.z - p.z) < 3000) this.events.push({ type: 'impact', x: h.x, y: h.y, z: h.z, water: false, hit: false, player: b.owner === Owner.Player, cal, wall: [h.nx, h.ny, h.nz] });
+        this.solids.hit(h, cal);
+        if (b.owner === Owner.Player && !b.remote && b.splash > 0) this.blast(h.x, h.y, h.z, b.damage * 0.35, b.splash, true);
+        gone = true;
+      }
       if (!gone && b.y < 1800) {
         const s = this.surface(b.x, b.z);
         if (b.y < s) {
@@ -1578,6 +1591,15 @@ export class Combat {
         this.detonate(m, 1.2, true);
         return;
       }
+    }
+    if (this.solids && m.age > m.delay && this.solids.test(ax, ay, az, m.x, m.y, m.z, this.solidHit)) {
+      const h = this.solidHit;
+      // Burst just outside the wall it struck.
+      m.x = h.x + h.nx * 0.4;
+      m.y = h.y + h.ny * 0.4;
+      m.z = h.z + h.nz * 0.4;
+      this.detonate(m, m.enemy ? 0.9 : 1.2, !m.enemy);
+      return;
     }
     const s = this.surface(m.x, m.z);
     if (m.y < s) {

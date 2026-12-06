@@ -1,0 +1,286 @@
+import * as THREE from 'three';
+import { BuildingDamage, type Building, type BuildingEvent } from '../game/buildings';
+import type { CombatView } from './combatView';
+import type { Effects } from './effects';
+import type { Engine } from './engine';
+import type { PropSystem } from './propSystem';
+
+const MAX_HOLES = 3500;
+const MAX_SOOT = 900;
+const MAX_HEAPS = 500;
+const MAX_SLABS = 3000;
+
+/** A pocked, blackened hole: dark inside, a ring of broken edge, soot fading out. */
+function holeTexture(): THREE.CanvasTexture {
+  const S = 128, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(S, S);
+  const rnd = (i: number) => {
+    const x = Math.sin(i * 127.1) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  // A ragged outline: radius varies with angle.
+  const lobes = Array.from({ length: 24 }, (_, i) => 0.78 + 0.32 * rnd(i + 3));
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = (x + 0.5) / S - 0.5, dy = (y + 0.5) / S - 0.5;
+      const a = Math.atan2(dy, dx), r = Math.hypot(dx, dy) * 2;
+      const f = ((a / (Math.PI * 2)) + 1) * 24;
+      const i0 = Math.floor(f) % 24, t = f - Math.floor(f);
+      const edge = (lobes[i0] * (1 - t) + lobes[(i0 + 1) % 24] * t) * 0.5;
+      const grain = rnd(x * 7.3 + y * 131.7);
+      let rr = 0, gg = 0, bb = 0, aa = 0;
+      if (r < edge * 0.62) {
+        // The hole itself: near black, a little depth shading toward the rim.
+        const k = 0.03 + 0.05 * (r / (edge * 0.62)) ** 2;
+        rr = gg = bb = k;
+        aa = 1;
+      } else if (r < edge * 0.8) {
+        // Broken edge: raw, paler concrete with grit.
+        const k = 0.2 + 0.14 * grain;
+        rr = k; gg = k * 0.97; bb = k * 0.93;
+        aa = 1;
+      } else {
+        // Soot and pitting fading out.
+        const k = 1 - (r - edge) / (1 - edge + 1e-3);
+        rr = gg = bb = 0.06;
+        aa = Math.max(0, Math.min(1, k * k * 0.85 * (0.7 + 0.5 * grain)));
+      }
+      const o = (y * S + x) * 4;
+      img.data[o] = rr * 255; img.data[o + 1] = gg * 255; img.data[o + 2] = bb * 255; img.data[o + 3] = aa * 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Soft soot, streaked, for the wall round a blast. */
+function sootTexture(): THREE.CanvasTexture {
+  const S = 128, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  grd.addColorStop(0, 'rgba(8,7,6,0.92)');
+  grd.addColorStop(0.45, 'rgba(14,12,10,0.6)');
+  grd.addColorStop(1, 'rgba(20,18,16,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
+  // Streaks blown outward.
+  g.strokeStyle = 'rgba(6,5,4,0.35)';
+  for (let i = 0; i < 40; i++) {
+    const a = (i / 40) * Math.PI * 2 + Math.sin(i * 9.1) * 0.2;
+    const l = S * (0.25 + 0.2 * Math.abs(Math.sin(i * 3.7)));
+    g.lineWidth = 1 + 2 * Math.abs(Math.sin(i * 1.3));
+    g.beginPath();
+    g.moveTo(S / 2, S / 2);
+    g.lineTo(S / 2 + Math.cos(a) * l, S / 2 + Math.sin(a) * l);
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** A heap of broken concrete: a lumpy mound, flat underneath. */
+function heapGeometry(): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(1, 3);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = Math.sin(x * 5.1 + z * 3.3) * 0.5 + Math.sin(x * 11.7 - z * 9.1 + y * 4) * 0.3 + Math.sin(z * 17.3 + x * 2.2) * 0.2;
+    const r = 1 + n * 0.16;
+    p.setXYZ(i, x * r, Math.max(0, y * r * 0.55 + (y > 0 ? n * 0.08 : 0)), z * r);
+    const k = 0.72 + 0.28 * Math.abs(Math.sin(i * 12.9898) * 0.5 + n * 0.5);
+    col[i * 3] = k; col[i * 3 + 1] = k * 0.97; col[i * 3 + 2] = k * 0.92;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+interface Decal {
+  x: number;
+  y: number;
+  z: number;
+  q: THREE.Quaternion;
+  s: number;
+  id: string;
+}
+
+/**
+ * What the shooting does to buildings, drawn: bullet holes and blast holes on
+ * the walls (decals), and when a building falls, it vanishes in a rush of dust
+ * into a heap of rubble with slabs and fires in it.
+ */
+export class BuildingView {
+  private holes: THREE.InstancedMesh;
+  private soot: THREE.InstancedMesh;
+  private heaps: THREE.InstancedMesh;
+  private slabs: THREE.InstancedMesh;
+  private holeList: Decal[] = [];
+  private sootList: Decal[] = [];
+  private heapList: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+  private slabList: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+  private group = new THREE.Group();
+  private m4 = new THREE.Matrix4();
+  private v3 = new THREE.Vector3();
+  private s3 = new THREE.Vector3();
+  private z3 = new THREE.Vector3(0, 0, 1);
+  private n3 = new THREE.Vector3();
+  private rq = new THREE.Quaternion();
+  private dirty = { holes: false, soot: false };
+  private rnd = Math.random;
+
+  constructor(private engine: Engine, private fx: Effects, private combatView: CombatView, private props: PropSystem) {
+    const plane = new THREE.PlaneGeometry(1, 1);
+    const decal = (map: THREE.Texture, n: number, order: number) => {
+      const m = new THREE.InstancedMesh(plane, new THREE.MeshStandardMaterial({
+        map, transparent: true, depthWrite: false, roughness: 1, metalness: 0,
+        polygonOffset: true, polygonOffsetFactor: -2 - order, polygonOffsetUnits: -2 - order,
+      }), n);
+      m.count = 0;
+      m.frustumCulled = false;
+      m.renderOrder = 2 + order;
+      m.receiveShadow = true;
+      this.group.add(m);
+      return m;
+    };
+    this.soot = decal(sootTexture(), MAX_SOOT, 0);
+    this.holes = decal(holeTexture(), MAX_HOLES, 1);
+    this.heaps = new THREE.InstancedMesh(heapGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, flatShading: true }), MAX_HEAPS);
+    this.heaps.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_HEAPS * 3), 3);
+    this.slabs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.92 }), MAX_SLABS);
+    this.slabs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SLABS * 3), 3);
+    for (const m of [this.heaps, this.slabs]) {
+      m.count = 0;
+      m.frustumCulled = false;
+      m.castShadow = m.receiveShadow = true;
+      this.group.add(m);
+    }
+    this.group.matrixAutoUpdate = false;
+    engine.scene.add(this.group);
+    engine.onRebase(() => this.place());
+    this.place();
+  }
+
+  /** Everything is stored in world coordinates under a group that cancels the floating origin. */
+  private place(): void {
+    const o = this.engine.origin;
+    this.group.position.set(-o.x, 0, -o.z);
+    this.group.updateMatrix();
+    this.group.matrixWorldNeedsUpdate = true;
+  }
+
+  update(events: BuildingEvent[]): void {
+    for (const e of events) {
+      if (e.type === 'damaged') this.damaged(e);
+      else this.collapsed(e.b);
+    }
+    if (this.dirty.holes) this.write(this.holes, this.holeList);
+    if (this.dirty.soot) this.write(this.soot, this.sootList);
+    this.dirty.holes = this.dirty.soot = false;
+  }
+
+  private orient(nx: number, ny: number, nz: number): THREE.Quaternion {
+    const q = new THREE.Quaternion().setFromUnitVectors(this.z3, this.n3.set(nx, ny, nz).normalize());
+    return q.multiply(this.rq.setFromAxisAngle(this.z3, this.rnd() * Math.PI * 2));
+  }
+
+  private damaged(e: Extract<BuildingEvent, { type: 'damaged' }>): void {
+    const r = this.rnd, fx = this.fx;
+    const big = e.blast || e.amount >= 60;
+    // Holes sit a hair off the wall.
+    const x = e.x + e.nx * 0.03, y = e.y + e.ny * 0.03, z = e.z + e.nz * 0.03;
+    const size = big ? Math.min(6, 1.2 + Math.sqrt(e.amount) * 0.12) : 0.22 + Math.min(0.5, e.amount * 0.025) * (0.7 + 0.6 * r());
+    this.push(this.holeList, MAX_HOLES, { x, y, z, q: this.orient(e.nx, e.ny, e.nz), s: size, id: e.b.id });
+    this.dirty.holes = true;
+    if (big) {
+      this.push(this.sootList, MAX_SOOT, { x: x + e.nx * 0.01, y: y + e.ny * 0.01, z: z + e.nz * 0.01, q: this.orient(e.nx, e.ny, e.nz), s: size * 2.6, id: e.b.id });
+      this.dirty.soot = true;
+      // Chunks of wall and a cloud of concrete dust blown outward.
+      for (let i = 0; i < 26; i++) {
+        const sp = 3 + 9 * r();
+        const c = 0.45 + 0.15 * r();
+        fx.smoke(e.x, e.y, e.z, e.nx * sp + (r() - 0.5) * 5, e.ny * sp + r() * 3, e.nz * sp + (r() - 0.5) * 5, 2.5 + 3 * r(), 0.8, 4 + 4 * r(), c, c * 0.97, c * 0.92, 0.6, 0.9, 0.4);
+      }
+      this.combatView.wallDebris(e.x, e.y, e.z, e.nx, e.nz, Math.min(2.2, size * 0.5));
+      // Something inside catches.
+      if (r() < 0.35) this.combatView.addFire(e.x - e.nx * 0.8, e.y - 0.5, e.z - e.nz * 0.8, 30 + 50 * r(), 0.6 + 0.4 * r());
+    } else {
+      const c = 0.55 + 0.15 * r();
+      fx.smoke(e.x, e.y, e.z, e.nx * 2, e.ny * 2 + 0.5, e.nz * 2, 0.9 + 0.6 * r(), 0.15, 1.2, c, c * 0.97, c * 0.93, 0.55, 1.2, 0.2);
+      for (let k = 0; k < 3; k++) fx.smoke(e.x, e.y, e.z, e.nx * (4 + 5 * r()) + (r() - 0.5) * 3, e.ny * 4 + r() * 3, e.nz * (4 + 5 * r()) + (r() - 0.5) * 3, 0.6 + 0.4 * r(), 0.06, 0.18, c * 0.8, c * 0.78, c * 0.75, 0.95, 0.2, -9.8);
+    }
+  }
+
+  private collapsed(b: Building): void {
+    this.props.hideBuilding(b.cell, b.lx, b.lz);
+    // Its holes go with it.
+    this.holeList = this.holeList.filter((d) => d.id !== b.id);
+    this.sootList = this.sootList.filter((d) => d.id !== b.id);
+    this.dirty.holes = this.dirty.soot = true;
+    const r = this.rnd;
+    const h = BuildingDamage.rubble(b);
+    const yaw = Math.atan2(-b.sin, b.cos);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw);
+    const tint = 0.075 + 0.04 * r();
+    const col = new THREE.Color(tint, tint * 0.97, tint * 0.92);
+    // The main heap covers the footprint and spills a little past it.
+    this.addHeap(b.x, b.base - 0.3, b.z, b.hx * 1.25, h * 1.05 / 0.55, b.hz * 1.25, q, col);
+    // Smaller heaps and slabs of floor scattered on it and around.
+    const n = Math.min(8, 2 + Math.round((b.hx * b.hz) / 60));
+    for (let i = 0; i < n; i++) {
+      const lx = (r() - 0.5) * 2.2 * b.hx, lz = (r() - 0.5) * 2.2 * b.hz;
+      const x = b.x + lx * b.cos - lz * b.sin, z = b.z + lx * b.sin + lz * b.cos;
+      const s = Math.min(b.hx, b.hz) * (0.3 + 0.35 * r());
+      this.addHeap(x, b.base - 0.2, z, s, (h * (0.5 + 0.6 * r())) / 0.55, s * (0.7 + 0.6 * r()), q, col.clone().multiplyScalar(0.85 + 0.3 * r()));
+    }
+    const slabs = Math.min(18, 4 + Math.round(b.height / 5));
+    for (let i = 0; i < slabs; i++) {
+      const lx = (r() - 0.5) * 2 * b.hx, lz = (r() - 0.5) * 2 * b.hz;
+      const x = b.x + lx * b.cos - lz * b.sin, z = b.z + lx * b.sin + lz * b.cos;
+      const w = Math.min(b.hx, b.hz) * (0.4 + 0.6 * r());
+      const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler((r() - 0.5) * 1.2, r() * Math.PI, (r() - 0.5) * 1.2));
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x, b.base + h * (0.4 + 0.6 * r()), z), tilt, new THREE.Vector3(w, 0.3 + 0.2 * r(), w * (0.6 + 0.6 * r())));
+      if (this.slabList.length >= MAX_SLABS) this.slabList.shift();
+      this.slabList.push({ m, c: col.clone().multiplyScalar(0.9 + 0.25 * r()) });
+    }
+    this.writeSolid(this.heaps, this.heapList);
+    this.writeSolid(this.slabs, this.slabList);
+    this.combatView.collapse(b.x, b.base, b.z, b.hx, b.hz, b.height);
+  }
+
+  private addHeap(x: number, y: number, z: number, sx: number, sy: number, sz: number, q: THREE.Quaternion, c: THREE.Color): void {
+    if (this.heapList.length >= MAX_HEAPS) this.heapList.shift();
+    this.heapList.push({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sx, sy, sz)), c });
+  }
+
+  private push(list: Decal[], max: number, d: Decal): void {
+    if (list.length >= max) list.shift();
+    list.push(d);
+  }
+
+  private write(mesh: THREE.InstancedMesh, list: Decal[]): void {
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      this.m4.compose(this.v3.set(d.x, d.y, d.z), d.q, this.s3.set(d.s, d.s, d.s));
+      mesh.setMatrixAt(i, this.m4);
+    }
+    mesh.count = list.length;
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private writeSolid(mesh: THREE.InstancedMesh, list: { m: THREE.Matrix4; c: THREE.Color }[]): void {
+    for (let i = 0; i < list.length; i++) {
+      mesh.setMatrixAt(i, list[i].m);
+      mesh.setColorAt(i, list[i].c);
+    }
+    mesh.count = list.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+}

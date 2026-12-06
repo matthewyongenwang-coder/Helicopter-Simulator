@@ -28,6 +28,8 @@ import { Resupply, type SupplyEvent } from './resupply';
 import { WeatherSystem } from './weather';
 import { WorldEnvironment } from './worldEnv';
 import { CraterField } from '../world/craters';
+import { BuildingDamage } from './buildings';
+import { BuildingView } from '../render/buildingView';
 
 export interface GameOptions {
   canvas: HTMLCanvasElement;
@@ -83,6 +85,9 @@ export class Game {
   readonly combatView: CombatView;
   /** Craters and dents blasted into the ground. */
   readonly craters = new CraterField();
+  /** Damage to buildings, and its holes, rubble and dust. */
+  readonly buildings: BuildingDamage;
+  readonly buildingView: BuildingView;
   /** Combat events from this frame, for the HUD and audio. */
   combatEvents: CombatEvent[] = [];
   /** Supply points and the ground crew; events from this frame. */
@@ -125,6 +130,9 @@ export class Game {
   get nightVision(): boolean {
     return this.engine.nightVision.enabled;
   }
+
+  /** Tests and screenshots: hold the camera here, looking at (tx, ty, tz). */
+  debugCam: { x: number; y: number; z: number; tx: number; ty: number; tz: number } | null = null;
 
   /** Hooks for the UI and audio layers. */
   onFrame: ((dt: number) => void) | null = null;
@@ -170,7 +178,10 @@ export class Game {
     this.terrain = new TerrainSystem(this.engine, this.pool, this.craters, this.clouds.enabled ? this.clouds.uniforms : undefined, this.sky.uniforms.uSunDir);
     this.water = new Water(this.engine, this.sky);
     this.props = new PropSystem(this.engine, this.pool, {
-      onStructures: (key, cell) => this.env.colliders.add(key, cell.x0, cell.z0, cell.colliders),
+      onStructures: (key, cell) => {
+        this.buildings.restore(key, cell.colliders);
+        this.env.colliders.add(key, cell.x0, cell.z0, cell.colliders);
+      },
       onRemove: (key) => this.env.colliders.remove(key),
     });
     this.hangar = new Hangar(this.engine);
@@ -178,7 +189,13 @@ export class Game {
     this.effects = new Effects(this.engine);
     this.combat = new Combat(this.world, { hit: (amount, reason, crit) => this.sim.heli.takeHit(amount, reason, crit) });
     this.combat.craters = this.craters;
+    this.buildings = new BuildingDamage(this.env.colliders);
+    this.combat.solids = {
+      test: (ax, ay, az, bx, by, bz, out) => this.env.colliders.segment(ax, ay, az, bx, by, bz, out),
+      hit: (h, damage) => this.buildings.shot(h, damage),
+    };
     this.combatView = new CombatView(this.engine, this.effects, this.combat, (x, z) => this.combat.surface(x, z, 30));
+    this.buildingView = new BuildingView(this.engine, this.effects, this.combatView, this.props);
     this.supply = new Resupply(this.world);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.weather = new WeatherSystem(opts.seed, opts.weather ?? 'auto', opts.hour ?? -1);
@@ -330,6 +347,13 @@ export class Game {
     // Multiplayer: other aircraft are posed once the origin for this frame is set.
     this.onNet?.(dt);
     this.rig.update(dt, this.renderPos, this.renderQ, h.att.heading, this.aircraft.rotor.diameter / 2, m.eye, live ? h.tel.vibration : 0, e.timeUniform.value);
+    if (this.debugCam) {
+      // Tests and screenshots: a fixed camera looking at a world point.
+      const c = this.debugCam, cam = e.camera, o = e.origin;
+      cam.position.set(c.x - o.x, c.y, c.z - o.z);
+      cam.lookAt(c.tx - o.x, c.ty, c.tz - o.z);
+      cam.updateMatrixWorld();
+    }
     const cockpit = this.rig.mode === 'cockpit';
     m.shell.visible = !cockpit;
     m.cockpit.visible = cockpit;
@@ -478,6 +502,7 @@ export class Game {
       this.injected.length = 0;
     }
     if (!this.paused) this.dig(this.combatEvents);
+    this.buildingView.update(this.buildings.takeEvents());
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
     this.combatView.update(this.paused ? 0 : dt, this.combatEvents, w.x, w.y, w.z);
@@ -495,11 +520,12 @@ export class Game {
   private dig(events: CombatEvent[]): void {
     for (const e of events) {
       if (e.type === 'impact') {
-        if (e.water || e.hit) continue;
+        if (e.water || e.hit || e.wall) continue;
         const cal = e.cal ?? 8;
         this.craters.dent(e.x, e.z, 0.2 + cal * 0.016, 0.02 + cal * 0.003);
         if (cal >= 10 || Math.random() < 0.5) this.combatView.groundHit(e.x, e.y, e.z, this.earthAt(e.x, e.z));
       } else if (e.type === 'explosion') {
+        this.buildings.blast(e.x, e.y, e.z, 750 * e.size, 4 + 3.5 * e.size);
         const g = this.combat.surface(e.x, e.z, 0);
         if (g <= 0.05 || e.y - g > 1.5 + 2.5 * e.size) continue;
         const s = e.size;
