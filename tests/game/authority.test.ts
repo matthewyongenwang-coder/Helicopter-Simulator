@@ -1,7 +1,30 @@
-import { describe, expect, it } from 'vitest';
-import { Match, type MatchPlayer } from '../../src/game/match';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FlagState, Match, type MatchPlayer } from '../../src/game/match';
 import { running } from '../../src/game/multiplayer';
+import { NetClient } from '../../src/net/netClient';
 import { Arena } from '../../src/world/arena';
+
+/** A socket that is always open; the test hands it messages. */
+class FakeSocket {
+  static OPEN = 1;
+  static last: FakeSocket | null = null;
+  readyState = 1;
+  bufferedAmount = 0;
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor() {
+    FakeSocket.last = this;
+  }
+  send(): void {}
+  close(): void {}
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const arena = new Arena(0x1234567);
 
@@ -25,5 +48,50 @@ describe('match authority while a tab is hidden', () => {
     ];
     m.hostUpdate(20, all.filter((p) => running(seen.get(p.id)!, now)));
     expect(m.state.scores).toEqual([0, 0]);
+  });
+
+  it('a host back from a long hidden spell judges the flag carrier where they are now, not where they were', () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const west = arena.bases[0].flag, east = arena.bases[1].flag;
+    // The stand-in's match: West player 7 has taken the East flag.
+    const standIn = new Match('ctf', arena);
+    standIn.hostUpdate(0.1, [{ id: 7, team: 0, x: east.x, y: 30, z: east.z, agl: 2, alive: true }]);
+    expect(standIn.state.flags[1].state).toBe(FlagState.Carried);
+
+    // The hidden host's socket meanwhile: 400 old poses of player 7 back at the West flag,
+    // the stand-in's snapshot, then 7's current poses out in the middle of the map.
+    const c = new NetClient('ws://test', 'CTF-AAAA-BBB', 'Host');
+    const deliver = (m: object) => FakeSocket.last!.onmessage!({ data: JSON.stringify(m) });
+    deliver({ t: 'welcome', id: 1, peers: [] });
+    const pose = (x: number, z: number) => ({ t: 'p', from: 7, a: 'mbt', s: [x, 30, z, 0, 0, 0, 1, 0, 0, 0], r: 0, f: 0 });
+    for (let i = 0; i < 400; i++) {
+      now += 20;
+      deliver(pose(west.x, west.z));
+    }
+    deliver({ t: 'ev', from: 2, e: { k: 'match', m: standIn.pack() } });
+    for (let i = 0; i < 60; i++) {
+      now += 20;
+      deliver(pose(0, 0));
+    }
+
+    // Back: take what arrived, as Multiplayer does.
+    const host = new Match('ctf', arena);
+    let x = NaN, z = NaN, poseAt = -Infinity;
+    for (const { at, msg } of c.take()) {
+      if (msg.t === 'ev' && msg.e.k === 'match') host.unpack(msg.e.m);
+      if (msg.t === 'p') {
+        x = msg.s[0];
+        z = msg.s[2];
+        poseAt = Math.max(poseAt, at);
+      }
+    }
+    // The newest pose survived the full inbox: the carrier is in the middle, not at home.
+    expect([x, z]).toEqual([0, 0]);
+    expect(running(poseAt, now / 1000)).toBe(true);
+    host.hostUpdate(0.1, [{ id: 7, team: 0, x, y: 30, z, agl: 2, alive: true }]);
+    expect(host.state.scores).toEqual([0, 0]);
+    expect(host.state.flags[1].state).toBe(FlagState.Carried);
   });
 });

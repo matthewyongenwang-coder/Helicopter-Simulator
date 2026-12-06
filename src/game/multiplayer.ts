@@ -62,6 +62,8 @@ export interface Peer {
   team: Team;
   /** A pose has arrived, so `team` is theirs rather than the default. */
   known: boolean;
+  /** When the pose they are drawn from arrived (seconds, performance clock). */
+  poseAt: number;
   vehicle: string;
 }
 
@@ -280,8 +282,9 @@ export class Multiplayer {
     const players: MatchPlayer[] = [];
     if (g.mode === 'fly') players.push({ id: this.client.id, team: g.team, x: b.pos.x, y: b.pos.y, z: b.pos.z, agl: b.tel.radarAlt, alive: !b.destroyed });
     for (const p of this.peers.values()) {
-      // A player whose game has stopped (a hidden tab) holds nothing: their last pose is stale.
-      if (!p.shown || !this.active(p)) continue;
+      // Only where a player is now counts: a game that has stopped (a hidden tab), or a
+      // position older than that, holds nothing.
+      if (!p.shown || !running(p.poseAt, performance.now() / 1000)) continue;
       players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: !p.destroyed });
     }
     m.hostUpdate(dt, players);
@@ -390,6 +393,7 @@ export class Multiplayer {
           peer.buf.push(at, msg);
           peer.team = msg.f & Flag.TeamEast ? 1 : 0;
           peer.known = true;
+          peer.poseAt = Math.max(peer.poseAt, at);
         }
         break;
       case 'ev':
@@ -614,7 +618,7 @@ export class Multiplayer {
       id: p.id, name, buf: new PoseBuffer(), view: null, x: 0, y: 0, z: 0, heading: 0, shown: false, destroyed: false,
       onGround: false, rotorN: 0, discR: 5, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
-      team: 0, known: false, vehicle: 'medium',
+      team: 0, known: false, poseAt: -Infinity, vehicle: 'medium',
     };
     this.peers.set(p.id, peer);
     // Someone new: the player running the match tells them which buildings are already down.

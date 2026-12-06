@@ -62,9 +62,14 @@ export class NetClient {
       const at = performance.now() / 1000;
       // Who is still running, kept apart from the inbox so a dropped pose still counts.
       if ('from' in msg && typeof msg.from === 'number') this.heard.set(msg.from, at);
-      // A hidden tab stops drawing frames but keeps receiving: drop poses rather than pile them up.
-      // Events (wrecks) are always kept.
-      if (msg.t === 'p' && this.inbox.length > 400) return;
+      // A hidden tab stops drawing frames but keeps receiving: poses must not pile up, but the
+      // newest are the ones that matter (where everyone is now), so the oldest pose makes room.
+      // Events (wrecks, scores) are always kept.
+      if (msg.t === 'p' && this.inbox.length > 400) {
+        const old = this.inbox.findIndex((m) => m.msg.t === 'p');
+        if (old < 0) return;
+        this.inbox.splice(old, 1);
+      }
       this.inbox.push({ at, msg });
     };
     ws.onclose = () => {
