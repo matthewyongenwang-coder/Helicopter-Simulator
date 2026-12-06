@@ -27,6 +27,7 @@ import { KeyboardInput } from './input';
 import { Resupply, type SupplyEvent } from './resupply';
 import { WeatherSystem } from './weather';
 import { WorldEnvironment } from './worldEnv';
+import { CraterField } from '../world/craters';
 
 export interface GameOptions {
   canvas: HTMLCanvasElement;
@@ -80,6 +81,8 @@ export class Game {
   readonly input = new KeyboardInput();
   readonly combat: Combat;
   readonly combatView: CombatView;
+  /** Craters and dents blasted into the ground. */
+  readonly craters = new CraterField();
   /** Combat events from this frame, for the HUD and audio. */
   combatEvents: CombatEvent[] = [];
   /** Supply points and the ground crew; events from this frame. */
@@ -160,11 +163,11 @@ export class Game {
     this.bindings = opts.bindings;
     this.engine = new Engine(opts.canvas, opts.quality);
     this.world = new World(opts.seed);
-    this.env = new WorldEnvironment(this.world);
+    this.env = new WorldEnvironment(this.world, this.craters);
     this.pool = new WorkerPool(opts.seed, Math.max(1, Math.min(this.engine.quality.workers, (navigator.hardwareConcurrency || 4) - 1)));
     this.sky = new Sky(this.engine);
     this.clouds = new Clouds(this.engine, this.sky);
-    this.terrain = new TerrainSystem(this.engine, this.pool, this.clouds.enabled ? this.clouds.uniforms : undefined, this.sky.uniforms.uSunDir);
+    this.terrain = new TerrainSystem(this.engine, this.pool, this.craters, this.clouds.enabled ? this.clouds.uniforms : undefined, this.sky.uniforms.uSunDir);
     this.water = new Water(this.engine, this.sky);
     this.props = new PropSystem(this.engine, this.pool, {
       onStructures: (key, cell) => this.env.colliders.add(key, cell.x0, cell.z0, cell.colliders),
@@ -174,6 +177,7 @@ export class Game {
     this.rig = new CameraRig(this.engine, (x, z) => this.env.ground(x, z));
     this.effects = new Effects(this.engine);
     this.combat = new Combat(this.world, { hit: (amount, reason, crit) => this.sim.heli.takeHit(amount, reason, crit) });
+    this.combat.craters = this.craters;
     this.combatView = new CombatView(this.engine, this.effects, this.combat, (x, z) => this.combat.surface(x, z, 30));
     this.supply = new Resupply(this.world);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
@@ -473,6 +477,7 @@ export class Game {
       this.combatEvents.push(...this.injected);
       this.injected.length = 0;
     }
+    if (!this.paused) this.dig(this.combatEvents);
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
     this.combatView.update(this.paused ? 0 : dt, this.combatEvents, w.x, w.y, w.z);
@@ -484,6 +489,39 @@ export class Game {
     const m = this.model.missiles;
     const fired = m.length - c.missilesLeft;
     for (let i = 0; i < m.length; i++) m[i].visible = i >= fired;
+  }
+
+  /** Rounds dent the ground and blasts at or near it dig craters, with earth thrown up round them. */
+  private dig(events: CombatEvent[]): void {
+    for (const e of events) {
+      if (e.type === 'impact') {
+        if (e.water || e.hit) continue;
+        const cal = e.cal ?? 8;
+        this.craters.dent(e.x, e.z, 0.2 + cal * 0.016, 0.02 + cal * 0.003);
+        if (cal >= 10 || Math.random() < 0.5) this.combatView.groundHit(e.x, e.y, e.z, this.earthAt(e.x, e.z));
+      } else if (e.type === 'explosion') {
+        const g = this.combat.surface(e.x, e.z, 0);
+        if (g <= 0.05 || e.y - g > 1.5 + 2.5 * e.size) continue;
+        const s = e.size;
+        // Closer to the ground digs deeper; an airburst a few metres up only scorches and scoops.
+        const near = 1 - Math.max(0, e.y - g) / (1.5 + 2.5 * s);
+        this.craters.add(e.x, e.z, 1.0 + 1.6 * s, (0.3 + 0.75 * s) * (0.35 + 0.65 * near), 0.9);
+        this.combatView.groundBlast(e.x, g, e.z, s, this.rockAt(e.x, e.z), this.earthAt(e.x, e.z));
+      }
+    }
+  }
+
+  private readonly earth = new THREE.Color();
+  /** The colour of the earth under a point: its soil, darker and browner. */
+  private earthAt(x: number, z: number): THREE.Color {
+    const s = this.world.surfaceAt(x, z);
+    return this.earth.setRGB(s.r, s.g, s.b).lerp(new THREE.Color(0.3, 0.23, 0.16), 0.65).multiplyScalar(0.85);
+  }
+
+  /** How stony the ground is: mountains and high ground throw rock, lowland soil throws clods. */
+  private rockAt(x: number, z: number): number {
+    const h = this.world.height(x, z);
+    return THREE.MathUtils.smoothstep(h, 120, 500);
   }
 
   /** Clock, weather and wind: drive the sky, clouds, water and the flight model's air. */

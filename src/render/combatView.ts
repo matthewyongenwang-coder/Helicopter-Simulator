@@ -183,6 +183,10 @@ interface Debris {
   life: number;
   burning: boolean;
   resting: boolean;
+  /** Instance colour (soot-black wreckage, brown earth, grey stone). */
+  color: number;
+  /** Flattened chunk (stone slab) or a lump of earth. */
+  flat: number;
 }
 
 interface Fire {
@@ -195,6 +199,8 @@ interface Fire {
   acc: number;
   /** A tall dark column visible from far away. */
   column: boolean;
+  /** Only smoke, thinning as it goes: what is left of a blast in the open. */
+  smoulder?: boolean;
 }
 
 interface Burst {
@@ -298,7 +304,7 @@ const RING_FRAG = /* glsl */ `
   }`;
 
 const MAX_TRACERS = 600;
-const MAX_DEBRIS = 220;
+const MAX_DEBRIS = 900;
 
 export class CombatView {
   /** Camera shake to add this frame (read and cleared by the game). */
@@ -340,6 +346,7 @@ export class CombatView {
   private v3 = new THREE.Vector3();
   private s3 = new THREE.Vector3();
   private e3 = new THREE.Euler();
+  private c3 = new THREE.Color();
   private fwd = new THREE.Vector3(0, 0, -1);
   private cam = { x: 0, y: 0, z: 0 };
   private rnd = Math.random;
@@ -355,7 +362,8 @@ export class CombatView {
     this.tracers.renderOrder = 35;
     engine.scene.add(this.tracers);
 
-    this.debrisMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x2b2723, roughness: 0.95 }), MAX_DEBRIS);
+    this.debrisMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.62, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), MAX_DEBRIS);
+    this.debrisMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS * 3), 3);
     this.debrisMesh.count = 0;
     this.debrisMesh.frustumCulled = false;
     this.debrisMesh.castShadow = true;
@@ -735,7 +743,62 @@ export class CombatView {
         x, y, z, vx: Math.cos(a) * sp, vy: 10 + r() * 28 * Math.sqrt(s), vz: Math.sin(a) * sp,
         ax: r() * 6, ay: r() * 6, az: r() * 6, spin: 4 + r() * 10,
         size: 0.25 + r() * r() * 1.6 * s, age: 0, life: 9 + r() * 8, burning: r() < 0.2, resting: false,
+        color: 0x2b2723, flat: 0.35,
       });
+    }
+  }
+
+  /**
+   * A blast at or in the ground: a fountain of earth and stones, clods and rocks
+   * that land and stay round the crater, and smoke that lingers and thins out.
+   * `rock` is how stony the ground is (0 soil, 1 rock), `earth` its colour.
+   */
+  groundBlast(x: number, y: number, z: number, s: number, rock: number, earth: THREE.Color): void {
+    const fx = this.fx, r = this.rnd;
+    const sq = Math.sqrt(s);
+    // The fountain: dark earth thrown up in a cone, falling back.
+    const n = Math.min(120, Math.round(46 * s + 8));
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2, out = (2 + 9 * r()) * sq, up = (9 + 22 * r()) * sq;
+      const k = 0.55 + 0.35 * r();
+      fx.smoke(x + (r() - 0.5) * s, y + 0.3, z + (r() - 0.5) * s, Math.cos(a) * out, up, Math.sin(a) * out, 1.3 + 1.4 * r(), 0.5 * s, (1.8 + 1.6 * r()) * s,
+        earth.r * k, earth.g * k, earth.b * k, 0.92, 0.35, -9.8);
+    }
+    // A low skirt of dust rolling out.
+    for (let i = 0; i < Math.round(16 * s); i++) {
+      const a = r() * Math.PI * 2, sp = (6 + 10 * r()) * sq;
+      const c = 0.36 + 0.12 * r();
+      fx.smoke(x, y + 0.5, z, Math.cos(a) * sp, 0.6 + r() * 1.5, Math.sin(a) * sp, 4 + 4 * r(), 1.5 * s, (8 + 6 * r()) * s, c * earth.r * 2.2, c * earth.g * 2.2, c * earth.b * 2.2, 0.45, 0.9, 0.25);
+    }
+    // Clods and stones: most land within a few crater radii and stay there a while.
+    const pieces = Math.min(80, Math.round(18 * s + 6));
+    const stone = new THREE.Color(0.075, 0.072, 0.068);
+    const soil = earth.clone().convertSRGBToLinear().multiplyScalar(0.8);
+    const tmp = new THREE.Color();
+    for (let i = 0; i < pieces; i++) {
+      if (this.debris.length >= MAX_DEBRIS) this.debris.shift();
+      const a = r() * Math.PI * 2, sp = (3 + 13 * r() * r()) * sq;
+      const isRock = r() < 0.25 + 0.6 * rock;
+      tmp.copy(isRock ? stone : soil).multiplyScalar(0.7 + 0.5 * r());
+      this.debris.push({
+        x: x + (r() - 0.5) * s, y: y + 0.4, z: z + (r() - 0.5) * s,
+        vx: Math.cos(a) * sp, vy: (6 + 18 * r()) * sq, vz: Math.sin(a) * sp,
+        ax: r() * 6, ay: r() * 6, az: r() * 6, spin: 3 + r() * 8,
+        size: 0.08 + r() * r() * 0.55 * sq, age: 0, life: 70 + r() * 60, burning: false, resting: false,
+        color: tmp.getHex(), flat: isRock ? 0.55 : 0.8,
+      });
+    }
+    // Smoke that hangs over the hole and slowly clears; sometimes the ground keeps burning.
+    this.fires.push({ x, y: y + 0.5, z, until: this.time + 30 + 30 * r() * sq, rate: 1.6 + 1.6 * s, size: 0.6 + 0.5 * s, acc: 0, column: false, smoulder: true });
+    if (s >= 0.9 && r() < 0.55) this.fires.push({ x: x + (r() - 0.5) * s, y: y + 0.2, z: z + (r() - 0.5) * s, until: this.time + 10 + 22 * r(), rate: 6 * s, size: 0.45 + 0.25 * s, acc: 0, column: false });
+  }
+
+  /** A round into the ground: a spurt of earth that falls back. */
+  groundHit(x: number, y: number, z: number, earth: THREE.Color): void {
+    const fx = this.fx, r = this.rnd;
+    for (let k = 0; k < 4; k++) {
+      const c = 0.6 + 0.4 * r();
+      fx.smoke(x, y + 0.1, z, (r() - 0.5) * 3, 4 + r() * 6, (r() - 0.5) * 3, 0.6 + r() * 0.5, 0.12, 0.5, earth.r * c, earth.g * c, earth.b * c, 0.9, 0.3, -9.8);
     }
   }
 
@@ -910,14 +973,16 @@ export class CombatView {
       const shrink = Math.min(1, (d.life - d.age) / 1.5);
       this.v3.set(d.x - o.x, d.y, d.z - o.z);
       this.q4.setFromEuler(this.e3.set(d.ax, d.ay, d.az));
-      this.s3.set(d.size * 1.6, d.size * 0.5, d.size).multiplyScalar(shrink);
+      this.s3.set(d.size * 1.4, d.size * d.flat, d.size).multiplyScalar(shrink);
       this.m4.compose(this.v3, this.q4, this.s3);
       this.debrisMesh.setMatrixAt(n, this.m4);
+      this.debrisMesh.setColorAt(n, this.c3.setHex(d.color));
       list[n++] = d;
     }
     list.length = n;
     this.debrisMesh.count = n;
     this.debrisMesh.instanceMatrix.needsUpdate = true;
+    if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
   }
 
   private updateFires(dt: number): void {
@@ -934,6 +999,12 @@ export class CombatView {
       f.acc += f.rate * left * dt;
       while (f.acc >= 1) {
         f.acc -= 1;
+        if (f.smoulder) {
+          // Grey-brown smoke curling off the hole, lighter and thinner as it clears.
+          const gr = 0.16 + 0.1 * r() + 0.15 * (1 - left);
+          fx.smoke(f.x + (r() - 0.5) * 2 * f.size, f.y, f.z + (r() - 0.5) * 2 * f.size, (r() - 0.5) * 0.8, 1.2 + r() * 1.6, (r() - 0.5) * 0.8, 6 + r() * 5, 1.2 * f.size, (6 + 4 * r()) * f.size, gr, gr * 0.95, gr * 0.88, 0.32 * (0.35 + 0.65 * left), 0.4, 0.9);
+          continue;
+        }
         if (f.column) {
           const gr = 0.06 + 0.05 * r();
           fx.smoke(f.x + (r() - 0.5) * 24, f.y, f.z + (r() - 0.5) * 24, (r() - 0.5) * 2, 9 + r() * 6, (r() - 0.5) * 2, 22 + r() * 12, 10 * f.size, 48 * f.size, gr, gr * 0.96, gr * 0.92, 0.6, 0.2, 2.4);

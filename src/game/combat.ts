@@ -2,6 +2,7 @@ import { COMPOUNDS, ENEMY, FLARES, LOADOUTS, PVP, SEEKER, type EnemyGun, type Lo
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
+import type { CraterField } from '../world/craters';
 
 /**
  * The shooting war: the player's guns, missiles and flares, the compounds'
@@ -234,7 +235,8 @@ export interface Flare {
 export type CombatEvent =
   | { type: 'gunFire'; x: number; y: number; z: number }
   | { type: 'enemyFire'; x: number; y: number; z: number; kind: Owner; dist: number; remote?: boolean }
-  | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean }
+  // `cal`: the round's damage, which sizes the dent it leaves in the ground.
+  | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean; cal?: number }
   | { type: 'flak'; x: number; y: number; z: number }
   // `remote`: it happened in another pilot's world and was passed on by the relay.
   | { type: 'explosion'; x: number; y: number; z: number; size: number; remote?: boolean }
@@ -429,9 +431,13 @@ export class Combat {
     return out;
   }
 
+  /** Holes blasted in the ground (the game's), which shots and blasts then reach into. */
+  craters: CraterField | null = null;
+
   /** Ground or sea surface under a point. */
   surface(x: number, z: number, detail = 12): number {
-    return Math.max(0, this.world.sample(x, z, detail, this.sample));
+    const h = Math.max(0, this.world.sample(x, z, detail, this.sample));
+    return this.craters && h > 0 ? Math.max(0.05, h + this.craters.delta(x, z)) : h;
   }
 
   /** True when nothing but air lies between two points. */
@@ -1198,7 +1204,7 @@ export class Combat {
       if (!gone && b.y < 1800) {
         const s = this.surface(b.x, b.z);
         if (b.y < s) {
-          if (Math.hypot(b.x - p.x, b.z - p.z) < 3000) this.events.push({ type: 'impact', x: b.x, y: s, z: b.z, water: s <= 0.01, hit: false, player: b.owner === Owner.Player });
+          if (Math.hypot(b.x - p.x, b.z - p.z) < 3000) this.events.push({ type: 'impact', x: b.x, y: s, z: b.z, water: s <= 0.01, hit: false, player: b.owner === Owner.Player, cal: b.damage || 8 });
           if (b.owner === Owner.Player && !b.remote && b.splash > 0) this.blast(b.x, s, b.z, b.damage * 0.35, b.splash, true);
           gone = true;
         }

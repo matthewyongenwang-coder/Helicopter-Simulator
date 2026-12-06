@@ -1,6 +1,7 @@
 import { airDensity, sampleWind, type WindState } from '../sim/environment';
 import type { Vec3 } from '../sim/math';
 import { SurfaceKind, type Environment, type SphereContact, type SurfaceHit } from '../sim/types';
+import type { CraterField } from '../world/craters';
 import { ColliderKind } from '../world/structures';
 import type { World } from '../world/world';
 import { ColliderSet } from './colliders';
@@ -24,15 +25,24 @@ export class WorldEnvironment implements Environment {
   /** How far above a probe point a roof may be and still count as the surface under it, m. */
   private static readonly STEP_UP = 0.75;
 
-  constructor(readonly world: World) {}
+  private craterVersion = 0;
+
+  /** `craters`: holes blasted in the ground, which the surface follows. */
+  constructor(readonly world: World, readonly craters?: CraterField) {}
 
   private gridHeight(ix: number, iz: number): number {
+    if (this.craters && this.craters.version !== this.craterVersion) {
+      this.craterVersion = this.craters.version;
+      this.cache.clear();
+    }
     // Pack two 26-bit signed cell indices into one double key.
     const key = (ix + 33554432) * 67108864 + (iz + 33554432);
     let h = this.cache.get(key);
     if (h === undefined) {
       if (this.cache.size > 40000) this.cache.clear();
-      h = this.world.height(ix * WorldEnvironment.CELL, iz * WorldEnvironment.CELL);
+      const x = ix * WorldEnvironment.CELL, z = iz * WorldEnvironment.CELL;
+      h = this.world.height(x, z);
+      if (this.craters && h > 0) h = Math.max(h + this.craters.delta(x, z), Math.min(h, 0.05));
       this.cache.set(key, h);
     }
     return h;

@@ -6,7 +6,7 @@ import { World } from './world';
 
 export type WorkerRequest =
   | { type: 'init'; seed: number }
-  | { type: 'terrain'; id: number; x0: number; z0: number; size: number; cells: number }
+  | { type: 'terrain'; id: number; x0: number; z0: number; size: number; cells: number; craters?: Float32Array }
   | { type: 'structures'; id: number; cx: number; cz: number }
   | { type: 'forest'; id: number; cx: number; cz: number; density: number }
   | { type: 'map'; id: number; x0: number; z0: number; size: number; px: number };
@@ -47,7 +47,7 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
 
 function run(world: World, m: Exclude<WorkerRequest, { type: 'init' }>): void {
   if (m.type === 'terrain') {
-    const d = buildTerrainMesh(world, m.x0, m.z0, m.size, m.cells);
+    const d = buildTerrainMesh(world, m.x0, m.z0, m.size, m.cells, m.craters);
     post({ type: 'terrain', id: m.id, ...d }, [d.positions.buffer, d.normals.buffer, d.colors.buffer]);
   } else if (m.type === 'structures') {
     const cell = buildStructureCell(world, m.cx, m.cz);

@@ -1,3 +1,4 @@
+import { packedDelta } from './craters';
 import { blendCover, coverCode, newSample, newSurface } from './terrain';
 import type { World } from './world';
 
@@ -52,7 +53,7 @@ export function terrainIndices(cells: number): Uint32Array {
  * Build the vertex data for one terrain node covering [x0, x0+size] × [z0, z0+size].
  * Heights finer than twice the cell size are filtered out so coarse LODs do not alias.
  */
-export function buildTerrainMesh(world: World, x0: number, z0: number, size: number, cells: number): TerrainMeshData {
+export function buildTerrainMesh(world: World, x0: number, z0: number, size: number, cells: number, craters?: Float32Array): TerrainMeshData {
   const n = cells + 1;
   const step = size / cells;
   const pad = n + 2;
@@ -60,11 +61,20 @@ export function buildTerrainMesh(world: World, x0: number, z0: number, size: num
   const samples = new Array(n * n);
   const minWl = step * 2;
   const s = newSample();
+  // Dug ground: height change and scorch per vertex (craters are relative to the corner).
+  const dig = craters && craters.length ? new Float32Array(pad * pad * 2) : null;
+  const cd = { dy: 0, scorch: 0 };
 
   // Heights on a grid one cell larger all round, for normals.
   for (let j = 0; j < pad; j++) {
     for (let i = 0; i < pad; i++) {
       heights[j * pad + i] = world.sample(x0 + (i - 1) * step, z0 + (j - 1) * step, minWl, s);
+      if (dig) {
+        packedDelta(craters!, (i - 1) * step, (j - 1) * step, cd);
+        heights[j * pad + i] += cd.dy;
+        dig[(j * pad + i) * 2] = cd.dy;
+        dig[(j * pad + i) * 2 + 1] = cd.scorch;
+      }
       if (i > 0 && j > 0 && i <= n && j <= n) {
         const k = (j - 1) * n + (i - 1);
         samples[k] = { cont: s.cont, mountain: s.mountain, river: s.river, valley: s.valley, lake: s.lake, h: s.h };
@@ -96,6 +106,18 @@ export function buildTerrainMesh(world: World, x0: number, z0: number, size: num
       normals[k * 3 + 2] = Math.round(nz * 127);
       const slope = Math.hypot(dx, dz) / (2 * step);
       world.classify(x0 + i * step, z0 + j * step, h, slope, samples[k], surf);
+      if (dig) {
+        // Turned earth in the bowl, dark soot round it; rock and snow are blown off.
+        const dy = dig[p * 2], sc = dig[p * 2 + 1];
+        const earth = Math.min(1, Math.abs(dy) * 5);
+        if (earth > 0 || sc > 0) {
+          blendCover(surf);
+          const e = Math.min(1, earth);
+          surf.r += (0.4 - surf.r) * e; surf.g += (0.35 - surf.g) * e; surf.b += (0.28 - surf.b) * e;
+          const k2 = 1 - 0.5 * sc * sc;
+          surf.r *= k2; surf.g *= k2; surf.b *= k2;
+        }
+      }
       colors[k * 4] = Math.min(255, Math.max(0, Math.round(surf.r * 255)));
       colors[k * 4 + 1] = Math.min(255, Math.max(0, Math.round(surf.g * 255)));
       colors[k * 4 + 2] = Math.min(255, Math.max(0, Math.round(surf.b * 255)));

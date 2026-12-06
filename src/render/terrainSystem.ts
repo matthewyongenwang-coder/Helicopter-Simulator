@@ -4,6 +4,8 @@ import { terrainIndices } from '../world/meshgen';
 import type { JobHandle, WorkerPool } from '../world/workerPool';
 import type { Engine } from './engine';
 import { CLOUD_GLSL } from './clouds';
+import { DEFORM_MASK, DeformTiles } from './deformTiles';
+import type { CraterField } from '../world/craters';
 import { Water } from './water';
 
 const enum State {
@@ -58,15 +60,19 @@ export class TerrainSystem {
 
   /** Cloud-shadow strength on the ground (0 none … 1 full), set by the weather each frame. */
   readonly cloudShadow = { value: 0 };
+  /** Finely meshed patches of dug ground, drawn in place of the terrain there. */
+  readonly deform: DeformTiles;
 
-  constructor(private engine: Engine, private pool: WorkerPool, cloudUniforms?: Record<string, THREE.IUniform>, sunDir?: THREE.IUniform) {
+  constructor(private engine: Engine, private pool: WorkerPool, craters: CraterField, cloudUniforms?: Record<string, THREE.IUniform>, sunDir?: THREE.IUniform) {
     this.cells = engine.quality.terrainCells;
     this.rootSize = TERRAIN_LOD.leafSize * 2 ** TERRAIN_LOD.levels;
     this.index = new THREE.BufferAttribute(terrainIndices(this.cells), 1);
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
     const originUniform = engine.originUniform;
+    const maskUniforms = { uDeformMask: { value: null as THREE.Texture | null }, uDeformCorner: { value: new THREE.Vector2(1e9, 1e9) } };
     this.material.onBeforeCompile = (shader) => {
       shader.uniforms.uOffset = originUniform;
+      Object.assign(shader.uniforms, maskUniforms);
       shader.uniforms.uDeep = { value: Water.DEEP };
       const shadows = !!cloudUniforms && !!sunDir;
       if (shadows) Object.assign(shader.uniforms, cloudUniforms, { uSunDir: sunDir, uCloudShadow: this.cloudShadow });
@@ -80,8 +86,21 @@ export class TerrainSystem {
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
-          '#include <common>\nuniform vec3 uDeep;\nvarying vec2 vDetail;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\n' + DETAIL_GLSL +
+          '#include <common>\nuniform vec3 uDeep;\nuniform sampler2D uDeformMask;\nuniform vec2 uDeformCorner;\nvarying vec2 vDetail;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\n' + DETAIL_GLSL +
             (shadows ? '#define CLOUD_SHADOWS 1\nuniform vec3 uSunDir;\nuniform float uCloudShadow;\n' + CLOUD_GLSL : ''),
+        )
+        .replace(
+          '#include <clipping_planes_fragment>',
+          `#include <clipping_planes_fragment>
+          #ifndef DEFORM_TILE
+          {
+            // Dug ground is drawn by its own finer patch: leave a hole for it.
+            vec2 dt = (vLocalXZ - uDeformCorner) / ${DEFORM_MASK.tile.toFixed(1)};
+            if (all(greaterThanEqual(dt, vec2(0.0))) && all(lessThan(dt, vec2(${DEFORM_MASK.size.toFixed(1)})))) {
+              if (texelFetch(uDeformMask, ivec2(dt), 0).r > 0.5) discard;
+            }
+          }
+          #endif`,
         )
         .replace(
           '#include <color_fragment>',
@@ -218,6 +237,10 @@ export class TerrainSystem {
     this.group.matrixAutoUpdate = false;
     engine.scene.add(this.group);
     engine.onRebase(() => this.reposition());
+    const tileMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+    tileMaterial.defines = { DEFORM_TILE: '' };
+    tileMaterial.onBeforeCompile = this.material.onBeforeCompile;
+    this.deform = new DeformTiles(engine, pool, craters, tileMaterial, maskUniforms);
   }
 
   /** True once nothing is waiting to be generated. */
@@ -228,6 +251,7 @@ export class TerrainSystem {
   /** Refresh the quadtree for a camera at world position (x, y, z). */
   update(x: number, y: number, z: number): void {
     this.cam.set(x, y, z);
+    this.deform.update(x, z);
     const range = this.engine.quality.viewDistance * 1.15;
     const rs = this.rootSize;
     const i0 = Math.floor((x - range) / rs), i1 = Math.floor((x + range) / rs);
