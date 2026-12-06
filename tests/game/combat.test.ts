@@ -256,7 +256,7 @@ describe('pilot against pilot', () => {
   function duel() {
     const { combat } = setup(900, 120);
     const p = player(9000, 300);
-    const other = { id: 7, x: p.x, y: p.y + 10, z: p.z - 400, vx: 0, vy: 0, vz: 0, radius: 3.5, alive: true };
+    const other = { id: 7, x: p.x, y: p.y + 10, z: p.z - 400, vx: 0, vy: 0, vz: 0, radius: 3.5, alive: true, air: false };
     combat.pilots = [other];
     const ray = () => rayTo(p, other.x, other.y + 3, other.z);
     return { combat, p, other, ray };
@@ -346,6 +346,75 @@ describe('pilot against pilot', () => {
     // 4 m short of the target, well inside the fuze's reach.
     const { missileHits } = missileThrough(4);
     expect(missileHits.length).toBe(0);
+  });
+
+  it('a missile that bursts short of a wall does not reach a pilot behind it', () => {
+    // The wall 5 m in front of the target. The missile is placed so its next step ends 0.5 m
+    // short of the wall: the proximity fuze fires there, with the target 5.5 m away but on
+    // the far side of the wall.
+    for (const wallGap of [5, 4]) {
+      const { combat, p, other, ray } = duel();
+      const wallZ = other.z + wallGap;
+      combat.solids = {
+        test(ax, ay, az, bx, by, bz, out) {
+          if ((az - wallZ) * (bz - wallZ) > 0 || az === bz) return false;
+          const t = (az - wallZ) / (az - bz);
+          Object.assign(out, { t, x: ax + (bx - ax) * t, y: ay + (by - ay) * t, z: wallZ, nx: 0, ny: 0, nz: Math.sign(az - bz) });
+          return true;
+        },
+        hit() {},
+      };
+      let fired = false, placed = false;
+      const hits: number[] = [];
+      run(combat, p, 4, () => {
+        const fire = combat.lock.locked && !fired;
+        if (fire) fired = true;
+        const m = combat.missiles.find((q) => !q.enemy && q.alive);
+        if (m && !placed && m.age > 0.3) {
+          placed = true;
+          const step = m.speed / 60;
+          Object.assign(m, { x: other.x, y: other.y, z: wallZ + 0.5 + step, dx: 0, dy: 0, dz: -1 });
+        }
+        return { gun: false, missile: fire, flares: false, ray: ray() };
+      }, () => {
+        for (const h of combat.pvpHits) if (h.missile) hits.push(h.amount);
+        combat.pvpHits.length = 0;
+      });
+      expect(placed, `wall ${wallGap} m short`).toBe(true);
+      expect(hits.length, `wall ${wallGap} m short`).toBe(0);
+    }
+  });
+
+  it('an anti-aircraft round bursting at a wall does not reach an aircraft behind it', () => {
+    const { combat, p, other } = duel();
+    other.air = true;
+    // 5 m short of them: clear of their hull, well inside the round's 4 m burst reach.
+    const wallZ = other.z + 5;
+    combat.solids = {
+      test(ax, ay, az, bx, by, bz, out) {
+        if ((az - wallZ) * (bz - wallZ) > 0 || az === bz) return false;
+        const t = (az - wallZ) / (az - bz);
+        Object.assign(out, { t, x: ax + (bx - ax) * t, y: ay + (by - ay) * t, z: wallZ, nx: 0, ny: 0, nz: Math.sign(az - bz) });
+        return true;
+      },
+      hit() {},
+    };
+    // A 35 mm round with a proximity fuze, flying straight at them, 1 m off their line.
+    combat.bullets.push({ x: other.x + 1, y: other.y, z: other.z + 60, vx: 0, vy: 0, vz: -1100, life: 3, owner: 0, damage: 40, splash: 4, tracer: false, nearMissed: true, pen: 20 });
+    run(combat, p, 0.3, () => ({ gun: false, missile: false, flares: false, ray: null }));
+    expect(combat.pvpHits.length).toBe(0);
+  });
+
+  it('the same round with no wall bursts beside the aircraft', () => {
+    const { combat, p, other } = duel();
+    other.air = true;
+    combat.bullets.push({ x: other.x + 1, y: other.y, z: other.z + 60, vx: 0, vy: 0, vz: -1100, life: 3, owner: 0, damage: 40, splash: 4, tracer: false, nearMissed: true, pen: 20 });
+    const hits: number[] = [];
+    run(combat, p, 0.3, () => ({ gun: false, missile: false, flares: false, ray: null }), () => {
+      hits.push(...combat.pvpHits.map((h) => h.amount));
+      combat.pvpHits.length = 0;
+    });
+    expect(hits.length).toBe(1);
   });
 
   it('a wall beyond the pilot does not stop the missile reaching them', () => {

@@ -3,6 +3,8 @@ import type { Game } from '../../src/game/game';
 import { FlagState, Match } from '../../src/game/match';
 import { Multiplayer } from '../../src/game/multiplayer';
 import { NetClient } from '../../src/net/netClient';
+import { BuildingDamage, buildingId } from '../../src/game/buildings';
+import { ColliderSet } from '../../src/game/colliders';
 import { Arena } from '../../src/world/arena';
 
 // Remote vehicles are drawn with three.js models; here only their bookkeeping matters.
@@ -35,7 +37,7 @@ class FakeSocket {
   constructor() {
     FakeSocket.last = this;
   }
-  send(): void {}
+  send(_m?: string): void {}
   close(): void {}
 }
 
@@ -45,7 +47,7 @@ afterEach(() => {
 });
 
 /** Multiplayer on a stand-in game (this player is id 1), with the outgoing paths stubbed. */
-function harness(mode: 'ctf' | 'koth' = 'ctf') {
+function harness(mode: 'ctf' | 'koth' = 'ctf', buildings?: BuildingDamage) {
   vi.stubGlobal('WebSocket', FakeSocket);
   const clock = { now: 100000 };
   vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
@@ -65,15 +67,17 @@ function harness(mode: 'ctf' | 'koth' = 'ctf') {
     sky: { daylight: 1 },
     sim: { body: { pos: { x: 0, y: 0, z: 0 }, tel: { radarAlt: 0 }, destroyed: false } },
     env: { ground: () => 0 },
+    buildings,
   };
   const client = new NetClient('ws://test', 'CTF-AAAA-BBB', 'Host');
+  const ws = FakeSocket.last!;
   const mp = new Multiplayer(game as unknown as Game, client);
   for (const k of ['forwardLocalEvents', 'sendHits', 'sendShots', 'sendTracks', 'syncWeather', 'sendPose', 'collide', 'watchOwnAircraft']) {
     vi.spyOn(mp as unknown as Record<string, () => void>, k).mockImplementation(() => {});
   }
-  const deliver = (m: object) => FakeSocket.last!.onmessage!({ data: JSON.stringify(m) });
+  const deliver = (m: object) => ws.onmessage!({ data: JSON.stringify(m) });
   const pose = (from: number, x: number, z: number) => ({ t: 'p', from, a: 'mbt', s: [x, 30, z, 0, 0, 0, 1, 0, 0, 0], r: 0, f: 0 });
-  return { clock, match, game, client, mp, deliver, pose };
+  return { clock, match, game, client, mp, deliver, pose, ws };
 }
 
 describe('a host returning from a long hidden spell, through Multiplayer.update', () => {
@@ -206,4 +210,95 @@ describe('more returns', () => {
     const inbox = client.take();
     expect(inbox.some((m) => m.msg.t === 'p')).toBe(false);
   });
+});
+
+describe('handoffs and replays', () => {
+  it('keeps the match from a host that sent its scores and left while this tab was hidden', () => {
+    const { clock, match, mp, deliver, pose } = harness();
+    deliver({ t: 'welcome', id: 5, peers: [{ id: 1, name: 'Host' }, { id: 7, name: 'Seven' }], parts: [], cmps: [], ages: [] });
+    deliver(pose(1, 0, 0));
+    deliver(pose(7, 100, 100));
+    clock.now += 16;
+    mp.update(1 / 60);
+    // Hidden 12 s: the host sends its scores, then leaves; Seven carries on.
+    const host = new Match('ctf', arena);
+    host.state.scores = [3, 1];
+    clock.now += 2000;
+    deliver(pose(1, 0, 0));
+    deliver({ t: 'ev', from: 1, e: { k: 'match', m: host.pack() } });
+    clock.now += 500;
+    deliver({ t: 'leave', id: 1 });
+    for (let i = 0; i < 38; i++) {
+      clock.now += 250;
+      deliver(pose(7, 100, 100));
+    }
+    mp.update(1 / 60);
+    expect(match.state.scores).toEqual([3, 1]);
+  });
+
+  /** 300 buildings in one loaded cell, all standing, for a receiving game. */
+  function town() {
+    const n = 300, data = new Float32Array(n * 9);
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const lx = 10 + (i % 20) * 30, lz = 10 + Math.floor(i / 20) * 30;
+      data.set([lx, 10, lz, 8, 10, 8, 1, 0, 0], i * 9);
+      ids.push(buildingId('0,0', lx, lz));
+    }
+    const colliders = new ColliderSet();
+    colliders.add('0,0', 0, 0, data);
+    return { ids, colliders, buildings: new BuildingDamage(colliders) };
+  }
+
+  function replayTo(receiver: ReturnType<typeof town>, joinTwice: boolean) {
+    // The receiver first, so the host's clock is the one that runs.
+    const recv = harness('ctf', receiver.buildings);
+    recv.deliver({ t: 'welcome', id: 2, peers: [{ id: 1, name: 'Host' }], parts: [], cmps: [], ages: [] });
+    const host = harness();
+    const sent: string[] = [];
+    host.ws.send = (m: string) => {
+      const msg = JSON.parse(m);
+      if (msg.t === 'ev' && msg.e.k === 'bld') sent.push(msg.e.id);
+    };
+    host.deliver({ t: 'welcome', id: 1, peers: [], parts: [], cmps: [], ages: [] });
+    (host.mp as unknown as { collapsed: Set<string> }).collapsed = new Set(receiver.ids);
+    const pump = () => {
+      for (const m of host.client.take()) (host.mp as unknown as { receive(m: object): void }).receive(m);
+    };
+    pump();
+    // The receiver joins; later (optionally) drops and comes back under the same id.
+    host.deliver({ t: 'join', id: 2, name: 'Two' });
+    const frames = (n: number) => {
+      for (let f = 0; f < n; f++) {
+        host.clock.now += 1000 / 60;
+        host.deliver(host.pose(2, 0, 0));
+        pump();
+        (host.mp as unknown as { sendCollapses(): void }).sendCollapses();
+      }
+    };
+    frames(60 * 6);
+    const rejoinAt = sent.length;
+    if (joinTwice) {
+      host.deliver({ t: 'leave', id: 2 });
+      host.deliver({ t: 'join', id: 2, name: 'Two' });
+      pump();
+    }
+    frames(60 * 12);
+    // Everything sent reaches the receiver (the relay passes events on in order).
+    // A player who reconnects starts with nothing: only what came after the rejoin counts.
+    const reaching = joinTwice ? sent.slice(rejoinAt) : sent;
+    for (const id of reaching) (recv.mp as unknown as { receive(m: object): void }).receive({ at: 0, msg: { t: 'ev', from: 1, e: { k: 'bld', id } } });
+    return reaching;
+  }
+
+  for (const joinTwice of [false, true]) {
+    it(`a ${joinTwice ? 'reconnecting' : 'joining'} player gets every one of 300 fallen buildings, colliders and all`, () => {
+      const t = town();
+      const sent = replayTo(t, joinTwice);
+      expect(new Set(sent).size).toBe(300);
+      for (const id of t.ids) expect(t.buildings.buildings.get(id)?.down, id).toBe(true);
+      // Every collider is down to rubble height.
+      for (let i = 0; i < 300; i++) expect(t.colliders.topAt(10 + (i % 20) * 30, 10 + Math.floor(i / 20) * 30, 1000)).toBeLessThan(8);
+    });
+  }
 });

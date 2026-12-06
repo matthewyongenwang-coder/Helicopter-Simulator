@@ -10,7 +10,10 @@ import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
 import type { TrailState } from '../render/effects';
 import { RemoteAircraft, type RemotePose } from '../render/remoteView';
 import type { PilotTarget } from './combat';
-import { armourFace } from './armour';
+import { armourFace, faceEdge } from './armour';
+
+/** Within this of an edge between armour faces (radians), a hit is judged on its own. */
+const FACE_MARGIN = (12 * Math.PI) / 180;
 import { sizeOf, type Game } from './game';
 
 /**
@@ -80,8 +83,12 @@ export function running(heardAt: number, now: number): boolean {
 export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?: number; fz?: number }, target?: { x: number; z: number; heading: number; vehicle: string }): string {
   const pen = Math.round(hit.pen ?? 12);
   const ground = !!target && Object.hasOwn(VEHICLES, target.vehicle) && isGround(VEHICLES[target.vehicle]);
-  const face = ground && hit.fx !== undefined ? armourFace(hit.fx, hit.fz!, target.x, target.z, target.heading) : '-';
-  return `${hit.id}|${hit.missile ? 1 : 0}|${pen}|${face}`;
+  if (!ground || hit.fx === undefined) return `${hit.id}|${hit.missile ? 1 : 0}|${pen}|-`;
+  // The target judges by its own pose, which this game sees a little late. Near an edge
+  // between faces the two views can disagree, so such a hit goes out on its own, with its
+  // own origin, and the target decides it alone.
+  if (faceEdge(hit.fx, hit.fz!, target.x, target.z, target.heading) < FACE_MARGIN) return `${hit.id}|${hit.missile ? 1 : 0}|${pen}|@${hit.fx.toFixed(1)},${hit.fz!.toFixed(1)}`;
+  return `${hit.id}|${hit.missile ? 1 : 0}|${pen}|${armourFace(hit.fx, hit.fz!, target.x, target.z, target.heading)}`;
 }
 
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
@@ -244,9 +251,9 @@ export class Multiplayer {
   /** Shortly after joining, take the smaller team (the menu can change it). */
   private pickTeam(dt: number): void {
     if (this.teamPicked || this.client.status !== 'online') return;
-    // Already out (a start straight into flight, before the room answered): the vehicle is at
-    // this team's base, so this team it is.
-    if (this.game.mode === 'fly') {
+    // Already out, now or before (a start straight into flight before the room answered, and
+    // perhaps back in the menu since): the vehicle is at this team's base, so this team it is.
+    if (this.game.mode === 'fly' || this.game.flownInMatch) {
       this.lockTeam();
       return;
     }
@@ -254,7 +261,10 @@ export class Multiplayer {
     this.teamClock += dt;
     // Wait to hear every player's team (a few seconds at most for one that stays silent).
     if (this.teamClock < 1.5 || (!this.teamsKnown && this.teamClock < 6)) return;
-    this.chooseTeam();
+    // Someone still unheard after that: their side is unknown, so balancing would be a guess.
+    // Keep the current team (the menu can change it).
+    if (this.teamsKnown) this.chooseTeam();
+    else this.lockTeam();
   }
 
   /** Every player here has sent a pose, so their teams are real. */

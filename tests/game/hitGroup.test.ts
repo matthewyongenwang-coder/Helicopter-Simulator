@@ -30,4 +30,16 @@ describe('hit grouping', () => {
     const jet = { x: 0, z: 0, heading: 0, vehicle: 'f16' };
     expect(hitGroup({ id: 4, missile: false, pen: 12, fx: 4, fz: -6 }, jet)).toBe(hitGroup({ id: 4, missile: false, pen: 12, fx: 6, fz: -4 }, jet));
   });
+
+  it('hits near a face edge go out on their own, so a target that sees itself turned a little judges each rightly', () => {
+    // The sender sees the tank facing 0; the tank itself is at -0.05 rad.
+    const a = { id: 3, missile: false, pen: 40, fx: 5.2, fz: -6 };
+    const b = { id: 3, missile: false, pen: 40, fx: 5.6, fz: -6 };
+    expect(armourFace(a.fx, a.fz, 0, 0, 0)).toBe('front');
+    expect(armourFace(b.fx, b.fz, 0, 0, 0)).toBe('front');
+    expect(armourFace(a.fx, a.fz, 0, 0, -0.05)).toBe('front');
+    expect(armourFace(b.fx, b.fz, 0, 0, -0.05)).toBe('side');
+    // Not batched together: each carries its own origin, for the target's own judgement.
+    expect(hitGroup(a, tank)).not.toBe(hitGroup(b, tank));
+  });
 });

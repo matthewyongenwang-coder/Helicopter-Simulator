@@ -4,12 +4,12 @@ import { Multiplayer } from '../../src/game/multiplayer';
 import type { NetClient } from '../../src/net/netClient';
 
 /** Just enough of a game and a relay link for team picking. */
-function setup(mode: 'fly' | 'menu') {
-  const game = { combat: { recordShots: false }, weather: { revision: 0 }, team: 0, mode };
+function setup(mode: 'fly' | 'menu', flownInMatch = false, known = true) {
+  const game = { combat: { recordShots: false }, weather: { revision: 0 }, team: 0, mode, flownInMatch };
   const client = { status: 'connecting', id: 5, heardFrom: () => -Infinity };
   const mp = new Multiplayer(game as unknown as Game, client as unknown as NetClient);
   // Two East players and none West: auto-balance would pick West… and three West: East.
-  const peer = (id: number, team: 0 | 1) => ({ id, team, known: true });
+  const peer = (id: number, team: 0 | 1) => ({ id, team, known });
   const peers = (mp as unknown as { peers: Map<number, unknown> }).peers;
   for (const [id, team] of [[1, 0], [2, 0], [3, 0]] as const) peers.set(id, peer(id, team));
   const pick = (dt: number) => (mp as unknown as { pickTeam(dt: number): void }).pickTeam(dt);
@@ -36,5 +36,23 @@ describe('team on a late connection', () => {
     for (let i = 0; i < 10; i++) pick(1);
     expect(mp.teamPicked).toBe(true);
     expect(game.team).toBe(1);
+  });
+
+  it('back in the menu after an autostart flight, a late relay does not switch the team', () => {
+    // Flew straight from the link (West base), opened the menu, then the relay answered.
+    const { game, client, mp, pick } = setup('menu', true);
+    client.status = 'online';
+    for (let i = 0; i < 10; i++) pick(1);
+    expect(mp.teamPicked).toBe(true);
+    expect(game.team).toBe(0);
+  });
+
+  it('a player still unheard after the wait is not counted as West: the team is kept', () => {
+    // Three players whose teams have not arrived (they may well be East).
+    const { game, client, mp, pick } = setup('menu', false, false);
+    client.status = 'online';
+    for (let i = 0; i < 8; i++) pick(1);
+    expect(mp.teamPicked).toBe(true);
+    expect(game.team).toBe(0);
   });
 });

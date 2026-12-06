@@ -1373,7 +1373,12 @@ export class Combat {
         }
       } else if (b.owner === Owner.Player) {
         // Anti-aircraft rounds (35 mm) carry a proximity fuse: they burst beside an aircraft.
-        const pilot = this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0) ?? (b.splash >= 3 && !b.shell && !b.bomb ? this.airOnSegment(ax, ay, az, b.x, b.y, b.z, b.splash) : null);
+        const direct = this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0);
+        let near = !direct && b.splash >= 3 && !b.shell && !b.bomb ? this.airOnSegment(ax, ay, az, b.x, b.y, b.z, b.splash) : null;
+        // A proximity burst does not reach through a building (seen from where the round was,
+        // on the open side of any wall this step ran into).
+        if (near && this.occluded(ax, ay, az, near.x, near.y, near.z)) near = null;
+        const pilot = direct ?? near;
         const hit = pilot ? null : this.segmentPart(ax, ay, az, b.x, b.y, b.z);
         if (pilot) {
           this.pvpHits.push({ id: pilot.id, amount: b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: b.pen ?? 12, fx: ax, fy: ay, fz: az });
@@ -1400,7 +1405,7 @@ export class Combat {
           this.hitPlayer(b.damage * p.fragility, b.owner === Owner.Aaa ? 'Shot down by anti-aircraft fire' : 'Shot down by machine-gun fire', 0.02, ax, az, false);
           this.events.push({ type: 'impact', x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false });
           gone = true;
-        } else if (b.splash > 0 && d < b.splash) {
+        } else if (b.splash > 0 && d < b.splash && !this.occluded(ax, ay, az, p.x, p.y, p.z)) {
           // Flak bursts beside the aircraft.
           this.hitPlayer(b.damage * 0.6 * (1 - d / b.splash) * p.fragility, 'Shot down by anti-aircraft fire', 0.02, ax, az, false);
           this.events.push({ type: 'flak', x: b.x, y: b.y, z: b.z });
@@ -1771,9 +1776,10 @@ export class Combat {
       m.y = h.y + h.ny * 0.4;
       m.z = h.z + h.nz * 0.4;
     }
-    // Something with a building between it and the burst is shielded from it. A target off to
-    // the side of the wall it struck (past a corner) is not: the building itself decides.
-    const shielded = (x: number, y: number, z: number) => wall && this.occluded(m.x, m.y, m.z, x, y, z);
+    // Something with a building between it and the burst is shielded from it, whether the
+    // missile struck that building this step or bursts short of it. A target off to the side
+    // (past a corner) is not: the building itself decides.
+    const shielded = (x: number, y: number, z: number) => this.occluded(m.x, m.y, m.z, x, y, z);
     // Fuzes.
     if (m.enemy) {
       if (m.target.kind === 'player' && p.alive) {

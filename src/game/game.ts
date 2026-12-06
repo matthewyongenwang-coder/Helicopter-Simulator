@@ -382,8 +382,12 @@ export class Game {
     this.sim.actions.setBindings(b);
   }
 
+  /** Flown in this match at least once: the vehicle's base has fixed the team. */
+  flownInMatch = false;
+
   setMode(mode: GameMode): void {
     this.mode = mode;
+    if (mode === 'fly' && this.match) this.flownInMatch = true;
     this.rig.mode = mode === 'menu' ? 'orbit' : 'chase';
     this.rig.reset();
     if (mode === 'menu') this.sim.actions.releaseAll();
