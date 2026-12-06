@@ -239,9 +239,18 @@ export class Game {
     return helipadsNear(this.world, x, z, range).filter((p) => p.kind !== 'roof' || !this.fallenUnder(p.x, p.z));
   }
 
-  /** A fallen building stands (stood) at this spot. */
-  private fallenUnder(x: number, z: number): boolean {
-    for (const b of this.buildings.fallen()) if (Math.abs(b.x - x) < 1 && Math.abs(b.z - z) < 1) return true;
+  /**
+   * A fallen building stood here: the spot is inside its footprint (a metre's grace), and
+   * when a height is given, up where its roof was rather than on the ground beside it.
+   */
+  private fallenUnder(x: number, z: number, y?: number): boolean {
+    for (const b of this.buildings.fallen()) {
+      const dx = x - b.x, dz = z - b.z;
+      const lx = dx * b.cos + dz * b.sin, lz = -dx * b.sin + dz * b.cos;
+      if (Math.abs(lx) > b.hx + 1 || Math.abs(lz) > b.hz + 1) continue;
+      if (y !== undefined && y < b.base + 3) continue;
+      return true;
+    }
     return false;
   }
 
@@ -351,7 +360,7 @@ export class Game {
   respawn(): void {
     // The last pad was on a roof that has since come down: the nearest pad still there.
     const p = this.lastPad;
-    if (this.fallenUnder(p.x, p.z)) {
+    if (this.fallenUnder(p.x, p.z, p.y)) {
       const pad = this.helipads(p.x, p.z)[0];
       this.lastPad = pad ? { x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name } : this.findSpawn();
     }
