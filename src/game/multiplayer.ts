@@ -6,7 +6,7 @@ import { PVP } from '../data/weapons';
 import type { TrailState } from '../render/effects';
 import { RemoteAircraft, type RemotePose } from '../render/remoteView';
 import type { PilotTarget } from './combat';
-import type { Game } from './game';
+import { sizeOf, type Game } from './game';
 
 /**
  * Multiplayer on top of one Game: sends this aircraft's pose and what it
@@ -206,9 +206,9 @@ export class Multiplayer {
       case 'msl': this.takeTracks(e.m, from); break;
       case 'launch': {
         g.injected.push({ type: 'missileLaunch', enemy: false, x: e.x, y: e.y, z: e.z, remote: true });
-        if (e.at === this.client.id && !g.sim.heli.destroyed) {
+        if (e.at === this.client.id && !g.sim.body.destroyed) {
           // Their game flies the missile; warn for about as long as it could take to get here.
-          const h = g.sim.heli.pos;
+          const h = g.sim.body.pos;
           const d = Math.hypot(e.x - h.x, e.y - h.y, e.z - h.z);
           this.threats.push({ from, until: performance.now() / 1000 + Math.min(14, 1.5 + d / 260) });
         }
@@ -245,7 +245,7 @@ export class Multiplayer {
   /** Where another pilot's missiles are now. A first report of one locked on this aircraft replaces the launch warning. */
   private takeTracks(m: number[], from: number): void {
     if (!this.peers.has(from)) return;
-    const c = this.game.combat, me = this.client.id, alive = !this.game.sim.heli.destroyed;
+    const c = this.game.combat, me = this.client.id, alive = !this.game.sim.body.destroyed;
     const live = new Set<number>();
     for (let i = 0; i + MSL_STRIDE <= m.length; i += MSL_STRIDE) {
       const id = m[i], atMe = alive && m[i + 9] === me;
@@ -261,7 +261,7 @@ export class Multiplayer {
 
   /** Another pilot's shots hit this aircraft. */
   private takeHit(e: Extract<GameEvent, { k: 'hit' }>, from: number): void {
-    const g = this.game, h = g.sim.heli;
+    const g = this.game, h = g.sim.body;
     if (h.destroyed) return;
     const peer = this.peers.get(from);
     const amount = Math.min(PVP.maxHit, e.a) * g.aircraft.damage.fragility;
@@ -276,7 +276,7 @@ export class Multiplayer {
 
   /** Missile warnings, and telling everyone who shot this aircraft down. */
   private watchOwnAircraft(now: number): void {
-    const g = this.game, down = g.sim.heli.destroyed;
+    const g = this.game, down = g.sim.body.destroyed;
     this.threats = down ? [] : this.threats.filter((t) => t.until > now);
     g.combat.extraIncoming = this.threats.length;
     if (down && !this.wasDown) {
@@ -322,9 +322,9 @@ export class Multiplayer {
    * on the ground only nudge apart, so a shared helipad is safe.
    */
   private collide(dt: number): void {
-    const g = this.game, h = g.sim.heli;
+    const g = this.game, h = g.sim.body;
     if (h.destroyed || g.mode !== 'fly' || g.paused || !g.ready || g.flightTime < PVP.spawnGrace) return;
-    const myR = g.aircraft.rotor.diameter * 0.42;
+    const myR = sizeOf(g.aircraft) * 0.84;
     const ground = h.tel.onGround;
     for (const p of this.peers.values()) {
       if (!p.shown || (ground && p.onGround)) continue;
@@ -466,7 +466,7 @@ export class Multiplayer {
     if (this.sendTimer > 0 || !g.ready) return;
     this.sendTimer += 1 / SEND_RATE;
     if (this.sendTimer < 0) this.sendTimer = 0;
-    const h = g.sim.heli, p = g.renderPos, q = g.renderQ;
+    const h = g.sim.body, p = g.renderPos, q = g.renderQ;
     let f = 0;
     if (this.gunRecent > 0) f |= Flag.Gun;
     if (g.landingLightOn) f |= Flag.Light;

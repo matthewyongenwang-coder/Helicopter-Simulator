@@ -1,4 +1,4 @@
-import type { AircraftData } from '../data/aircraft';
+import { isHeli, kindOf, type VehicleSpec } from '../data/vehicles';
 import { TUNING } from '../data/tuning';
 import { KTS } from '../sim/math';
 import { Warn, type EngineState, type Telemetry } from '../sim/types';
@@ -11,7 +11,23 @@ import { Minimap } from './minimap';
 /** Everything the HUD shows, gathered by the game each frame. */
 export interface HudState {
   tel: Telemetry;
-  aircraft: AircraftData;
+  aircraft: VehicleSpec;
+  /** Jets and ground vehicles: what their instruments show. */
+  vehicle?: {
+    throttle: number;
+    afterburner?: boolean;
+    gearDown?: boolean;
+    gearPos?: number;
+    airbrake?: number;
+    aoa?: number;
+    mach?: number;
+    stall?: boolean;
+    /** Turret angle off the hull, rad (positive right), and the main gun's reload, 0 ready … 1 just fired. */
+    turretYaw?: number;
+    reload?: number;
+    shell?: string;
+    shellsLeft?: string;
+  };
   engine: EngineState;
   autohoverEngaged: boolean;
   autohoverActive: boolean;
@@ -132,6 +148,9 @@ export class Hud {
   private lastSky = '';
   private lastIcon = '';
   private hint = el('div', { class: 'hud-hint hud-panel' });
+  private iasLabel = el('div', { class: 'label' }, 'IAS kt');
+  private altLabel = el('div', { class: 'label' }, 'ALT m');
+  private kind = 'heli';
   private mapCap = el('div', { class: 'cap' });
   private pills = el('div', { class: 'pills', 'aria-live': 'polite' });
   private banner: HTMLElement;
@@ -161,8 +180,8 @@ export class Hud {
       this.nvg,
     );
 
-    const col = (cls: string, label: string, big: HTMLElement, ...rest: HTMLElement[]) =>
-      el('div', { class: `col ${cls}` }, el('div', { class: 'label' }, label), big, ...rest);
+    const col = (cls: string, label: HTMLElement, big: HTMLElement, ...rest: HTMLElement[]) =>
+      el('div', { class: `col ${cls}` }, label, big, ...rest);
     this.banner = el('div', { class: 'banner glass', role: 'alertdialog', 'aria-label': 'Aircraft destroyed' },
       el('h2', {}, 'Aircraft destroyed'),
       this.bannerReason,
@@ -178,9 +197,9 @@ export class Hud {
       el('div', { class: 'hud-top hud-panel' }, tapeC),
       this.pills,
       el('div', { class: 'hud-flight hud-panel' },
-        col('left', 'IAS kt', this.ias, this.gs),
+        col('left', this.iasLabel, this.ias, this.gs),
         attC,
-        col('right', 'ALT m', this.alt, this.rad, this.vs),
+        col('right', this.altLabel, this.alt, this.rad, this.vs),
       ),
       el('div', { class: 'hud-engine hud-panel' }, gC),
       el('div', { class: 'hud-map hud-panel' }, this.minimap.canvas, this.mapCap),
@@ -196,9 +215,23 @@ export class Hud {
     this.drawAttitude(t);
     this.drawTape(t.heading);
     if (this.frame % 2 === 0) this.drawGauges(s);
-    if (this.frame % 3 === 0) {
+    const kind = kindOf(s.aircraft);
+    if (kind !== this.kind) {
+      this.kind = kind;
+      this.iasLabel.textContent = kind === 'ground' ? 'SPEED km/h' : 'IAS kt';
+      this.altLabel.textContent = kind === 'ground' ? 'HDG' : 'ALT m';
+    }
+    if (this.frame % 3 === 0 && kind === 'ground') {
+      const v = Math.round(Math.hypot(t.groundSpeed, t.verticalSpeed) * 3.6);
+      this.ias.textContent = `${v}`;
+      this.gs.textContent = t.collective < -0.05 ? 'REVERSE' : t.collective > 0.05 ? 'DRIVE' : 'NEUTRAL';
+      this.alt.textContent = `${String(Math.round((t.heading * 180) / Math.PI) % 360).padStart(3, '0')}°`;
+      this.rad.textContent = `Slope ${Math.round(Math.abs((t.pitch * 180) / Math.PI))}°`;
+      this.vs.textContent = `Tilt ${Math.round(Math.abs((t.roll * 180) / Math.PI))}°`;
+      this.vs.classList.toggle('alert', Math.abs(t.roll) > 0.45);
+    } else if (this.frame % 3 === 0) {
       this.ias.textContent = `${Math.round(t.airspeed / KTS)}`;
-      this.gs.textContent = `GS ${Math.round(t.groundSpeed / KTS)}`;
+      this.gs.textContent = kind === 'jet' && s.vehicle?.mach !== undefined ? `M ${s.vehicle.mach.toFixed(2)} · ${t.gLoad.toFixed(1)} g` : `GS ${Math.round(t.groundSpeed / KTS)}`;
       this.alt.textContent = `${Math.round(t.baroAlt)}`;
       this.rad.textContent = t.radarAlt < 450 ? `RAD ${t.radarAlt < 10 ? t.radarAlt.toFixed(1) : Math.round(t.radarAlt)}` : 'RAD —';
       const vs = t.verticalSpeed;
@@ -215,7 +248,7 @@ export class Hud {
     }
     this.updatePills(s);
     this.banner.style.display = s.destroyed ? '' : 'none';
-    if (s.destroyed) this.bannerReason.textContent = `${s.destroyedReason || 'Crashed'}. Respawn at the last helipad, or pick another start.`;
+    if (s.destroyed) this.bannerReason.textContent = `${s.destroyedReason || 'Crashed'}. Respawn, or pick another start.`;
   }
 
   private updateText(s: HudState): void {
@@ -231,7 +264,12 @@ export class Hud {
     this.updateSky(s, clock, windText);
     const k = this.actions.keys();
     let hint: [string, string][];
+    const kind = kindOf(s.aircraft);
     if (s.destroyed) hint = [[k.respawn, 'Respawn'], [k.pause, 'Menu']];
+    else if (kind === 'ground') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], ['Mouse', 'Aim'], [k.cameraNext, 'Sight'], [k.toggleControls, 'Controls']];
+    else if (kind === 'jet' && s.tel.onGround && s.tel.airspeed < 5) hint = [[k.collectiveUp, 'Throttle up'], [k.wheelBrake, s.brake ? 'Release brake' : 'Parking brake'], [k.toggleControls, 'Controls']];
+    else if (kind === 'jet' && s.tel.onGround) hint = [[k.pitchUp, 'Pull to rotate'], [k.collectiveUp, 'Throttle'], [k.gearToggle, 'Gear']];
+    else if (kind === 'jet') hint = [[`${k.collectiveUp}/${k.collectiveDown}`, 'Throttle'], [k.gearToggle, 'Gear'], [k.dropBomb, 'Bomb'], [k.cameraNext, 'Camera']];
     else if (s.engine === 'off' && s.tel.rotorRpm < 0.05) hint = [[k.engineToggle, 'Start engine'], [k.toggleControls, 'Controls']];
     else if (s.engine === 'starting') hint = [['', 'Rotor spooling up, wait for the green']];
     else if (s.tel.onGround && s.tel.rotorRpm >= TUNING.engine.greenMin) hint = [[k.collectiveUp, 'Raise collective to lift off'], [k.autohoverToggle, 'Autohover']];
@@ -324,7 +362,18 @@ export class Hud {
       }
     }
     if (s.engine === 'starting' && !(w & Warn.LowerCollective)) items.push(['info', `Engine start · NR ${Math.round(s.tel.rotorRpm * 100)}%`]);
-    if (s.brake && s.tel.onGround && s.aircraft.gear.type === 'wheels' && s.engine === 'running') items.push(['info', 'Wheel brake']);
+    const v = s.vehicle;
+    if (isHeli(s.aircraft)) {
+      if (s.brake && s.tel.onGround && s.aircraft.gear.type === 'wheels' && s.engine === 'running') items.push(['info', 'Wheel brake']);
+    } else if (v && !s.destroyed) {
+      if (v.stall) items.push(['warning blink', 'Stall']);
+      if (v.gearDown === false && s.tel.radarAlt < 60 && s.tel.verticalSpeed < -2 && s.tel.airspeed < 110) items.push(['warning', 'Gear up']);
+      if (v.gearDown && s.tel.airspeed > 160) items.push(['caution', 'Gear down']);
+      if ((v.airbrake ?? 0) > 0.5) items.push(['info', 'Airbrake']);
+      if (v.afterburner) items.push(['info', 'Afterburner']);
+      if (s.brake && s.tel.onGround) items.push(['info', 'Parking brake']);
+      if (s.tel.fuelFraction < 0.1) items.push(['caution', 'Low fuel']);
+    }
     const key = items.map((i) => i.join(':')).join('|');
     if (key !== this.lastPills) {
       this.lastPills = key;
@@ -477,6 +526,10 @@ export class Hud {
   }
 
   private drawGauges(s: HudState): void {
+    if (!isHeli(s.aircraft)) {
+      this.drawVehicleGauges(s);
+      return;
+    }
     const c = this.gauges, W = 204, H = 128;
     c.clearRect(0, 0, W, H);
     const t = s.tel;
@@ -541,5 +594,93 @@ export class Hud {
     c.textAlign = 'right';
     c.fillStyle = C.dim;
     c.fillText('AIRFRAME', hx - 5, H - 4);
+  }
+
+  /** Jets: throttle (afterburner zone), G, angle of attack, fuel. Ground: throttle, engine, fuel, and the turret over the hull. */
+  private drawVehicleGauges(s: HudState): void {
+    const c = this.gauges, W = 204, H = 128, t = s.tel, v = s.vehicle ?? { throttle: 0 };
+    c.clearRect(0, 0, W, H);
+    const top = 6, h = 74, bw = 14;
+    const bar = (i: number, label: string, value: number, min: number, max: number, text: string, color: string, marks: number[] = []) => {
+      const x = 12 + i * 50;
+      c.fillStyle = 'rgba(255,255,255,0.08)';
+      c.beginPath();
+      c.roundRect(x, top, bw, h, 4);
+      c.fill();
+      const f = (q: number) => Math.max(0, Math.min(1, (q - min) / (max - min)));
+      const z = f(Math.max(min, 0)), q = f(value);
+      c.fillStyle = color;
+      c.beginPath();
+      const y0 = top + h - Math.max(z, q) * h, y1 = top + h - Math.min(z, q) * h;
+      c.roundRect(x, y0, bw, Math.max(2, y1 - y0), 4);
+      c.fill();
+      c.strokeStyle = 'rgba(255,255,255,0.7)';
+      c.lineWidth = 1;
+      for (const m of marks) {
+        const y = top + h - f(m) * h;
+        c.beginPath();
+        c.moveTo(x - 2, y);
+        c.lineTo(x + bw + 2, y);
+        c.stroke();
+      }
+      c.textAlign = 'center';
+      c.fillStyle = C.dim;
+      c.font = '600 9px -apple-system, system-ui, sans-serif';
+      c.fillText(label, x + bw / 2 + 2, top + h + 12);
+      c.fillStyle = color === C.danger || color === C.warn ? color : C.text;
+      c.font = '600 11px -apple-system, system-ui, sans-serif';
+      c.fillText(text, x + bw / 2 + 2, top + h + 26);
+    };
+    const low = t.fuelFraction < 0.12;
+    if (kindOf(s.aircraft) === 'jet') {
+      bar(0, 'THR', v.throttle * 100, 0, 100, v.afterburner ? 'AB' : `${Math.round(v.throttle * 100)}%`, v.afterburner ? '#ff9f0a' : C.accent, [95]);
+      const g = t.gLoad;
+      bar(1, 'G', g, -3, 10, g.toFixed(1), g > 8 ? C.danger : g > 6 ? C.warn : '#e6e9ee', [1]);
+      const aoa = ((v.aoa ?? 0) * 180) / Math.PI;
+      bar(2, 'AOA', aoa, -10, 40, `${Math.round(aoa)}°`, v.stall ? C.danger : aoa > 20 ? C.warn : '#e6e9ee');
+      bar(3, 'FUEL', t.fuelFraction * 100, 0, 100, `${Math.round(t.fuel)} kg`, low ? C.danger : '#c9ced6');
+    } else {
+      bar(0, 'THR', v.throttle * 100, -100, 100, v.throttle < -0.05 ? 'REV' : `${Math.round(Math.abs(v.throttle) * 100)}%`, C.accent, [0]);
+      bar(1, 'RPM', t.rotorRpm * 100, 0, 100, `${Math.round(t.rotorRpm * 100)}%`, '#e6e9ee');
+      bar(2, 'FUEL', t.fuelFraction * 100, 0, 100, `${Math.round(t.fuel)} kg`, low ? C.danger : '#c9ced6');
+      // The hull from above with the turret over it; the gun's reload as a ring.
+      const cx = 12 + 3 * 50 + 9, cy = top + 36;
+      c.save();
+      c.translate(cx, cy);
+      c.fillStyle = 'rgba(255,255,255,0.16)';
+      c.beginPath();
+      c.roundRect(-9, -15, 18, 30, 3);
+      c.fill();
+      c.rotate(v.turretYaw ?? 0);
+      c.fillStyle = '#e6e9ee';
+      c.beginPath();
+      c.arc(0, 0, 6, 0, Math.PI * 2);
+      c.fill();
+      c.fillRect(-1.2, -20, 2.4, 16);
+      c.restore();
+      const rl = v.reload ?? 0;
+      c.strokeStyle = rl > 0 ? C.warn : C.ok;
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.arc(cx, cy, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - rl));
+      c.stroke();
+      c.textAlign = 'center';
+      c.fillStyle = C.dim;
+      c.font = '600 9px -apple-system, system-ui, sans-serif';
+      c.fillText(v.shell ?? 'GUN', cx, top + h + 12);
+      c.fillStyle = rl > 0 ? C.warn : C.text;
+      c.font = '600 11px -apple-system, system-ui, sans-serif';
+      c.fillText(rl > 0 ? 'LOADING' : v.shellsLeft ?? 'READY', cx, top + h + 26);
+    }
+    const state = s.destroyed ? 'DESTROYED' : s.engine === 'running' ? 'ENGINE RUNNING' : s.engine === 'starting' ? 'ENGINE START' : 'ENGINE OFF';
+    c.textAlign = 'left';
+    c.font = '700 9px -apple-system, system-ui, sans-serif';
+    c.fillStyle = s.destroyed ? C.danger : s.engine === 'running' ? C.ok : s.engine === 'starting' ? C.accent : C.dim;
+    c.fillText(state, 4, H - 4);
+    const hw = 54, hx = W - hw - 4;
+    c.fillStyle = 'rgba(255,255,255,0.1)';
+    c.fillRect(hx, H - 10, hw, 5);
+    c.fillStyle = t.health > 0.6 ? C.ok : t.health > 0.3 ? C.warn : C.danger;
+    c.fillRect(hx, H - 10, hw * Math.max(0, t.health), 5);
   }
 }

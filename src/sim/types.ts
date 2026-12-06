@@ -15,10 +15,13 @@ export interface ControlInput {
   engineToggle: boolean;
   autohoverToggle: boolean;
   brakeToggle: boolean;
+  /** Jets: raise or lower the landing gear (one-shot), and the airbrake held out. */
+  gearToggle?: boolean;
+  airbrake?: boolean;
 }
 
 export function neutralInput(): ControlInput {
-  return { pitch: 0, roll: 0, yaw: 0, collective: 0, engineToggle: false, autohoverToggle: false, brakeToggle: false };
+  return { pitch: 0, roll: 0, yaw: 0, collective: 0, engineToggle: false, autohoverToggle: false, brakeToggle: false, gearToggle: false, airbrake: false };
 }
 
 export const enum SurfaceKind {

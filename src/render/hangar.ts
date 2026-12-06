@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { AircraftData } from '../data/aircraft';
+import type { VehicleSpec } from '../data/vehicles';
 import type { Engine } from './engine';
-import { buildHeliModel, type HeliModel } from './heliModel';
+import { buildVehicleModel, type VehicleModel } from './vehicleModels';
 
 /** Inside measurements, metres: x across, z from the back wall (−) to the door (+). */
 const W = 100;
@@ -31,7 +31,7 @@ const LAUNCH_TIME = 2.5;
 export class Hangar {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(40, 1, 0.3, 500);
-  private model: HeliModel | null = null;
+  private model: VehicleModel | null = null;
   private modelId = '';
   private readonly target = new THREE.Vector3();
   private radius = 8;
@@ -99,13 +99,13 @@ export class Hangar {
   }
 
   /** Park this aircraft in the hangar (rebuilt only when it changes). */
-  show(data: AircraftData): void {
+  show(data: VehicleSpec): void {
     if (this.model && this.modelId === data.id) return;
     if (this.model) {
       this.scene.remove(this.model.root);
       this.model.dispose();
     }
-    const m = buildHeliModel(data);
+    const m = buildVehicleModel(data);
     m.rotorBlur.visible = false;
     m.tailBlur.visible = false;
     m.cockpit.visible = false;

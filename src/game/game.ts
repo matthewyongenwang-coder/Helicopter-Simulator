@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { AIRCRAFT, type AircraftData } from '../data/aircraft';
+import { AIRCRAFT } from '../data/aircraft';
+import { isGround, isHeli, isJet, kindOf, VEHICLES, type VehicleSpec } from '../data/vehicles';
+import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
+import { GroundVehicle } from '../sim/ground';
+import { Jet } from '../sim/jet';
 import type { Action } from '../data/controls';
 import type { QualityName } from '../data/graphics';
 import { AIRCRAFT_VISUAL } from '../data/aircraftVisual';
@@ -10,7 +14,6 @@ import { Clouds } from '../render/clouds';
 import { Effects } from '../render/effects';
 import { Engine } from '../render/engine';
 import { Hangar } from '../render/hangar';
-import { buildHeliModel, type HeliModel } from '../render/heliModel';
 import { PropSystem } from '../render/propSystem';
 import { Sky } from '../render/sky';
 import { TerrainSystem } from '../render/terrainSystem';
@@ -63,6 +66,8 @@ const NAV_COLORS = [0xff2a1a, 0x1aff4a, 0xffffff];
 
 /** Where the reticle sits on screen (normalised device y), per camera: above the aircraft in the chase view. */
 export const AIM_NDC_Y = { chase: 0.3, cockpit: 0, orbit: 0 } as const;
+/** Ground vehicles aim through the middle of the screen (the camera looks where the gun should). */
+export const AIM_NDC_GROUND = 0.04;
 
 /** Top-level orchestration: owns the world, the simulation and the renderer, and runs the frame loop. */
 export class Game {
@@ -100,12 +105,19 @@ export class Game {
   missileHeld = false;
   private missileQueued = false;
   private flaresQueued = false;
+  private bombQueued = false;
+  private switchQueued = false;
+  private readonly barrel = { x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: -1 };
+  private readonly bPos = new Vec3();
+  private readonly bDir = new Vec3();
+  private readonly aimDir = new Vec3();
   private readonly player: PlayerState = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, radius: 3, agl: 0, alive: true, fragility: 1 };
   private readonly combatInput: CombatInput = { gun: false, missile: false, flares: false, ray: { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: -1 } };
   private readonly aimV = new THREE.Vector3();
   sim!: Simulation;
-  model!: HeliModel;
-  aircraft: AircraftData;
+  model!: VehicleModel;
+  /** The vehicle being driven or flown (helicopter, jet or ground vehicle). */
+  aircraft: VehicleSpec;
   bindings: Bindings | undefined;
 
   mode: GameMode = 'fly';
@@ -187,7 +199,7 @@ export class Game {
     this.hangar = new Hangar(this.engine);
     this.rig = new CameraRig(this.engine, (x, z) => this.env.ground(x, z));
     this.effects = new Effects(this.engine);
-    this.combat = new Combat(this.world, { hit: (amount, reason, crit) => this.sim.heli.takeHit(amount, reason, crit) });
+    this.combat = new Combat(this.world, { hit: (amount, reason, crit) => this.sim.body.takeHit(amount, reason, crit) });
     this.combat.craters = this.craters;
     this.buildings = new BuildingDamage(this.env.colliders);
     this.combat.solids = {
@@ -200,11 +212,11 @@ export class Game {
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.weather = new WeatherSystem(opts.seed, opts.weather ?? 'auto', opts.hour ?? -1);
     this.setupLighting();
-    this.aircraft = opts.aircraft && Object.hasOwn(AIRCRAFT, opts.aircraft) ? AIRCRAFT[opts.aircraft] : AIRCRAFT.medium;
+    this.aircraft = opts.aircraft && Object.hasOwn(VEHICLES, opts.aircraft) ? VEHICLES[opts.aircraft] : AIRCRAFT.medium;
     this.lastPad = this.findSpawn();
     this.combat.home = { x: this.lastPad.x, z: this.lastPad.z };
     this.setSupplyHome(this.lastPad);
-    this.spawn(this.aircraft, this.lastPad);
+    this.deploy(this.aircraft, this.lastPad);
     window.addEventListener('resize', () => this.engine.resize());
   }
 
@@ -231,8 +243,39 @@ export class Game {
     return { x: 0, z: 0, heading: 0 };
   }
 
+  /**
+   * Somewhere a ground vehicle can start near a point: on a road if one is close (facing
+   * along it), otherwise on open, level ground, clear of buildings.
+   */
+  groundSpawn(at: SpawnPoint, clearance = 5): SpawnPoint {
+    const sc = { depth: 0, nx: 0, ny: 1, nz: 0 };
+    const clear = (x: number, z: number) => {
+      const h = this.env.ground(x, z);
+      if (h < 0.8) return false;
+      if (Math.abs(this.env.ground(x + 4, z) - h) > 1.2 || Math.abs(this.env.ground(x, z + 4) - h) > 1.2) return false;
+      return !this.env.colliders.sphere(x, h + 2, z, clearance, sc) && this.env.colliders.topAt(x, z, h + 60) < h + 0.5;
+    };
+    for (let ring = 0; ring < 30; ring++) {
+      const r = ring * 15;
+      const n = Math.max(1, ring * 6);
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + ring;
+        const x = at.x + Math.cos(a) * r, z = at.z + Math.sin(a) * r;
+        const hit = this.world.roadAt(x, z);
+        if (hit?.road && hit.d < 40 && !hit.bridge) {
+          const P = hit.road.points, i = hit.index;
+          const q0 = P[i], q1 = P[Math.min(P.length - 1, i + 1)];
+          const px = q0.x + (q1.x - q0.x) * hit.t, pz = q0.z + (q1.z - q0.z) * hit.t;
+          if (clear(px, pz)) return { x: px, z: pz, heading: Math.atan2(q1.x - q0.x, -(q1.z - q0.z)), name: at.name };
+        }
+        if (ring > 3 && clear(x, z)) return { x, z, heading: at.heading, name: at.name };
+      }
+    }
+    return { x: at.x, z: at.z, heading: at.heading, name: at.name };
+  }
+
   /** Put an aircraft on the surface at a spawn point, or in the air at `altitude` above it. */
-  spawn(data: AircraftData, at: SpawnPoint, altitude = 0, speed = 0, load: SpawnLoad = this.lastLoad): void {
+  spawn(data: VehicleSpec, at: SpawnPoint, altitude = 0, speed = 0, load: SpawnLoad = this.lastLoad): void {
     if (this.model) {
       this.engine.scene.remove(this.model.root);
       this.model.dispose();
@@ -252,7 +295,7 @@ export class Game {
       this.world.seed,
     );
     this.input.attach(this.sim, () => this.sim.actions.releaseAll());
-    this.model = buildHeliModel(data);
+    this.model = buildVehicleModel(data);
     this.hangar.show(data);
     this.engine.scene.add(this.model.root);
     this.charred = false;
@@ -261,8 +304,13 @@ export class Game {
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
-    this.gunHeld = this.missileHeld = this.missileQueued = this.flaresQueued = false;
+    this.gunHeld = this.missileHeld = this.missileQueued = this.flaresQueued = this.bombQueued = this.switchQueued = false;
     this.rig.reset();
+    this.rig.freeAim = isGround(data);
+    this.rig.bodyChase = isJet(data);
+    this.rig.aimYaw = at.heading;
+    this.rig.aimPitch = 0.02;
+    if (isGround(data) && this.rig.mode === 'cockpit') this.rig.mode = 'chase';
     this.flightTime = 0;
     this.padTimer = 0;
     if (altitude === 0) this.lastPad = at;
@@ -276,7 +324,17 @@ export class Game {
 
   /** Back to the last helipad the aircraft stood on, in a fresh aircraft. */
   respawn(): void {
-    this.spawn(this.aircraft, this.lastPad);
+    this.deploy(this.aircraft, this.lastPad);
+  }
+
+  /**
+   * Start a vehicle at a place the way its kind starts: helicopters on the pad, jets in the
+   * air (there are no runways in the open world), ground vehicles on the nearest clear road.
+   */
+  deploy(data: VehicleSpec, at: SpawnPoint, airborne = false): void {
+    if (isJet(data)) this.spawn(data, at, 700, 230);
+    else if (isGround(data)) this.spawn(data, this.groundSpawn(at));
+    else this.spawn(data, at, airborne ? 300 : 0, 0);
   }
 
   setBindings(b: Bindings): void {
@@ -316,7 +374,7 @@ export class Game {
   }
 
   private frameInner(dt: number): void {
-    const h = this.sim.heli;
+    const h = this.sim.body;
     const live = !this.paused && this.ready && this.mode === 'fly';
     if (live) {
       this.env.setAgl(h.tel.radarAlt);
@@ -346,7 +404,7 @@ export class Game {
     this.animateModel(dt);
     // Multiplayer: other aircraft are posed once the origin for this frame is set.
     this.onNet?.(dt);
-    this.rig.update(dt, this.renderPos, this.renderQ, h.att.heading, this.aircraft.rotor.diameter / 2, m.eye, live ? h.tel.vibration : 0, e.timeUniform.value);
+    this.rig.update(dt, this.renderPos, this.renderQ, h.att.heading, sizeOf(this.aircraft), m.eye, live ? h.tel.vibration : 0, e.timeUniform.value);
     if (this.debugCam) {
       // Tests and screenshots: a fixed camera looking at a world point.
       const c = this.debugCam, cam = e.camera, o = e.origin;
@@ -382,7 +440,11 @@ export class Game {
   }
 
   private animateModel(dt: number): void {
-    const h = this.sim.heli, m = this.model;
+    const h = this.sim.body, m = this.model;
+    if (m.kind !== 'heli') {
+      this.animateVehicle(dt);
+      return;
+    }
     const n = h.rotorN;
     m.blades.rotation.y = h.rotorAngle;
     m.tailBlades.rotation.x = h.rotorAngle * 4.7;
@@ -473,27 +535,65 @@ export class Game {
 
   /** The sight line, the shooting, and everything it sets alight. */
   private updateCombat(dt: number, live: boolean): void {
-    const h = this.sim.heli, p = this.player, c = this.combat, w = this.rig.world;
+    const h = this.sim.body, p = this.player, c = this.combat, w = this.rig.world;
     p.x = this.renderPos.x; p.y = this.renderPos.y; p.z = this.renderPos.z;
     p.vx = h.vel.x; p.vy = h.vel.y; p.vz = h.vel.z;
     p.qx = this.renderQ.x; p.qy = this.renderQ.y; p.qz = this.renderQ.z; p.qw = this.renderQ.w;
-    p.radius = Math.max(2.4, this.aircraft.body.length * 0.28);
+    const spec = this.aircraft;
+    p.radius = isGround(spec) ? Math.max(2, spec.body.length * 0.42) : Math.max(2.4, spec.body.length * 0.28);
     p.agl = h.tel.radarAlt;
     p.alive = !h.destroyed;
-    p.fragility = this.aircraft.damage.fragility;
+    p.fragility = spec.damage.fragility;
+    p.armor = isGround(spec) ? spec.armor.side : 0;
     // From the camera through the reticle.
     const cam = this.engine.camera;
     cam.updateMatrixWorld();
-    this.aimV.set(0, AIM_NDC_Y[this.rig.mode], 0.5).unproject(cam).sub(cam.position).normalize();
+    this.aimV.set(0, this.aimNdcY, 0.5).unproject(cam).sub(cam.position).normalize();
     const ray = this.combatInput.ray!;
     ray.ox = w.x; ray.oy = w.y; ray.oz = w.z;
     ray.dx = this.aimV.x; ray.dy = this.aimV.y; ray.dz = this.aimV.z;
     const inp = this.combatInput;
-    inp.gun = live && (this.gunHeld || this.sim.actions.isHeld('fireGun'));
-    inp.missile = live && this.missileQueued;
-    inp.missileHeld = live && (this.missileHeld || this.sim.actions.isHeld('fireMissile'));
+    const primary = live && (this.gunHeld || this.sim.actions.isHeld('fireGun'));
+    const secondary = live && (this.missileHeld || this.sim.actions.isHeld('fireMissile'));
+    const L = c.loadout;
+    if (L.cannon) {
+      // Tanks: the main gun on the left button, the coaxial machine gun on the right.
+      inp.cannon = primary;
+      inp.gun = secondary;
+      inp.missile = false;
+      inp.missileHeld = false;
+    } else if (!L.gun && L.missile) {
+      // Launchers only: either button fires.
+      inp.cannon = false;
+      inp.gun = false;
+      inp.missile = live && (this.missileQueued || primary);
+      inp.missileHeld = false;
+    } else {
+      inp.cannon = false;
+      inp.gun = primary;
+      inp.missile = live && this.missileQueued;
+      inp.missileHeld = secondary;
+    }
     inp.flares = live && this.flaresQueued;
-    this.missileQueued = this.flaresQueued = false;
+    inp.bomb = live && this.bombQueued;
+    inp.switchAmmo = live && this.switchQueued;
+    this.missileQueued = this.flaresQueued = this.bombQueued = this.switchQueued = false;
+    // Ground vehicles: the turret chases the sight, and its guns fire along the barrel.
+    if (h instanceof GroundVehicle) {
+      h.barrel(this.bPos, this.bDir);
+      const b = this.barrel;
+      b.x = this.bPos.x; b.y = this.bPos.y; b.z = this.bPos.z;
+      b.dx = this.bDir.x; b.dy = this.bDir.y; b.dz = this.bDir.z;
+      inp.barrel = b;
+      // Point the gun at what is under the sight, raised for the shell's drop.
+      const a = c.aim;
+      const dx = a.x - b.x, dz = a.z - b.z;
+      let dy = a.y - b.y;
+      const speed = L.cannon ? L.cannon.shells[c.shell].speed : L.gun?.speed ?? 900;
+      const tof = Math.hypot(dx, dy, dz) / speed;
+      dy += 0.5 * 9.81 * tof * tof;
+      h.aimDir = this.aimDir.set(dx, dy, dz).normalize();
+    } else inp.barrel = null;
     if (live) c.update(dt, p, inp, true);
     else if (this.mode === 'menu' && dt > 0) c.update(dt, p, inp, false);
     this.combatEvents = c.takeEvents();
@@ -552,7 +652,7 @@ export class Game {
 
   /** Clock, weather and wind: drive the sky, clouds, water and the flight model's air. */
   private updateWeather(dt: number, camY: number): void {
-    const W = this.weather, h = this.sim.heli, sky = this.sky;
+    const W = this.weather, h = this.sim.body, sky = this.sky;
     W.update(dt, this.world, h.pos.x, h.pos.z, h.tel.radarAlt);
     const cur = W.cur;
     this.env.wind_.x = W.windX;
@@ -577,16 +677,60 @@ export class Game {
     this.water.setWind(W.windX, W.windZ, cur.chop * (0.7 + W.windSpeed / 14));
   }
 
+  /** Jets: gear travel, afterburner, control surfaces. Ground: turret, gun, wheels. Both: scorched when wrecked. */
+  private animateVehicle(dt: number): void {
+    const b = this.sim.body, m = this.model;
+    if (b instanceof Jet) {
+      if (m.gear) {
+        m.gear.visible = b.gearPos > 0.02;
+        m.gear.scale.y = Math.max(0.05, b.gearPos);
+      }
+      const t = this.engine.timeUniform.value;
+      for (const f of m.flames ?? []) {
+        const on = b.afterburner ? 1 : Math.max(0, b.spool - 0.75) * 1.2;
+        (f.material as THREE.MeshBasicMaterial).opacity = (b.afterburner ? 0.85 : 0.35) * on * (0.85 + 0.15 * Math.sin(t * 60));
+        f.scale.set(1, 1, 0.5 + on * (b.afterburner ? 1.1 : 0.5));
+      }
+      for (const r of m.rudders ?? []) r.rotation.y = THREE.MathUtils.clamp(-b.cmd.wy, -0.3, 0.3);
+      const mis = m.missiles, fired = mis.length - this.combat.missilesLeft;
+      for (let i = 0; i < mis.length; i++) mis[i].visible = i >= fired;
+      const bombs = m.bombs ?? [];
+      const dropped = bombs.length - this.combat.bombsLeft;
+      for (let i = 0; i < bombs.length; i++) bombs[i].visible = i >= dropped;
+    } else if (b instanceof GroundVehicle) {
+      if (m.turret) m.turret.rotation.y = -b.turretYaw;
+      if (m.gun) m.gun.rotation.x = b.gunPitch;
+      const run = b.data.running;
+      m.wheels?.forEach((w, i) => {
+        const s = b.wheels[i];
+        if (!s) return;
+        w.obj.position.y = w.y + (s.compression - run.stroke * 0.6);
+        w.obj.rotation.x = -s.spin;
+        if (w.steers) w.obj.rotation.y = -b.steer * b.data.perf.turn * (Math.PI / 180) * 0.8;
+      });
+    }
+    void dt;
+    if (b.destroyed && !this.charred) {
+      this.charred = true;
+      for (const mat of m.materials) {
+        mat.color.multiplyScalar(0.16);
+        mat.roughness = 1;
+        mat.metalness = 0;
+      }
+    }
+  }
+
   /** Downwash, smoke, fire and precipitation, positioned from this frame's pose. */
   private updateEffects(simDt: number, dt: number): void {
-    const h = this.sim.heli, t = h.tel, m = this.model, d = this.aircraft;
+    const h = this.sim.body, t = h.tel, m = this.model, d = this.aircraft;
     const q = this.tmpQ.set(this.renderQ.x, this.renderQ.y, this.renderQ.z, this.renderQ.w);
     const p = this.renderPos;
-    const hub = this.tmpV.set(0, d.rotor.hubHeight, 0).applyQuaternion(q);
+    const heli = isHeli(d) ? d : null;
+    const hub = this.tmpV.set(0, heli ? heli.rotor.hubHeight : 0, 0).applyQuaternion(q);
     const hubX = p.x + hub.x, hubY = p.y + hub.y, hubZ = p.z + hub.z;
     const ex = this.tmpV.copy(m.exhaust).applyQuaternion(q);
     const exX = p.x + ex.x, exY = p.y + ex.y, exZ = p.z + ex.z;
-    const gearY = Math.min(...d.gear.points.map((g) => g[1]));
+    const gearY = heli ? Math.min(...heli.gear.points.map((g) => g[1])) : -h.restHeight;
     const groundY = t.surfaceKind === 1 ? 0 : p.y + gearY - t.radarAlt;
     this.dustTimer -= dt;
     if (this.dustTimer <= 0) {
@@ -607,10 +751,10 @@ export class Game {
     this.effects.update({
       dt: simDt,
       hubX, hubY, hubZ,
-      rotorRadius: d.rotor.diameter / 2,
+      rotorRadius: heli ? heli.rotor.diameter / 2 : 4,
       groundY,
       surface: t.surfaceKind,
-      wash: h.rotorOk ? Math.min(1.3, t.thrust / (t.mass * 9.81)) * Math.min(1, h.rotorN) : 0,
+      wash: heli && h.rotorOk ? Math.min(1.3, t.thrust / (t.mass * 9.81)) * Math.min(1, h.rotorN) : 0,
       dust: this.dust,
       exX, exY, exZ,
       velX: h.vel.x, velY: h.vel.y, velZ: h.vel.z,
@@ -631,30 +775,46 @@ export class Game {
     return AIRCRAFT_VISUAL[this.aircraft.id] ?? AIRCRAFT_VISUAL.medium;
   }
 
+  /** Where the reticle sits on screen (normalised device y) for this vehicle and camera. */
+  get aimNdcY(): number {
+    return this.rig.freeAim ? (this.rig.mode === 'cockpit' ? 0 : AIM_NDC_GROUND) : AIM_NDC_Y[this.rig.mode];
+  }
+
+  /** What kind of vehicle is in use. */
+  get kind() {
+    return kindOf(this.aircraft);
+  }
+
   /** Remember the helipad the aircraft is resting on, for respawning. */
   private trackPad(dt: number): void {
-    const h = this.sim.heli;
+    const h = this.sim.body;
     if (h.tel.onGround && h.tel.surfaceKind === 3 && h.vel.len() < 0.3 && !h.destroyed) {
       this.padTimer += dt;
       if (this.padTimer > 1.5) {
-        this.lastPad = { x: h.pos.x, z: h.pos.z, y: h.pos.y - h.ac.restHeight, heading: h.att.heading, name: 'Last helipad' };
+        this.lastPad = { x: h.pos.x, z: h.pos.z, y: h.pos.y - h.restHeight, heading: h.att.heading, name: 'Last helipad' };
         this.padTimer = -1e9; // once per landing
       }
     } else if (!h.tel.onGround) this.padTimer = 0;
   }
 
   private handleAction(a: Action): void {
-    if (a === 'cameraNext' && this.mode === 'fly') this.rig.next();
+    if (a === 'cameraNext' && this.mode === 'fly') {
+      this.rig.next();
+      if (this.rig.freeAim) this.rig.reset();
+    }
     else if (a === 'landingLight') this.landingLightOn = !this.landingLightOn;
     else if (a === 'nightVision') this.engine.nightVision.toggle();
     else if (a === 'respawn' && this.mode === 'fly') this.respawn();
     else if (a === 'fireMissile') this.fireMissile();
     else if (a === 'flares') this.releaseFlares();
+    else if (a === 'dropBomb') this.bombQueued = true;
+    else if (a === 'switchAmmo') this.switchQueued = true;
+    else if (a === 'zoom' && this.rig.freeAim) this.rig.sightFov = this.rig.sightFov > 12 ? 8 : 22;
     this.onAction?.(a);
   }
 
   private drawDebug(): void {
-    const t = this.sim.heli.tel, h = this.sim.heli, r = this.engine.renderer.info.render;
+    const t = this.sim.body.tel, h = this.sim.body, r = this.engine.renderer.info.render;
     this.hud.textContent = [
       `SEED ${seedToString(this.world.seed)}  ${this.ready ? '' : 'GENERATING…'}`,
       `${this.aircraft.name}  ENG ${h.engine}  NR ${(t.rotorRpm * 100).toFixed(0)}%  TQ ${(t.torque * 100).toFixed(0)}%  mass ${t.mass.toFixed(0)}`,
@@ -665,7 +825,7 @@ export class Game {
 
   /** Points of interest near the aircraft, for tests and screenshots. */
   debugTargets(): { city?: { x: number; z: number; r: number }; town?: { x: number; z: number; r: number }; bridge?: { x: number; z: number; y: number; heading: number; span: number } } {
-    const p = this.sim.heli.pos;
+    const p = this.sim.body.pos;
     const near = this.world.settlements.within(p.x, p.z, 40000).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
     const pick = (kind: number) => {
       const s = near.find((q) => q.kind === kind);
@@ -686,7 +846,7 @@ export class Game {
 
   /** The nearest compound still standing, for tests and screenshots. */
   debugCompound(): { x: number; y: number; z: number; half: number; name: string } | undefined {
-    const p = this.sim.heli.pos;
+    const p = this.sim.body.pos;
     const live = [...this.combat.compounds.values()].filter((c) => !c.destroyed);
     live.sort((a, b) => Math.hypot(a.site.x - p.x, a.site.z - p.z) - Math.hypot(b.site.x - p.x, b.site.z - p.z));
     const s = live[0]?.site;
@@ -697,4 +857,9 @@ export class Game {
   setPose(x: number, z: number, altitude: number, headingDeg = 0, speed = 0): void {
     this.spawn(this.aircraft, { x, z, heading: headingDeg / RAD }, altitude, speed);
   }
+}
+
+/** A length scale for camera distances: rotor radius for helicopters, half the length otherwise. */
+export function sizeOf(spec: VehicleSpec): number {
+  return isHeli(spec) ? spec.rotor.diameter / 2 : isJet(spec) ? spec.body.length * 0.55 : spec.body.length * 0.6;
 }

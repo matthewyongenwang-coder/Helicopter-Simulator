@@ -381,21 +381,31 @@ export class CombatHud {
 
   private updatePanel(f: CombatHudFrame): void {
     const c = f.combat, L = c.loadout, k = f.keys;
-    const key = `${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${L === c.loadout}`;
+    const key = `${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}`;
     if (key === this.lastPanel) return;
     this.lastPanel = key;
     const rows: HTMLElement[] = [];
     const row = (label: string, value: HTMLElement | string, hint: string, low: boolean) =>
       el('div', { class: `wrow${low ? ' low' : ''}` }, el('span', { class: 'label' }, label), typeof value === 'string' ? el('b', { class: 'num' }, value) : value, el('kbd', {}, hint));
-    if (L.gun) rows.push(row('Gun', String(c.gunAmmo), `Click · ${k.fireGun}`, c.gunAmmo < L.gun.ammo * 0.15));
+    if (L.cannon) {
+      // Each shell type with its count; the loaded one is marked, with the reload state.
+      L.cannon.shells.forEach((q, i) => {
+        const loaded = i === c.shell;
+        const label = loaded ? `${q.name} · ${c.reloading > 0 ? 'loading' : 'ready'}` : q.name;
+        rows.push(row(label, String(c.shellsLeft[i]), loaded ? `Click · ${k.fireGun}` : k.switchAmmo, c.shellsLeft[i] === 0));
+      });
+    }
+    if (L.gun) rows.push(row(L.cannon ? 'Coax MG' : L.gun.name, String(c.gunAmmo), L.cannon ? `Right click · ${k.fireMissile}` : `Click · ${k.fireGun}`, c.gunAmmo < L.gun.ammo * 0.15));
+    if (L.bombs) rows.push(row('Bombs', String(c.bombsLeft), k.dropBomb, c.bombsLeft === 0));
     if (L.missile) {
       // A big rack gets slimmer pips so the row keeps its width.
       const pips = el('b', { class: L.missile.rails.length > 12 ? 'pips dense' : 'pips' });
       for (let i = 0; i < L.missile.rails.length; i++) pips.append(el('i', { class: i < c.missilesLeft ? 'full' : '' }));
-      rows.push(row(c.lock.locked ? 'Missile · Lock' : 'Missile', pips, `Right click · ${k.fireMissile}`, c.missilesLeft === 0));
+      const name = L.missile.guidance === 'saclos' ? 'TOW · wire' : L.missile.guidance === 'air' ? 'AAM' : 'Missile';
+      rows.push(row(c.lock.locked ? `${name} · Lock` : name, pips, L.gun ? `Right click · ${k.fireMissile}` : `Click · ${k.fireMissile}`, c.missilesLeft === 0));
     }
-    rows.push(row('Flares', String(c.flaresLeft), k.flares, c.flaresLeft < L.salvo * 2));
-    if (!L.gun && !L.missile) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
+    if (L.flares > 0) rows.push(row('Flares', String(c.flaresLeft), k.flares, c.flaresLeft < L.salvo * 2));
+    if (!L.gun && !L.missile && !L.cannon) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
     if (c.destroyedCount > 0) rows.push(el('div', { class: 'note' }, `Compounds destroyed · ${c.destroyedCount}`));
     this.panel.replaceChildren(...rows);
   }

@@ -1,0 +1,228 @@
+/**
+ * Every vehicle a player can take: the helicopters (data/aircraft.ts), jets and
+ * ground vehicles. Figures are rounded public numbers for the real types they are
+ * modelled on; handling is tuned for keyboard and mouse.
+ *
+ * Units: kg, m, kN, kW, km/h, degrees, seconds, armour in mm of steel.
+ * Body axes: +X right, +Y up, −Z forward, origin at the centre of gravity.
+ */
+import { AIRCRAFT, AIRCRAFT_ORDER, type AircraftData } from './aircraft';
+
+export type VehicleKind = 'heli' | 'jet' | 'ground';
+
+/** Fields every vehicle has, so shared code (spawning, damage, resupply, menus) treats them alike. */
+interface Common {
+  id: string;
+  name: string;
+  designation: string;
+  role: string;
+  blurb: string;
+  mass: { empty: number; maxTakeoff: number; crew: number; payloadStd: number };
+  fuel: { capacity: number; burnRated: number; idleFraction: number };
+  body: { length: number; width: number; height: number };
+  damage: { fragility: number; hardLanding: number; crash: number };
+}
+
+export interface JetData extends Common {
+  kind: 'jet';
+  wing: {
+    area: number;
+    span: number;
+    /** Lift curve slope per radian, lift at zero angle of attack, and the most lift before the stall. */
+    clAlpha: number;
+    cl0: number;
+    clMax: number;
+    /** Stall angle of attack, deg; the flight control system holds the jet short of `aoaLimit`. */
+    alphaStall: number;
+    aoaLimit: number;
+    /** Zero-lift drag coefficient, induced drag factor, extra drag with the gear and airbrake out. */
+    cd0: number;
+    k: number;
+    gearDrag: number;
+    brakeDrag: number;
+  };
+  engine: { count: number; dryKN: number; abKN: number; spool: number };
+  handling: {
+    /** Most pitch, roll and yaw rate the stick commands, deg/s; the g limit and min/max speeds, m/s. */
+    pitchRate: number;
+    rollRate: number;
+    yawRate: number;
+    gLimit: number;
+    /** Below this airspeed the controls lose authority. */
+    controlSpeed: number;
+    /** Thrust vectoring: keeps pitch authority at low speed. */
+    vectoring: boolean;
+    /** Takeoff rotation speed, km/h. */
+    rotateKmh: number;
+  };
+  perf: { topSpeedKmh: number; ceiling: number };
+  /** Wheels: nose and two mains, [x, y, z]. */
+  gear: { points: [number, number, number][]; stroke: number };
+}
+
+export type GroundClass = 'mbt' | 'ifv' | 'spaa' | 'sam' | 'light';
+
+export interface GroundData extends Common {
+  kind: 'ground';
+  class: GroundClass;
+  tracked: boolean;
+  engine: { powerKW: number };
+  perf: { topSpeedKmh: number; reverseKmh: number; /** Pivot rate for tracks, deg/s; full lock steering angle for wheels. */ turn: number };
+  /** Wheels or road wheels on each side, from front to back: z positions, the track width, and their height under the CG. */
+  running: { z: number[]; track: number; y: number; radius: number; stroke: number };
+  turret: {
+    /** Turret ring above the CG and along the hull. */
+    y: number;
+    z: number;
+    /** Traverse, deg/s; elevation limits, deg; the gun's trunnion above the ring and the barrel length. */
+    traverse: number;
+    elevate: number;
+    elevMin: number;
+    elevMax: number;
+    gunY: number;
+    barrel: number;
+  };
+  /** Armour, mm: hull front, side, rear and roof. */
+  armor: { front: number; side: number; rear: number; top: number };
+}
+
+export type HeliData = AircraftData & { kind?: 'heli' };
+export type VehicleSpec = HeliData | JetData | GroundData;
+
+export function kindOf(v: VehicleSpec): VehicleKind {
+  return (v as JetData | GroundData).kind ?? 'heli';
+}
+export const isJet = (v: VehicleSpec): v is JetData => kindOf(v) === 'jet';
+export const isGround = (v: VehicleSpec): v is GroundData => kindOf(v) === 'ground';
+export const isHeli = (v: VehicleSpec): v is HeliData => kindOf(v) === 'heli';
+
+// ---- Jets ---------------------------------------------------------------------------
+
+const f16: JetData = {
+  id: 'f16', kind: 'jet', name: 'F-16C', designation: 'Fighting Falcon', role: 'Multirole fighter',
+  blurb: 'Light, agile and quick to roll. A bubble canopy and a 9 g airframe: the dogfighter of the three.',
+  mass: { empty: 8570, maxTakeoff: 19200, crew: 100, payloadStd: 1400 },
+  fuel: { capacity: 3200, burnRated: 3600, idleFraction: 0.12 },
+  body: { length: 15.0, width: 9.96, height: 4.9 },
+  damage: { fragility: 1.15, hardLanding: 4.5, crash: 9 },
+  wing: { area: 27.87, span: 9.96, clAlpha: 3.6, cl0: 0.05, clMax: 1.5, alphaStall: 26, aoaLimit: 25, cd0: 0.021, k: 0.11, gearDrag: 0.018, brakeDrag: 0.06 },
+  engine: { count: 1, dryKN: 76, abKN: 127, spool: 2.6 },
+  handling: { pitchRate: 26, rollRate: 280, yawRate: 14, gLimit: 9, controlSpeed: 70, vectoring: false, rotateKmh: 280 },
+  perf: { topSpeedKmh: 2100, ceiling: 15000 },
+  gear: { points: [[0, -1.55, -4.4], [-1.18, -1.6, 0.35], [1.18, -1.6, 0.35]], stroke: 0.25 },
+};
+
+const f22: JetData = {
+  id: 'f22', kind: 'jet', name: 'F-22A', designation: 'Raptor', role: 'Air superiority',
+  blurb: 'Huge thrust and vectoring nozzles: it points its nose where others cannot, even near the stall.',
+  mass: { empty: 19700, maxTakeoff: 38000, crew: 100, payloadStd: 1500 },
+  fuel: { capacity: 8200, burnRated: 7600, idleFraction: 0.12 },
+  body: { length: 18.9, width: 13.56, height: 5.1 },
+  damage: { fragility: 0.95, hardLanding: 4.5, crash: 9 },
+  wing: { area: 78.04, span: 13.56, clAlpha: 3.3, cl0: 0.04, clMax: 1.6, alphaStall: 30, aoaLimit: 55, cd0: 0.019, k: 0.12, gearDrag: 0.016, brakeDrag: 0.06 },
+  engine: { count: 2, dryKN: 2 * 70, abKN: 2 * 156, spool: 2.8 },
+  handling: { pitchRate: 30, rollRate: 240, yawRate: 18, gLimit: 9, controlSpeed: 45, vectoring: true, rotateKmh: 260 },
+  perf: { topSpeedKmh: 2410, ceiling: 19800 },
+  gear: { points: [[0, -1.7, -5.6], [-1.65, -1.75, 0.4], [1.65, -1.75, 0.4]], stroke: 0.28 },
+};
+
+const f35: JetData = {
+  id: 'f35', kind: 'jet', name: 'F-35A', designation: 'Lightning II', role: 'Strike fighter',
+  blurb: 'Heavy and steady, with the most fuel and a big single engine. Carries the most ordnance.',
+  mass: { empty: 13300, maxTakeoff: 31800, crew: 100, payloadStd: 2200 },
+  fuel: { capacity: 8300, burnRated: 5600, idleFraction: 0.12 },
+  body: { length: 15.7, width: 10.7, height: 4.4 },
+  damage: { fragility: 1.0, hardLanding: 4.5, crash: 9 },
+  wing: { area: 42.7, span: 10.7, clAlpha: 3.5, cl0: 0.05, clMax: 1.5, alphaStall: 28, aoaLimit: 50, cd0: 0.023, k: 0.12, gearDrag: 0.017, brakeDrag: 0.06 },
+  engine: { count: 1, dryKN: 125, abKN: 191, spool: 3 },
+  handling: { pitchRate: 24, rollRate: 220, yawRate: 14, gLimit: 9, controlSpeed: 60, vectoring: false, rotateKmh: 290 },
+  perf: { topSpeedKmh: 1930, ceiling: 15000 },
+  gear: { points: [[0, -1.6, -4.6], [-1.45, -1.65, 0.6], [1.45, -1.65, 0.6]], stroke: 0.26 },
+};
+
+// ---- Ground vehicles ------------------------------------------------------------------
+
+const mbt: GroundData = {
+  id: 'mbt', kind: 'ground', class: 'mbt', tracked: true, name: 'M1A2', designation: 'Abrams', role: 'Main battle tank',
+  blurb: 'A 120 mm gun and the thickest armour on the field. Turbine fast for its weight; turn the hull to face the threat.',
+  mass: { empty: 62000, maxTakeoff: 63000, crew: 360, payloadStd: 0 },
+  fuel: { capacity: 1500, burnRated: 380, idleFraction: 0.25 },
+  body: { length: 7.9, width: 3.66, height: 2.44 },
+  damage: { fragility: 0.5, hardLanding: 7, crash: 25 },
+  engine: { powerKW: 1120 },
+  perf: { topSpeedKmh: 67, reverseKmh: 30, turn: 32 },
+  running: { z: [-2.6, -1.55, -0.5, 0.55, 1.6, 2.65], track: 2.9, y: -0.55, radius: 0.38, stroke: 0.34 },
+  turret: { y: 0.75, z: 0.2, traverse: 40, elevate: 25, elevMin: -9, elevMax: 20, gunY: 0.32, barrel: 5.3 },
+  armor: { front: 650, side: 75, rear: 40, top: 30 },
+};
+
+const ifv: GroundData = {
+  id: 'ifv', kind: 'ground', class: 'ifv', tracked: true, name: 'M2A3', designation: 'Bradley', role: 'Infantry fighting vehicle',
+  blurb: 'A rapid 25 mm cannon for anything light and a TOW launcher for tanks. Quick, but thin-skinned.',
+  mass: { empty: 30000, maxTakeoff: 31000, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 750, burnRated: 160, idleFraction: 0.25 },
+  body: { length: 6.55, width: 3.6, height: 2.98 },
+  damage: { fragility: 0.62, hardLanding: 7, crash: 22 },
+  engine: { powerKW: 450 },
+  perf: { topSpeedKmh: 61, reverseKmh: 25, turn: 38 },
+  running: { z: [-2.2, -1.3, -0.4, 0.5, 1.4, 2.25], track: 2.8, y: -0.6, radius: 0.33, stroke: 0.3 },
+  turret: { y: 0.95, z: 0.4, traverse: 45, elevate: 40, elevMin: -9, elevMax: 59, gunY: 0.22, barrel: 2.6 },
+  armor: { front: 60, side: 30, rear: 25, top: 15 },
+};
+
+const spaa: GroundData = {
+  id: 'spaa', kind: 'ground', class: 'spaa', tracked: false, name: 'AA truck', designation: 'Twin 35 mm', role: 'Anti-aircraft gun truck',
+  blurb: 'Radar-laid twin 35 mm cannon on a 6×6 truck. Shreds aircraft and light vehicles; keep it away from tanks.',
+  mass: { empty: 24000, maxTakeoff: 25000, crew: 240, payloadStd: 0 },
+  fuel: { capacity: 400, burnRated: 90, idleFraction: 0.25 },
+  body: { length: 8.4, width: 2.55, height: 3.4 },
+  damage: { fragility: 0.8, hardLanding: 6, crash: 20 },
+  engine: { powerKW: 330 },
+  perf: { topSpeedKmh: 90, reverseKmh: 20, turn: 32 },
+  running: { z: [-2.6, 1.0, 2.5], track: 2.15, y: -0.85, radius: 0.55, stroke: 0.28 },
+  turret: { y: 1.0, z: 0.6, traverse: 90, elevate: 55, elevMin: -5, elevMax: 85, gunY: 0.5, barrel: 3.1 },
+  armor: { front: 15, side: 10, rear: 8, top: 6 },
+};
+
+const samTruck: GroundData = {
+  id: 'samtruck', kind: 'ground', class: 'sam', tracked: false, name: 'SAM truck', designation: 'Radar SAM', role: 'Missile air defence',
+  blurb: 'Eight radar-guided missiles with an 8 km reach. Lock an aircraft, fire, and keep the radar on it.',
+  mass: { empty: 20000, maxTakeoff: 21000, crew: 240, payloadStd: 0 },
+  fuel: { capacity: 400, burnRated: 85, idleFraction: 0.25 },
+  body: { length: 8.0, width: 2.55, height: 3.3 },
+  damage: { fragility: 0.95, hardLanding: 6, crash: 20 },
+  engine: { powerKW: 300 },
+  perf: { topSpeedKmh: 90, reverseKmh: 20, turn: 32 },
+  running: { z: [-2.5, 0.9, 2.4], track: 2.15, y: -0.85, radius: 0.55, stroke: 0.28 },
+  turret: { y: 1.0, z: 1.0, traverse: 70, elevate: 40, elevMin: 0, elevMax: 80, gunY: 0.6, barrel: 1.6 },
+  armor: { front: 10, side: 8, rear: 6, top: 5 },
+};
+
+const humvee: GroundData = {
+  id: 'humvee', kind: 'ground', class: 'light', tracked: false, name: 'HMMWV', designation: 'M2 .50 cal', role: 'Light utility vehicle',
+  blurb: 'Fast and nimble with a .50 cal on the roof ring. Scouts, flanks and runs; almost anything stops it.',
+  mass: { empty: 3500, maxTakeoff: 4600, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 80, burnRated: 30, idleFraction: 0.2 },
+  body: { length: 4.57, width: 2.16, height: 1.83 },
+  damage: { fragility: 1.6, hardLanding: 5, crash: 17 },
+  engine: { powerKW: 140 },
+  perf: { topSpeedKmh: 113, reverseKmh: 25, turn: 34 },
+  running: { z: [-1.55, 1.75], track: 1.82, y: -0.45, radius: 0.46, stroke: 0.25 },
+  turret: { y: 0.95, z: 0.3, traverse: 90, elevate: 60, elevMin: -12, elevMax: 50, gunY: 0.45, barrel: 1.6 },
+  armor: { front: 8, side: 6, rear: 5, top: 4 },
+};
+
+export const JETS: Record<string, JetData> = { f16, f22, f35 };
+export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, humvee };
+
+export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND };
+export const JET_ORDER = ['f16', 'f22', 'f35'];
+export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'humvee'];
+export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER];
+
+/** Menu groups. */
+export const VEHICLE_GROUPS: { kind: VehicleKind; label: string; ids: string[] }[] = [
+  { kind: 'heli', label: 'Helicopters', ids: [...AIRCRAFT_ORDER] },
+  { kind: 'jet', label: 'Jets', ids: JET_ORDER },
+  { kind: 'ground', label: 'Ground', ids: GROUND_ORDER },
+];

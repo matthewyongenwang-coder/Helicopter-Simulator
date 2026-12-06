@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { GROUND, JETS } from '../../src/data/vehicles';
+import { FlatEnvironment } from '../../src/sim/environment';
+import type { GroundVehicle } from '../../src/sim/ground';
+import type { Jet } from '../../src/sim/jet';
+import { RAD } from '../../src/sim/math';
+import { Simulation } from '../../src/sim/simulation';
+
+const kmh = (v: number) => v * 3.6;
+
+describe('ground vehicles', () => {
+  for (const id of Object.keys(GROUND)) {
+    it(`${id}: settles on its wheels, drives to about its top speed and turns`, () => {
+      const env = new FlatEnvironment();
+      const sim = new Simulation(GROUND[id], env, { x: 0, y: 0, z: 0, heading: 0 });
+      const v = sim.body as GroundVehicle;
+      sim.run(2);
+      expect(v.tel.onGround).toBe(true);
+      expect(Math.abs(v.att.pitch * RAD)).toBeLessThan(3);
+      const rest = v.pos.y;
+      sim.keyDown('KeyW');
+      sim.run(40);
+      const top = GROUND[id].perf.topSpeedKmh;
+      expect(kmh(v.vel.len())).toBeGreaterThan(top * 0.75);
+      expect(kmh(v.vel.len())).toBeLessThan(top * 1.1);
+      expect(Math.abs(v.pos.y - rest)).toBeLessThan(0.3);
+      // Steer right: the heading swings clockwise.
+      const h0 = v.att.heading;
+      sim.keyDown('KeyD');
+      sim.run(3);
+      sim.keyUp('KeyD');
+      sim.keyUp('KeyW');
+      const dh = ((v.att.heading - h0) * RAD + 540) % 360 - 180;
+      expect(dh).toBeGreaterThan(15);
+      expect(Math.abs(v.att.roll * RAD)).toBeLessThan(25);
+      sim.keyDown('Space');
+      sim.run(10);
+      expect(v.vel.len()).toBeLessThan(1);
+    });
+  }
+
+  it('a tank pivots on the spot', () => {
+    const sim = new Simulation(GROUND.mbt, new FlatEnvironment(), { x: 0, y: 0, z: 0, heading: 0 });
+    const v = sim.body as GroundVehicle;
+    sim.run(1);
+    sim.keyDown('KeyA');
+    sim.run(4);
+    expect(Math.hypot(v.pos.x, v.pos.z)).toBeLessThan(2);
+    expect(Math.abs(((v.att.heading * RAD + 540) % 360) - 180)).toBeGreaterThan(30);
+  });
+
+  it('the turret follows the aim at its traverse rate', () => {
+    const sim = new Simulation(GROUND.mbt, new FlatEnvironment(), { x: 0, y: 0, z: 0, heading: 0 });
+    const v = sim.body as GroundVehicle;
+    sim.run(1);
+    v.aimDir = new (v.pos.constructor as any)(1, 0, 0); // due east, 90° right
+    sim.run(1);
+    expect(v.turretYaw * RAD).toBeGreaterThan(30);
+    expect(v.turretYaw * RAD).toBeLessThan(50);
+    sim.run(3);
+    expect(Math.abs(v.turretYaw * RAD - 90)).toBeLessThan(2);
+  });
+});
+
+describe('jets', () => {
+  for (const id of Object.keys(JETS)) {
+    it(`${id}: holds its line hands off, climbs on the stick, goes faster in afterburner`, () => {
+      const env = new FlatEnvironment();
+      const sim = new Simulation(JETS[id], env, { x: 0, y: 3000, z: 0, heading: 0, airborne: true, speed: 230 });
+      const j = sim.body as Jet;
+      sim.run(5);
+      expect(j.destroyed).toBe(false);
+      expect(Math.abs(j.pos.y - 3000)).toBeLessThan(250);
+      const y0 = j.pos.y;
+      sim.keyDown('KeyS');
+      sim.run(2);
+      sim.keyUp('KeyS');
+      sim.run(3);
+      expect(j.pos.y).toBeGreaterThan(y0 + 100);
+      expect(j.tel.gLoad).toBeLessThan(JETS[id].handling.gLimit + 1.5);
+      // Level out and light the afterburner.
+      sim.keyDown('KeyW');
+      sim.run(4, (s) => {
+        if (j.att.pitch * RAD < 1) s.keyUp('KeyW');
+      });
+      sim.keyUp('KeyW');
+      sim.keyDown('Space');
+      sim.run(20);
+      expect(j.afterburner).toBe(true);
+      expect(j.tel.airspeed).toBeGreaterThan(260);
+    });
+
+    it(`${id}: takes off from a runway`, () => {
+      const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 0, z: 0, heading: 0 });
+      const j = sim.body as Jet;
+      sim.run(1);
+      expect(j.tel.onGround).toBe(true);
+      sim.keyDown('KeyB'); // release the parking brake
+      sim.keyUp('KeyB');
+      sim.keyDown('Space');
+      let rotated = false;
+      sim.run(60, (s) => {
+        if (!rotated && j.tel.airspeed * 3.6 > JETS[id].handling.rotateKmh) {
+          rotated = true;
+          s.keyDown('KeyS');
+        }
+        if (rotated && j.att.pitch * 57.3 > 12) s.keyUp('KeyS');
+      });
+      expect(j.destroyed).toBe(false);
+      expect(j.pos.y).toBeGreaterThan(150);
+    });
+  }
+});

@@ -27,6 +27,38 @@ export interface GunSpec {
   pitchMax: number;
   /** Every n-th round is a tracer. */
   tracerEvery: number;
+  /** Armour a round goes through, mm (default: small arms, 12). */
+  pen?: number;
+  /** Mounted in a ground vehicle's turret: fires along its barrel (or coaxial with it). */
+  onTurret?: boolean;
+}
+
+/** A tank's main gun: one shell type at a time, a reload between shots. */
+export interface ShellSpec {
+  name: string;
+  /** Short label for the HUD. */
+  short: string;
+  ammo: number;
+  speed: number;
+  damage: number;
+  pen: number;
+  /** Blast radius (high explosive), m; 0 for a solid penetrator. */
+  splash: number;
+}
+
+export interface CannonSpec {
+  name: string;
+  reload: number;
+  shells: ShellSpec[];
+  spread: number;
+}
+
+/** Free-fall bombs. */
+export interface BombSpec {
+  name: string;
+  count: number;
+  damage: number;
+  radius: number;
 }
 
 export interface MissileSpec {
@@ -48,11 +80,20 @@ export interface MissileSpec {
   lockTime: number;
   lockRange: number;
   lockCone: number;
+  /**
+   * How it finds its target: 'lock' (the default) locks what is under the sight, ground or air;
+   * 'air' locks only aircraft (heat-seeking or radar air-to-air, and surface-to-air);
+   * 'saclos' flies down the sight line for as long as the gunner holds it on the target.
+   */
+  guidance?: 'lock' | 'air' | 'saclos';
+  pen?: number;
 }
 
 export interface Loadout {
   gun?: GunSpec;
   missile?: MissileSpec;
+  cannon?: CannonSpec;
+  bombs?: BombSpec;
   /** Flare cartridges carried, and how many one press of the dispenser fires. */
   flares: number;
   salvo: number;
@@ -62,6 +103,7 @@ export interface Loadout {
 
 const hellfire = (rails: V3[]): MissileSpec => ({
   name: 'Missile',
+  pen: 800,
   rails,
   speed: 420,
   accel: 260,
@@ -126,6 +168,84 @@ export const LOADOUTS: Record<string, Loadout> = {
   },
 };
 
+const aam = (rails: V3[], range: number): MissileSpec => ({
+  name: 'Air-to-air missile', rails, speed: 900, accel: 520, burn: 3, turn: 420, life: 18, damage: 700, radius: 14,
+  reload: 0.6, lockTime: 1.1, lockRange: range, lockCone: 14, guidance: 'air', pen: 30,
+});
+const jetGun = (name: string, rate: number, ammo: number, damage: number, mz: V3): GunSpec => ({
+  name, rate, ammo, speed: 1050, damage, splash: 1.2, spread: 0.0022, muzzles: [mz],
+  yawLimit: 1.2, pitchMin: -1.2, pitchMax: 1.2, tracerEvery: 4, pen: 40,
+});
+const mk82 = (count: number): BombSpec => ({ name: 'Mk 82 bombs', count, damage: 2600, radius: 34 });
+
+Object.assign(LOADOUTS, {
+  f16: {
+    gun: jetGun('20 mm M61', 100, 510, 14, [-0.7, 0.4, -4.6]),
+    missile: aam([[-5, -0.22, -0.4], [5, -0.22, -0.4], [-3.9, -0.22, -0.7], [3.9, -0.22, -0.7]], 6000),
+    bombs: mk82(2),
+    flares: 60, salvo: 6, dispensers: [[-0.8, -0.4, 4], [0.8, -0.4, 4]],
+  },
+  f22: {
+    gun: jetGun('20 mm M61', 100, 480, 14, [1.1, 0.5, -3.2]),
+    missile: aam([[-6.8, -0.22, -0.4], [6.8, -0.22, -0.4], [-5.7, -0.22, -0.7], [5.7, -0.22, -0.7], [-4.6, -0.22, -1], [4.6, -0.22, -1]], 12000),
+    bombs: mk82(2),
+    flares: 60, salvo: 6, dispensers: [[-1, -0.4, 5], [1, -0.4, 5]],
+  },
+  f35: {
+    gun: jetGun('25 mm GAU-22', 55, 180, 22, [-0.8, 0.5, -3.2]),
+    missile: aam([[-5.3, -0.22, -0.4], [5.3, -0.22, -0.4], [-4.2, -0.22, -0.7], [4.2, -0.22, -0.7]], 9000),
+    bombs: mk82(4),
+    flares: 60, salvo: 6, dispensers: [[-0.9, -0.4, 4.5], [0.9, -0.4, 4.5]],
+  },
+  mbt: {
+    cannon: {
+      name: '120 mm gun', reload: 6.5, spread: 0.0006,
+      shells: [
+        { name: 'APFSDS', short: 'AP', ammo: 26, speed: 1650, damage: 950, pen: 620, splash: 0 },
+        { name: 'HEAT-MP', short: 'HE', ammo: 14, speed: 1140, damage: 650, pen: 480, splash: 8 },
+      ],
+    },
+    gun: {
+      name: '7.62 mm coax', rate: 14, ammo: 2400, speed: 850, damage: 4, splash: 0, spread: 0.003,
+      muzzles: [[0.45, 0, -2]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 4, pen: 8, onTurret: true,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
+  ifv: {
+    gun: {
+      name: '25 mm M242', rate: 3.4, ammo: 900, speed: 1100, damage: 26, splash: 1.5, spread: 0.0015,
+      muzzles: [[0, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 2, pen: 65, onTurret: true,
+    },
+    missile: {
+      name: 'TOW', rails: [[-1.7, 1.4, 0.3], [-1.7, 1.8, 0.3]], speed: 300, accel: 300, burn: 1.5, turn: 160, life: 16,
+      damage: 1100, radius: 7, reload: 9, lockTime: 0.1, lockRange: 3750, lockCone: 4, guidance: 'saclos', pen: 850,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
+  spaa: {
+    gun: {
+      name: 'Twin 35 mm', rate: 18, ammo: 680, speed: 1175, damage: 20, splash: 4, spread: 0.0018,
+      muzzles: [[-1.25, 0, 0], [1.25, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 2, pen: 70, onTurret: true,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
+  samtruck: {
+    missile: {
+      name: 'Radar SAM', rails: Array.from({ length: 8 }, (_, i): V3 => [i % 2 ? 1.05 : -1.05, 2.2, -1]),
+      speed: 1000, accel: 650, burn: 2.6, turn: 520, life: 14, damage: 750, radius: 16, reload: 1.2,
+      lockTime: 1.4, lockRange: 9000, lockCone: 10, guidance: 'air', pen: 30,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
+  humvee: {
+    gun: {
+      name: '.50 cal M2', rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,
+      muzzles: [[0, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 3, pen: 25, onTurret: true,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
+} satisfies Record<string, Loadout>);
+
 /** 24 rails: a 3 × 2 pack under each of four pylons, fired outside-in and left-right in turn. */
 function gunshipRails(): V3[] {
   const rails: V3[] = [];
@@ -180,6 +300,10 @@ export const PVP = {
    * so a couple of seconds on target brings an aircraft down. Guns are the main PvP weapon.
    */
   gunScale: 0.004,
+  /** Tank shells and bombs: hit points to airframe (or hull) fraction. */
+  shellScale: 0.0012,
+  /** Anti-tank missiles (penetration 500 mm or more) hit this much harder. */
+  heavyMissile: 2.6,
   /** Chance a gun hit takes out the tail rotor. */
   gunCrit: 0.05,
   /**
@@ -195,7 +319,7 @@ export const PVP = {
   /** Hits are summed and sent this often, s. */
   hitBatch: 0.1,
   /** The largest single hit message a game accepts. */
-  maxHit: 0.5,
+  maxHit: 1.2,
   /** A hit counts toward a kill for this long, s. */
   killCredit: 15,
   /** Closing speed above which touching another aircraft wrecks you, m/s; any contact with a turning rotor does too. */

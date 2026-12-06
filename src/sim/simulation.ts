@@ -1,4 +1,7 @@
-import type { AircraftData } from '../data/aircraft';
+import { isGround, isJet, type VehicleSpec } from '../data/vehicles';
+import type { Body } from './body';
+import { GroundVehicle } from './ground';
+import { Jet } from './jet';
 import type { Action } from '../data/controls';
 import { TUNING } from '../data/tuning';
 import { ActionState, type Bindings } from './controls';
@@ -20,7 +23,8 @@ export interface KeyEvent {
  * The game feeds it real key events and frame times; tests feed it scripts.
  */
 export class Simulation {
-  readonly heli: Helicopter;
+  /** The vehicle being simulated. */
+  readonly body: Body;
   readonly actions: ActionState;
   readonly input: ControlInput = neutralInput();
   time = 0;
@@ -30,10 +34,15 @@ export class Simulation {
   /** One-shot game actions (camera, pause…) collected for the shell. */
   private gameActions: Action[] = [];
 
-  constructor(data: AircraftData, env: Environment, spawn: SpawnOptions, bindings?: Bindings, seed = 1) {
-    this.heli = new Helicopter(deriveAircraft(data), env, seed);
-    this.heli.spawn(spawn);
+  constructor(data: VehicleSpec, env: Environment, spawn: SpawnOptions, bindings?: Bindings, seed = 1) {
+    this.body = isJet(data) ? new Jet(data, env) : isGround(data) ? new GroundVehicle(data, env) : new Helicopter(deriveAircraft(data), env, seed);
+    this.body.spawn(spawn);
     this.actions = new ActionState(bindings);
+  }
+
+  /** The helicopter, for helicopter-only code and the flight-model tests. */
+  get heli(): Helicopter {
+    return this.body as Helicopter;
   }
 
   keyDown(code: string): boolean {
@@ -54,14 +63,16 @@ export class Simulation {
   tick(): void {
     const input = this.input;
     this.actions.readAxes(input);
-    input.engineToggle = input.autohoverToggle = input.brakeToggle = false;
+    input.engineToggle = input.autohoverToggle = input.brakeToggle = input.gearToggle = false;
     for (const a of this.actions.takePressed()) {
       if (a === 'engineToggle') input.engineToggle = true;
       else if (a === 'autohoverToggle') input.autohoverToggle = true;
       else if (a === 'wheelBrake') input.brakeToggle = true;
+      else if (a === 'gearToggle') input.gearToggle = true;
       else this.gameActions.push(a);
     }
-    this.heli.step(FIXED_DT, input);
+    input.airbrake = this.actions.isHeld('airbrake');
+    this.body.step(FIXED_DT, input);
     this.time += FIXED_DT;
   }
 

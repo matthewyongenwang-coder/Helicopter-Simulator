@@ -47,7 +47,7 @@ export interface HeliModel {
  * superellipse, so one parameter takes the shape from round to slab-sided.
  * Vertex colours take the accent colour inside the optional band.
  */
-function loft(stations: Station[], paint: THREE.Color, accent: THREE.Color, band: [number, number] | undefined, segs = 18): THREE.BufferGeometry {
+export function loft(stations: Station[], paint: THREE.Color, accent: THREE.Color, band: [number, number] | undefined, segs = 18): THREE.BufferGeometry {
   // Close both ends with a point.
   const first = stations[0], last = stations[stations.length - 1];
   const all: Station[] = [[first[0] - first[1] * 0.6, 0.001, 0.001, first[3], 2], ...stations, [last[0] + last[1] * 0.6, 0.001, 0.001, last[3], 2]];

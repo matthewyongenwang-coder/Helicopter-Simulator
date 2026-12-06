@@ -1,5 +1,6 @@
 import { TUNING } from '../data/tuning';
 import { Autohover } from './autohover';
+import type { Body, SpawnOptions } from './body';
 import { attitudeOf, clamp, G, lagAlpha, mulberry32, Quat, smoothstep, Vec3, type Attitude } from './math';
 import { rotorAero, type RotorOut } from './rotor';
 import {
@@ -65,20 +66,12 @@ export interface FlightState {
   tailEffect: number;
 }
 
-export interface SpawnOptions {
-  x: number;
-  y: number; // surface height, or altitude when airborne
-  z: number;
-  heading?: number; // rad
-  airborne?: boolean;
-  speed?: number; // m/s forward when airborne
-  fuelFraction?: number;
-  payload?: number; // kg, defaults to the standard load
-}
+export type { SpawnOptions } from './body';
 
 const UP = new Vec3(0, 1, 0), FWD = new Vec3(0, 0, -1), RIGHT = new Vec3(1, 0, 0);
 
-export class Helicopter {
+export class Helicopter implements Body {
+  readonly kind = 'heli' as const;
   readonly ac: Aircraft;
   env: Environment;
 
@@ -177,6 +170,14 @@ export class Helicopter {
       vibration: 0, fuel: this.fuel, fuelFraction: 1, fuelFlow: 0, health: 1, warnings: 0,
       surfaceKind: SurfaceKind.Terrain, lastImpact: 0, impactCount: 0,
     };
+  }
+
+  get fuelCapacity(): number {
+    return this.ac.data.fuel.capacity;
+  }
+
+  get restHeight(): number {
+    return this.ac.restHeight;
   }
 
   mass(): number {

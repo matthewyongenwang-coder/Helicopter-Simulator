@@ -1,5 +1,5 @@
 import { SUPPLY } from '../data/weapons';
-import type { Helicopter } from '../sim/helicopter';
+import type { Body } from '../sim/body';
 import { suppliesNear, type SupplySite } from '../world/supply';
 import type { World } from '../world/world';
 import type { Combat } from './combat';
@@ -77,7 +77,7 @@ export class Resupply {
     return out;
   }
 
-  update(dt: number, heli: Helicopter, combat: Combat): void {
+  update(dt: number, heli: Body, combat: Combat): void {
     const x = heli.pos.x, z = heli.pos.z, S = this.status;
     // Re-list the sites now and then; generating cells is not free.
     this.refreshTimer -= dt;
@@ -122,7 +122,7 @@ export class Resupply {
       S.repairing = true;
     }
     if (heli.fuel < heli.fuelLimit() - 0.01) {
-      heli.refuel((heli.ac.data.fuel.capacity / SUPPLY.refuelTime) * dt);
+      heli.refuel((heli.fuelCapacity / SUPPLY.refuelTime) * dt);
       S.refuelling = true;
     }
     if (!combat.fullyArmed) {
@@ -147,9 +147,9 @@ export class Resupply {
   }
 
   /** Fractions still to fill: airframe, fuel, gun, missiles, flares. */
-  private missing(heli: Helicopter, combat: Combat): number[] {
+  private missing(heli: Body, combat: Combat): number[] {
     const L = combat.loadout;
-    const gunMax = L.gun?.ammo ?? 0, railMax = L.missile?.rails.length ?? 0, cap = heli.ac.data.fuel.capacity;
+    const gunMax = L.gun?.ammo ?? 0, railMax = L.missile?.rails.length ?? 0, cap = heli.fuelCapacity;
     const fuel = heli.fuelLimit() - heli.fuel;
     return [
       Math.max(0, 1 - heli.health),

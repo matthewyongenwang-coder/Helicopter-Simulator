@@ -10,7 +10,9 @@ export type FlightAction =
   | 'rollRight'
   | 'yawLeft'
   | 'yawRight'
-  | 'wheelBrake';
+  | 'wheelBrake'
+  | 'gearToggle'
+  | 'airbrake';
 
 export type GameAction =
   | 'cameraNext'
@@ -23,7 +25,10 @@ export type GameAction =
   | 'pause'
   | 'fireGun'
   | 'fireMissile'
-  | 'flares';
+  | 'flares'
+  | 'dropBomb'
+  | 'switchAmmo'
+  | 'zoom';
 
 export type Action = FlightAction | GameAction;
 
@@ -40,6 +45,8 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   yawLeft: ['KeyQ'],
   yawRight: ['KeyE'],
   wheelBrake: ['KeyB'],
+  gearToggle: ['KeyU'],
+  airbrake: ['KeyZ'],
   cameraNext: ['KeyC'],
   freeLook: ['KeyV'],
   toggleControls: ['KeyH', 'F1'],
@@ -51,6 +58,9 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   fireGun: ['KeyF'],
   fireMissile: ['KeyG'],
   flares: ['KeyK'],
+  dropBomb: ['KeyY'],
+  switchAmmo: ['KeyT'],
+  zoom: ['KeyO'],
 };
 
 export const ACTION_LABELS: Record<Action, string> = {
@@ -64,7 +74,9 @@ export const ACTION_LABELS: Record<Action, string> = {
   rollRight: 'Roll right',
   yawLeft: 'Yaw left',
   yawRight: 'Yaw right',
-  wheelBrake: 'Wheel brake',
+  wheelBrake: 'Wheel brake / parking brake',
+  gearToggle: 'Landing gear (jets)',
+  airbrake: 'Airbrake (jets, hold)',
   cameraNext: 'Next camera',
   freeLook: 'Centre view',
   toggleControls: 'Controls overlay',
@@ -76,6 +88,9 @@ export const ACTION_LABELS: Record<Action, string> = {
   fireGun: 'Fire gun (or left click)',
   fireMissile: 'Fire missile (or right click)',
   flares: 'Release flares',
+  dropBomb: 'Drop bomb (jets)',
+  switchAmmo: 'Switch shell type (tanks)',
+  zoom: 'Gunner sight zoom',
 };
 
 /** Actions that fire once per key press instead of being held. */

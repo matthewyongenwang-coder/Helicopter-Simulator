@@ -1,0 +1,281 @@
+import type { JetData } from '../data/vehicles';
+import type { SpawnOptions } from './body';
+import { clamp, DEG, G, smoothstep, Vec3 } from './math';
+import { RigidBody } from './rigid';
+import { SurfaceKind, type ControlInput, type Environment } from './types';
+
+/**
+ * A fly-by-wire fighter. Lift comes from the wing's angle of attack (linear up
+ * to the stall, falling away past it), drag from a parabolic polar plus a
+ * transonic rise, thrust from the engines with afterburner past the detent.
+ * The stick does not move control surfaces directly: like the real jets' flight
+ * computers it commands a pitch and roll rate, held within the g limit and the
+ * angle-of-attack limiter, and authority fades at low airspeed (not with
+ * thrust vectoring). Hands off, the jet holds its attitude.
+ *
+ * Controls: W/S pitch (nose down/up), A/D roll, Q/E rudder, Space/Shift throttle
+ * (afterburner past 95 %), U gear, Z airbrake (wheel brakes on the ground), B parking brake.
+ */
+export class Jet extends RigidBody {
+  readonly kind = 'jet' as const;
+  /** Throttle lever 0–1 and engine spool 0–1. */
+  throttle = 0;
+  spool = 0;
+  gearDown = true;
+  /** Gear travel 0 (up) – 1 (down). */
+  gearPos = 1;
+  airbrakeOut = 0;
+  /** Angle of attack and sideslip, rad; Mach number. */
+  alpha = 0;
+  beta = 0;
+  mach = 0;
+  afterburner = false;
+  /** Gear leg compression per wheel, m. */
+  readonly gearCompression: number[];
+  private readonly k: number;
+  private readonly c: number;
+  private readonly rest: number;
+  private readonly wind = new Vec3();
+  private readonly va = new Vec3();
+  private readonly vb = new Vec3();
+  private readonly v = new Vec3();
+  private readonly r = new Vec3();
+  private readonly ld = new Vec3();
+  private startClock = 0;
+
+  constructor(readonly data: JetData, env: Environment) {
+    super(env, data.fuel.capacity, data.mass.empty + data.mass.crew + data.mass.payloadStd);
+    const d = data, m = this.mass();
+    const n = d.gear.points.length;
+    this.k = (m * G) / (n * d.gear.stroke * 0.5);
+    this.c = 2 * 0.5 * Math.sqrt(this.k * (m / n));
+    this.gearCompression = d.gear.points.map(() => 0);
+    this.rest = -Math.min(...d.gear.points.map((p) => p[1])) - d.gear.stroke * 0.5;
+    // Mass sits in the fuselage: smaller radii of gyration than a uniform box.
+    this.boxInertia(m, d.body.length, d.body.width, d.body.height * 0.6, 0.6);
+    const L = d.body.length, span = d.wing.span;
+    this.hull = [
+      { x: 0, y: -0.6, z: -L * 0.42, r: 0.45 },
+      { x: 0, y: -0.7, z: -L * 0.1, r: 0.6 },
+      { x: 0, y: -0.2, z: L * 0.3, r: 0.45 },
+      { x: 0, y: 0.5, z: L * 0.42, r: 0.4 },
+      { x: -span * 0.47, y: -0.2, z: L * 0.12, r: 0.3 },
+      { x: span * 0.47, y: -0.2, z: L * 0.12, r: 0.3 },
+      { x: 0, y: 1.6, z: L * 0.4, r: 0.4 },
+    ];
+  }
+
+  get fuelCapacity(): number {
+    return this.data.fuel.capacity;
+  }
+
+  get restHeight(): number {
+    return this.rest;
+  }
+
+  mass(): number {
+    const d = this.data;
+    return d.mass.empty + d.mass.crew + d.mass.payloadStd + this.fuel;
+  }
+
+  override spawn(o: SpawnOptions): void {
+    super.spawn(o);
+    this.airbrakeOut = 0;
+    if (o.airborne) {
+      this.pos.set(o.x, o.y, o.z);
+      this.gearDown = false;
+      this.gearPos = 0;
+      this.engine = 'running';
+      this.spool = this.throttle = 0.85;
+      this.brake = false;
+      const sp = o.speed ?? 220;
+      this.q.rotate(this.t1.set(0, 0, -sp), this.vel);
+    } else {
+      this.gearDown = true;
+      this.gearPos = 1;
+      this.engine = 'off';
+      this.spool = this.throttle = 0;
+      this.brake = true;
+    }
+    this.gearCompression.fill(this.data.gear.stroke * 0.5);
+    this.refreshAttitude();
+  }
+
+  protected forces(dt: number, input: ControlInput): void {
+    const d = this.data, w = d.wing, h = d.handling;
+    const m = this.mass();
+    if (input.brakeToggle) this.brake = !this.brake;
+    if (input.gearToggle && !this.destroyed && !(this.tel.onGround && this.gearDown)) this.gearDown = !this.gearDown;
+    this.gearPos = clamp(this.gearPos + (this.gearDown ? dt : -dt) / 4, 0, 1);
+    this.airbrakeOut = clamp(this.airbrakeOut + (input.airbrake ? dt : -dt) * 1.5, 0, 1);
+
+    // Engine: J starts it, or advancing the throttle does; a few seconds to light and spool.
+    if (input.engineToggle) {
+      if (this.engine === 'running' || this.engine === 'starting') this.engine = 'off';
+      else if (this.fuel > 0 && !this.destroyed) {
+        this.engine = 'starting';
+        this.startClock = 0;
+      }
+    }
+    if (this.engine === 'off' && input.collective > 0 && this.fuel > 0 && !this.destroyed) {
+      this.engine = 'starting';
+      this.startClock = 0;
+    }
+    if (this.engine === 'starting') {
+      this.startClock += dt;
+      if (this.startClock > 3.5) this.engine = 'running';
+    }
+    const running = this.engine === 'running' && !this.destroyed;
+    this.throttle = clamp(this.throttle + input.collective * dt * 0.55, 0, 1);
+    const target = running ? Math.max(0.12, this.throttle) : this.engine === 'starting' ? 0.12 * (this.startClock / 3.5) : 0;
+    this.spool += (target - this.spool) * Math.min(1, dt / (target > this.spool ? d.engine.spool : d.engine.spool * 0.6));
+    this.afterburner = running && this.throttle > 0.95 && this.spool > 0.9;
+    this.rotorN = this.spool;
+
+    // Air data.
+    this.env.wind(this.pos.x, this.pos.y, this.pos.z, this.time, this.wind);
+    const va = this.va.copy(this.vel).sub(this.wind);
+    const V = va.len();
+    const rho = this.env.density(this.pos.y);
+    const qd = 0.5 * rho * V * V;
+    const vb = this.q.rotateInv(va, this.vb);
+    this.alpha = V > 1 ? Math.atan2(-vb.y, -vb.z) : 0;
+    this.beta = V > 1 ? Math.asin(clamp(vb.x / V, -1, 1)) : 0;
+    const sound = 340 - 0.004 * Math.max(0, this.pos.y);
+    this.mach = V / sound;
+
+    // Lift: linear to the stall, then falling away.
+    const a = this.alpha, aDeg = Math.abs(a) / DEG;
+    let cl = w.cl0 + w.clAlpha * a;
+    const stall = smoothstep(w.alphaStall - 2, w.alphaStall + 14, aDeg);
+    cl = clamp(cl, -w.clMax, w.clMax) * (1 - 0.55 * stall);
+    // Past 90° (flying backwards) there is no useful lift.
+    if (aDeg > 80) cl *= Math.max(0, 1 - (aDeg - 80) / 10);
+    const lift = qd * w.area * cl;
+    const wave = 0.028 * smoothstep(0.82, 1.05, this.mach) - 0.01 * smoothstep(1.2, 1.8, this.mach);
+    const cd = w.cd0 + w.k * cl * cl + wave + w.gearDrag * this.gearPos + w.brakeDrag * this.airbrakeOut + 0.9 * Math.sin(Math.min(Math.PI / 2, Math.abs(a))) ** 2;
+    const drag = qd * w.area * cd;
+    if (V > 1) {
+      const vx = va.x / V, vy = va.y / V, vz = va.z / V;
+      // Lift is square to the airflow, in the plane of the body's up axis.
+      const ld = this.ld.cross(this.right, this.t1.set(vx, vy, vz));
+      const ll = ld.len();
+      if (ll > 1e-6) this.F.addScaled(ld, lift / ll);
+      this.F.addScaled(this.t1, -drag);
+      // Side force from sideslip.
+      this.F.addScaled(this.right, -qd * w.area * 0.35 * this.beta);
+    }
+    // Thrust, thinning with altitude.
+    const lapse = Math.pow(rho / 1.225, 0.75) * (1 + 0.25 * Math.min(1.2, this.mach));
+    const T = running || this.engine === 'starting' ? (this.afterburner ? d.engine.abKN : d.engine.dryKN * this.spool) * 1000 * lapse : 0;
+    this.F.addScaled(this.fwd, T);
+
+    // Flight control system: rate commands, held inside the g and alpha limits.
+    const auth = h.vectoring ? clamp(0.55 + V / (h.controlSpeed * 2), 0.55, 1) : clamp((V - 15) / h.controlSpeed, 0.04, 1);
+    const air = !this.tel.onGround || V > 40;
+    let qc = -input.pitch * h.pitchRate * DEG;
+    const gMax = (h.gLimit * G) / Math.max(V, 30);
+    qc = clamp(qc, -gMax * 0.5, gMax);
+    // The limiter eases the pull off as alpha nears its limit.
+    const lim = w.aoaLimit * DEG;
+    if (qc > 0) qc *= clamp((lim - a) / (6 * DEG), 0, 1);
+    if (qc < 0) qc *= clamp((lim + a + 10 * DEG) / (6 * DEG), 0, 1);
+    const pc = -input.roll * h.rollRate * DEG * clamp(V / (h.controlSpeed * 1.6), 0.08, 1);
+    const yc = -input.yaw * h.yawRate * DEG;
+    const om = this.omega;
+    const kq = 9 * auth, kr = 12 * auth, ky = 5 * auth;
+    if (air) {
+      this.M.x += this.Ixx * kq * (qc - om.x);
+      this.M.z += this.Izz * kr * (pc - om.z);
+      this.M.y += this.Iyy * ky * (yc - om.y);
+      // Weathervane: the fin turns the nose into the airflow.
+      this.M.y += -this.beta * qd * w.area * w.span * 0.09;
+      // With no control power left (very slow), the nose drops toward the airflow.
+      this.M.x += -a * qd * w.area * 1.2 * (1 - auth);
+    }
+    this.cmd.wx = qc;
+    this.cmd.wz = pc;
+
+    touching(this, dt, input, m, running, V);
+    this.tel.vibration = 0.35 * stall * Math.min(1, qd / 20000) + (this.afterburner ? 0.06 : 0);
+    const t = this.tel;
+    t.airspeed = V;
+    t.thrust = T;
+    t.torque = T / (d.engine.abKN * 1000);
+    t.collective = this.throttle;
+    t.rotorRpm = this.spool;
+    t.power = T * V;
+    const lf = this.F.dot(this.up) / (m * G) + 1;
+    t.gLoad += (lf - t.gLoad) * Math.min(1, dt * 10);
+    const burn = (d.fuel.burnRated / 3600) * (this.afterburner ? 3.2 : d.fuel.idleFraction + (1 - d.fuel.idleFraction) * this.spool);
+    t.fuelFlow = running ? burn : 0;
+    this.fuel = Math.max(0, this.fuel - t.fuelFlow * dt);
+    if (this.fuel <= 0 && running) this.engine = 'off';
+    t.warnings = 0;
+  }
+
+  /** Landing gear and hull against the ground. */
+  contacts(dt: number, input: ControlInput, m: number, V: number): number {
+    const d = this.data;
+    let n = 0, load = 0;
+    if (this.gearPos > 0.95) {
+      d.gear.points.forEach((p, i) => {
+        const r = this.toWorld(p[0], p[1], p[2], this.r).sub(this.pos);
+        const wx = this.pos.x + r.x, wy = this.pos.y + r.y, wz = this.pos.z + r.z;
+        this.env.surface(wx, wz, wy + 0.5, this.hit);
+        const x = this.hit.height - (wy - d.gear.stroke * 0.5);
+        if (x <= 0) {
+          this.gearCompression[i] = Math.max(0, this.gearCompression[i] - dt);
+          return;
+        }
+        n++;
+        this.gearCompression[i] = Math.min(d.gear.stroke, x);
+        const nrm = this.t2.set(this.hit.nx, this.hit.ny, this.hit.nz);
+        this.pointVel(r, this.v);
+        const vn = this.v.dot(nrm);
+        if (-vn > this.impact) this.impact = -vn;
+        let fn = this.k * Math.min(x, d.gear.stroke) - this.c * vn;
+        if (x > d.gear.stroke) fn += this.k * 10 * (x - d.gear.stroke);
+        fn = Math.max(0, fn);
+        load += fn;
+        // The nose wheel steers with the rudder at taxi speeds.
+        let fx = this.fwd.x, fz = this.fwd.z;
+        if (i === 0) {
+          const st = -input.yaw * 0.6 * clamp(1 - V / 45, 0.05, 1);
+          const c = Math.cos(st), s = Math.sin(st);
+          fx = this.fwd.x * c - this.right.x * s;
+          fz = this.fwd.z * c - this.right.z * s;
+        }
+        const wf = this.t1.set(fx, 0, fz).normalize();
+        const vl = this.v.x * wf.x + this.v.z * wf.z;
+        const vs = this.v.x * -wf.z + this.v.z * wf.x;
+        const braking = i > 0 && (this.brake || (input.airbrake && this.throttle < 0.3));
+        const roll = -Math.tanh(vl / 0.5) * (braking ? 0.55 : 0.02) * fn;
+        const lat = -Math.tanh(vs / 0.3) * 0.8 * fn;
+        this.applyAt(nrm.x * fn + wf.x * roll - wf.z * lat, nrm.y * fn, nrm.z * fn + wf.z * roll + wf.x * lat, r);
+      });
+    }
+    const hullTouch = this.hullContacts(m);
+    if (hullTouch > 0 && !this.destroyed) {
+      // A belly landing on a runway can be survived slowly; anything else at speed cannot.
+      // A scrape (a tail strike, a belly slide) wears the airframe; hitting hard destroys it.
+      if (this.impact > d.damage.crash || (V > 60 && this.impact > 3)) this.destroy('Crashed');
+      else this.takeHit(0.0006 * V * dt * 60, 'Crashed');
+    }
+    if (n > 0) {
+      if (this.impact > d.damage.crash) this.destroy('Crashed');
+      else if (this.impact > d.damage.hardLanding) this.takeHit(((this.impact - d.damage.hardLanding) / (d.damage.crash - d.damage.hardLanding)) * 0.5, 'Hard landing');
+      if (this.impact > 0.5) this.noteImpact(this.impact);
+    }
+    if (this.hit.kind === SurfaceKind.Water && this.pos.y < 1) this.destroy('Ditched');
+    this.tel.gearLoad = load / (m * G);
+    return n + hullTouch;
+  }
+}
+
+/** Ground contact, and whether the jet is resting on something. */
+function touching(j: Jet, dt: number, input: ControlInput, m: number, running: boolean, V: number): void {
+  const n = j.contacts(dt, input, m, V);
+  j.tel.onGround = n > 0;
+  void running;
+}

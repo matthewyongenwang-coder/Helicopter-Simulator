@@ -1,5 +1,5 @@
 import { FlightAudio } from './audio/audio';
-import { AIRCRAFT } from './data/aircraft';
+import { VEHICLES } from './data/vehicles';
 import type { Action } from './data/controls';
 import type { QualityName } from './data/graphics';
 import { DAY_CYCLE, WEATHER } from './data/weather';
@@ -21,6 +21,8 @@ import { GAME_MODES, matchRoom, parseMatchRoom, type GameModeId } from './data/m
 import { TitleScreen } from './ui/title';
 import { PilotTags } from './ui/pilotTags';
 import { DOOR_DELAY, DOOR_TRAVEL } from './render/hangar';
+import { Jet } from './sim/jet';
+import { GroundVehicle } from './sim/ground';
 
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
@@ -36,7 +38,7 @@ const q = params.get('quality');
 if (q === 'low' || q === 'medium' || q === 'high') settings.quality = q;
 // Own keys only: `?aircraft=constructor` must not pick up an inherited property.
 const acParam = params.get('aircraft');
-if (acParam && Object.hasOwn(AIRCRAFT, acParam)) settings.aircraft = acParam;
+if (acParam && Object.hasOwn(VEHICLES, acParam)) settings.aircraft = acParam;
 const wxParam = params.get('weather');
 if (wxParam && (wxParam === 'auto' || Object.hasOwn(WEATHER, wxParam))) settings.weather = wxParam;
 const hourParam = Number(params.get('hour') ?? NaN);
@@ -80,7 +82,7 @@ let lastImpacts = 0;
 let wasDestroyed = false;
 game.onSpawn = () => {
   audio.setAircraft(game.aircraft, game.visual);
-  lastImpacts = game.sim.heli.tel.impactCount;
+  lastImpacts = game.sim.body.tel.impactCount;
   wasDestroyed = false;
 };
 
@@ -96,7 +98,7 @@ function reload(seedStr: string): void {
 const padPoint = (pad: Helipad): SpawnPoint => ({ x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name });
 
 const loadOf = (id: string): SpawnLoad => {
-  const d = AIRCRAFT[id];
+  const d = VEHICLES[id];
   const room = d.mass.maxTakeoff - d.mass.empty - d.mass.crew - d.fuel.capacity * settings.fuel;
   return { fuelFraction: settings.fuel, payload: Math.max(0, room * settings.payload) };
 };
@@ -237,7 +239,7 @@ function toBackdrop(): void {
 }
 
 function openMenu(): void {
-  const resumable = game.mode === 'fly' && game.flightTime > 0 && !game.sim.heli.destroyed;
+  const resumable = game.mode === 'fly' && game.flightTime > 0 && !game.sim.body.destroyed;
   toBackdrop();
   title.close();
   game.setMode('menu');
@@ -259,12 +261,14 @@ menu = new Menu(menuRoot, {
   settings,
   helipads: () => game.helipads(home.x, home.z, 30000),
   preview: (id, pad) => {
-    game.spawn(AIRCRAFT[id], pad ? padPoint(pad) : home, 0, 0, loadOf(id));
+    game.lastLoad = loadOf(id);
+    // Behind the menu every vehicle sits in the hangar; only the choice matters here.
+    game.spawn(VEHICLES[id], pad ? padPoint(pad) : home, 0, 0, loadOf(id));
     game.setMode('menu');
   },
   fly: (id, pad) => {
-    if (pad) game.spawn(AIRCRAFT[id], padPoint(pad), 0, 0, loadOf(id));
-    else game.spawn(AIRCRAFT[id], home, 300, 0, loadOf(id));
+    game.lastLoad = loadOf(id);
+    game.deploy(VEHICLES[id], pad ? padPoint(pad) : home, !pad);
     game.setSupplyHome(pad ? padPoint(pad) : home);
     launch();
   },
@@ -336,7 +340,7 @@ let mapTimer = 0;
 
 /** Sounds for this frame's shooting and blasts. */
 function combatAudio(dt: number): void {
-  const h = game.sim.heli, c = game.combat;
+  const h = game.sim.body, c = game.combat;
   const heavy = (c.loadout.gun?.damage ?? 0) >= 10;
   crackTimer -= dt;
   tickTimer -= dt;
@@ -386,6 +390,27 @@ function combatAudio(dt: number): void {
   }
 }
 
+/** What the jet and ground-vehicle instruments show. */
+function vehicleInstruments() {
+  const b = game.sim.body, c = game.combat;
+  if (b instanceof Jet) {
+    return {
+      throttle: b.throttle, afterburner: b.afterburner, gearDown: b.gearDown, gearPos: b.gearPos, airbrake: b.airbrakeOut,
+      aoa: b.alpha, mach: b.mach, stall: !b.tel.onGround && Math.abs(b.alpha) > (b.data.wing.alphaStall * Math.PI) / 180 && b.tel.airspeed > 20,
+    };
+  }
+  if (b instanceof GroundVehicle) {
+    const C = c.loadout.cannon;
+    return {
+      throttle: b.throttle, turretYaw: b.turretYaw,
+      reload: C ? c.reloading / C.reload : 0,
+      shell: C ? C.shells[c.shell].name : c.loadout.gun?.name,
+      shellsLeft: C ? `${c.shellsLeft[c.shell]} left` : c.loadout.gun ? `${c.gunAmmo}` : `${c.missilesLeft} msl`,
+    };
+  }
+  return undefined;
+}
+
 /** Warning pills for the HUD. */
 function combatPills(): [string, string][] {
   const c = game.combat, k = keyLabels();
@@ -417,7 +442,7 @@ game.onAction = (a) => {
     if (controls.isOpen) controls.close();
     else if (title.isOpen) return;
     else if (menu.isOpen) {
-      if (game.flightTime > 0 && !game.sim.heli.destroyed) startFlying();
+      if (game.flightTime > 0 && !game.sim.body.destroyed) startFlying();
     } else openMenu();
   } else if (a === 'toggleControls') controls.toggle();
   else if (a === 'toggleMap') hud.minimap.cycleZoom();
@@ -427,7 +452,7 @@ game.onAction = (a) => {
 game.onFrame = (dt) => {
   loading.classList.toggle('on', !game.ready);
   game.rig.looking = mouseLooking() || dragging;
-  const h = game.sim.heli, t = h.tel, W = game.weather;
+  const h = game.sim.body, t = h.tel, W = game.weather;
   // Free the cursor for the crash banner's buttons.
   if (h.destroyed && mouseCaptured()) releaseMouse();
   const flying = game.mode === 'fly';
@@ -456,6 +481,7 @@ game.onFrame = (dt) => {
       seed: seedText,
       mouseLook: mouseLooking(),
       combat: combatPills(),
+      vehicle: vehicleInstruments(),
     }, dt);
     const cam = game.engine.camera;
     cam.getWorldDirection(camDir);
@@ -509,6 +535,8 @@ game.onFrame = (dt) => {
     paused: game.paused,
     destroyed: h.destroyed,
     autohover: h.autohover.engaged,
+    afterburner: h instanceof Jet && h.afterburner,
+    groundSpeed: h.tel.groundSpeed,
   });
   if (t.impactCount !== lastImpacts) {
     lastImpacts = t.impactCount;
@@ -529,7 +557,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 const mouseCaptured = () => document.pointerLockElement === canvas;
 /** The view follows the mouse without a button: captured, or hovering the view where capture is refused. */
-const mouseLooking = () => mouseCaptured() || (lockRefused && hovering && game.mode === 'fly' && !controls.isOpen && !game.sim.heli.destroyed);
+const mouseLooking = () => mouseCaptured() || (lockRefused && hovering && game.mode === 'fly' && !controls.isOpen && !game.sim.body.destroyed);
 let hovering = false;
 canvas.addEventListener('pointerleave', () => (hovering = false));
 function captureMouse(): void {

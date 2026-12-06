@@ -22,6 +22,21 @@ export class CameraRig {
   looking = false;
   /** Easing back to straight ahead after the centre-view key. */
   private recentering = false;
+  /**
+   * Ground vehicles: the mouse aims, not just looks. The view's direction is held in
+   * world axes (yaw clockwise from north, pitch up), so turning the hull does not swing
+   * it, and the turret chases it. The cockpit camera becomes the gunner's sight.
+   */
+  freeAim = false;
+  aimYaw = 0;
+  aimPitch = 0;
+  /** Gunner's sight magnification (field of view, degrees). */
+  sightFov = 22;
+  /** Jets: the chase camera rides with the airframe through rolls and loops, lagging a little. */
+  bodyChase = false;
+  private readonly qSmooth = new THREE.Quaternion();
+  private readonly qc = new THREE.Quaternion();
+  private readonly v2 = new THREE.Vector3();
   private orbit = 0;
   private snap = true;
   private shake = 0;
@@ -61,6 +76,13 @@ export class CameraRig {
    * and mouse up looks up, in every camera. Positive `lookYaw` is a turn to the left.
    */
   lookBy(dx: number, dy: number): void {
+    if (this.freeAim) {
+      // Slower in the magnified sight, as if through the optics.
+      const k = this.mode === 'cockpit' ? 0.0042 * (this.sightFov / 62) : 0.0042;
+      this.aimYaw += dx * k;
+      this.aimPitch = THREE.MathUtils.clamp(this.aimPitch - dy * k, -0.6, 1.45);
+      return;
+    }
     this.recentering = false;
     this.lookYaw -= dx * 0.0042;
     this.lookPitch = THREE.MathUtils.clamp(this.lookPitch - dy * 0.0042, -1.5, 1.5);
@@ -83,6 +105,14 @@ export class CameraRig {
     const sh = this.shake * 0.035 + this.jolt * 0.12;
     const sx = Math.sin(time * 61) * sh, sy = Math.sin(time * 47 + 1.3) * sh;
 
+    if (this.freeAim) {
+      this.aimed(dt, pos, q, rotorRadius, eye, sx, sy);
+      return;
+    }
+    if (this.bodyChase && this.mode === 'chase') {
+      this.jetChase(dt, pos, q, rotorRadius, sx, sy);
+      return;
+    }
     if (this.mode === 'cockpit') {
       // Eye point in body axes, turned by the airframe, then by the pilot's head.
       this.q.set(q.x, q.y, q.z, q.w);
@@ -103,14 +133,16 @@ export class CameraRig {
     }
 
     let dist: number, height: number, yaw: number, pitchUp = 0;
+    // Fast jets: the camera hangs further back and higher.
+    const big = rotorRadius > 6;
     if (this.mode === 'orbit') {
       this.orbit += dt * 0.11;
       dist = 7.5 + rotorRadius * 2.5;
       height = 2.2 + rotorRadius * 0.55;
       yaw = heading + 2.5 + this.orbit - this.lookYaw;
     } else {
-      dist = 9 + rotorRadius * 1.7;
-      height = 3 + rotorRadius * 0.45;
+      dist = big ? 14 + rotorRadius * 1.6 : 9 + rotorRadius * 1.7;
+      height = big ? 3.2 + rotorRadius * 0.3 : 3 + rotorRadius * 0.45;
       // Behind the tail. Turning the view left swings the camera round to the right of the aircraft.
       yaw = heading + Math.PI - this.lookYaw;
       pitchUp = this.lookPitch;
@@ -135,9 +167,87 @@ export class CameraRig {
     }
     this.engine.toScene(w.x + sx, w.y + sy, w.z, cam.position);
     this.engine.toScene(pos.x, pos.y + 1.2, pos.z, this.v);
+    cam.up.set(0, 1, 0);
     cam.lookAt(this.v);
     if (cam.fov !== 62) {
       cam.fov = 62;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  /** Free-aim views for ground vehicles: a camera over the vehicle facing the aim, or the gunner's sight. */
+  private aimed(dt: number, pos: Vec3, q: Quat, size: number, eye: THREE.Vector3, sx: number, sy: number): void {
+    const cam = this.engine.camera, w = this.world;
+    const yaw = this.aimYaw, pitch = this.aimPitch;
+    const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = -Math.cos(yaw) * Math.cos(pitch);
+    if (this.mode === 'cockpit') {
+      // The sight: at the turret, looking where the gunner aims.
+      this.q.set(q.x, q.y, q.z, q.w);
+      this.v.copy(eye).applyQuaternion(this.q);
+      w.x = pos.x + this.v.x;
+      w.y = pos.y + this.v.y;
+      w.z = pos.z + this.v.z;
+      this.engine.toScene(w.x, w.y, w.z, cam.position);
+      this.engine.toScene(w.x + fx * 100, w.y + fy * 100, w.z + fz * 100, this.v);
+      cam.up.set(0, 1, 0);
+      cam.lookAt(this.v);
+      if (cam.fov !== this.sightFov) {
+        cam.fov = this.sightFov;
+        cam.updateProjectionMatrix();
+      }
+      this.snap = false;
+      return;
+    }
+    // Over the vehicle and behind the aim, low enough to see over the hull.
+    const dist = 8 + size * 1.5, rise = 3 + size * 0.35;
+    const tx = pos.x - Math.sin(yaw) * dist, tz = pos.z + Math.cos(yaw) * dist;
+    let ty = pos.y + rise - Math.sin(pitch) * dist * 0.6;
+    const floor = Math.max(0, this.ground(tx, tz)) + 1.0;
+    if (ty < floor) ty = floor;
+    if (this.snap) {
+      w.x = tx; w.y = ty; w.z = tz;
+      this.snap = false;
+    } else {
+      const k = 1 - Math.exp(-dt * 16);
+      w.x += (tx - w.x) * k;
+      w.y += (ty - w.y) * k;
+      w.z += (tz - w.z) * k;
+    }
+    this.engine.toScene(w.x + sx, w.y + sy, w.z, cam.position);
+    // Look past the vehicle along the aim, so it sits low in the frame with the field ahead above it.
+    const ahead = 12;
+    this.engine.toScene(pos.x + fx * ahead, pos.y + 2.2 + fy * ahead, pos.z + fz * ahead, this.v);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(this.v);
+    if (cam.fov !== 62) {
+      cam.fov = 62;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  /** Behind and above the jet in its own axes, following its attitude with a short lag; free look orbits it. */
+  private jetChase(dt: number, pos: Vec3, q: Quat, size: number, sx: number, sy: number): void {
+    const cam = this.engine.camera, w = this.world;
+    this.q.set(q.x, q.y, q.z, q.w);
+    if (this.snap) this.qSmooth.copy(this.q);
+    else this.qSmooth.slerp(this.q, 1 - Math.exp(-dt * 5));
+    this.snap = false;
+    this.qLook.setFromEuler(this.e.set(this.lookPitch * 0.8, this.lookYaw, 0));
+    const qc = this.qc.copy(this.qSmooth).multiply(this.qLook);
+    const dist = 12 + size * 1.7, rise = 2.4 + size * 0.28;
+    this.v.set(0, rise, dist).applyQuaternion(qc);
+    w.x = pos.x + this.v.x;
+    w.y = pos.y + this.v.y;
+    w.z = pos.z + this.v.z;
+    const floor = Math.max(0, this.ground(w.x, w.z)) + 1.5;
+    if (w.y < floor) w.y = floor;
+    this.engine.toScene(w.x + sx, w.y + sy, w.z, cam.position);
+    this.v.set(0, rise * 0.55, -30).applyQuaternion(qc);
+    this.engine.toScene(pos.x + this.v.x, pos.y + this.v.y, pos.z + this.v.z, this.v2);
+    cam.up.set(0, 1, 0).applyQuaternion(qc);
+    cam.lookAt(this.v2);
+    if (cam.fov !== 66) {
+      cam.fov = 66;
       cam.updateProjectionMatrix();
     }
   }
