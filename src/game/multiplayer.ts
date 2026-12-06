@@ -233,6 +233,12 @@ export class Multiplayer {
   /** Shortly after joining, take the smaller team (the menu can change it). */
   private pickTeam(dt: number): void {
     if (this.teamPicked || this.client.status !== 'online') return;
+    // Already out (a start straight into flight, before the room answered): the vehicle is at
+    // this team's base, so this team it is.
+    if (this.game.mode === 'fly') {
+      this.lockTeam();
+      return;
+    }
     if (this.teamClock < 0) this.teamClock = 0;
     this.teamClock += dt;
     // Wait to hear every player's team (a few seconds at most for one that stays silent).
@@ -255,10 +261,13 @@ export class Multiplayer {
   ensureTeam(): void {
     if (this.teamPicked) return;
     if (this.client.status === 'online' && this.teamsKnown) this.chooseTeam();
-    else {
-      this.teamPicked = true;
-      this.onNotice?.(`You are on the ${TEAM_NAMES[this.game.team]} team`, 'info');
-    }
+    else this.lockTeam();
+  }
+
+  /** Keep the current team, auto-balance or not. */
+  private lockTeam(): void {
+    this.teamPicked = true;
+    this.onNotice?.(`You are on the ${TEAM_NAMES[this.game.team]} team`, 'info');
   }
 
   private chooseTeam(): void {
