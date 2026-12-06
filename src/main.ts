@@ -18,6 +18,7 @@ import { Multiplayer } from './game/multiplayer';
 import { NetClient } from './net/netClient';
 import { cleanName, cleanRoom, isLobbyInfo, ROOM_LIMIT, type LobbyInfo } from './net/protocol';
 import { PilotTags } from './ui/pilotTags';
+import { DOOR_DELAY, DOOR_TRAVEL } from './render/hangar';
 
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
@@ -185,6 +186,8 @@ let controls: ControlsOverlay;
 
 /** True from pressing Fly until the hangar door is open and the flight begins. */
 let launching = false;
+/** Fades out the door's sound when the door is cut short. */
+let quietDoor: (() => void) | null = null;
 
 function startFlying(): void {
   launching = false;
@@ -202,12 +205,24 @@ function launch(): void {
   // Capture the mouse now, while the Fly click still counts as a user gesture.
   captureMouse();
   game.hangar.launch(() => {
+    quietDoor = null;
     if (launching) startFlying();
   });
+  // Reduced motion skips the door entirely, and with it the sound.
+  if (game.hangar.launching) quietDoor = audio.hangarDoor(DOOR_DELAY, DOOR_TRAVEL);
+}
+
+/** A click or Enter during the door: cut its sound and go straight to the flight. */
+function skipLaunch(): void {
+  quietDoor?.();
+  quietDoor = null;
+  game.hangar.skip();
 }
 
 function openMenu(): void {
   launching = false;
+  quietDoor?.();
+  quietDoor = null;
   game.hangar.reset();
   releaseMouse();
   const resumable = game.mode === 'fly' && game.flightTime > 0 && !game.sim.heli.destroyed;
@@ -500,7 +515,7 @@ function releaseMouse(): void {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   if (launching) {
-    game.hangar.skip();
+    skipLaunch();
     return;
   }
   if (controls.isOpen) return;
@@ -538,7 +553,7 @@ document.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Backquote') debug.classList.toggle('on');
-  if (launching && (e.code === 'Enter' || e.code === 'NumpadEnter')) game.hangar.skip();
+  if (launching && (e.code === 'Enter' || e.code === 'NumpadEnter')) skipLaunch();
 });
 
 if (autostart) {

@@ -15,8 +15,8 @@ const DOOR_H = 18;
 const BAY = 12;
 
 /** Seconds from pressing Fly to the door starting to move, the door's travel, and the hand-over to the flight. */
-const DOOR_DELAY = 0.3;
-const DOOR_TRAVEL = 1.9;
+export const DOOR_DELAY = 0.3;
+export const DOOR_TRAVEL = 1.9;
 const LAUNCH_TIME = 2.5;
 
 /**
