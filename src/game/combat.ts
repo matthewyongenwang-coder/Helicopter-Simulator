@@ -487,6 +487,12 @@ export class Combat {
   /** Buildings, decks and masts: rounds and missiles stop on them (and damage what they hit). */
   solids: { test(ax: number, ay: number, az: number, bx: number, by: number, bz: number, out: SolidHit): boolean; hit(h: SolidHit, damage: number): void } | null = null;
   private solidHit = newSolidHit();
+  private losHit = newSolidHit();
+
+  /** A building stands between these two points. */
+  occluded(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    return !!this.solids && this.solids.test(ax, ay, az, bx, by, bz, this.losHit);
+  }
 
   /** Ground or sea surface under a point. */
   surface(x: number, z: number, detail = 12): number {
@@ -1765,9 +1771,9 @@ export class Combat {
       m.y = h.y + h.ny * 0.4;
       m.z = h.z + h.nz * 0.4;
     }
-    // Something on the far side of that wall is shielded from the burst.
-    const h = this.solidHit;
-    const shielded = (x: number, y: number, z: number) => wall && (x - h.x) * h.nx + (y - h.y) * h.ny + (z - h.z) * h.nz < 0;
+    // Something with a building between it and the burst is shielded from it. A target off to
+    // the side of the wall it struck (past a corner) is not: the building itself decides.
+    const shielded = (x: number, y: number, z: number) => wall && this.occluded(m.x, m.y, m.z, x, y, z);
     // Fuzes.
     if (m.enemy) {
       if (m.target.kind === 'player' && p.alive) {

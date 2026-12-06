@@ -174,15 +174,23 @@ export class Match {
    */
   catchUp(sec: number): void {
     if (sec <= 0) return;
-    const s = this.state;
     this.dirty = true;
-    if (s.ended) {
-      s.restartIn -= sec;
-      if (s.restartIn <= 0) this.state = this.fresh();
-      return;
+    // Through as many ends and restarts as the time covers, none of it lost at a boundary.
+    for (let guard = 0; sec > 1e-6 && guard < 1000; guard++) {
+      const s = this.state;
+      if (s.ended) {
+        const d = Math.min(sec, s.restartIn);
+        s.restartIn -= d;
+        sec -= d;
+        if (s.restartIn <= 1e-6) this.state = this.fresh();
+      } else {
+        const d = Math.min(sec, s.timeLeft);
+        s.timeLeft -= d;
+        sec -= d;
+        this.checkEnd();
+        if (!this.state.ended && sec > 1e-6) break; // cannot happen: the clock ran out
+      }
     }
-    s.timeLeft = Math.max(0, s.timeLeft - sec);
-    this.checkEnd();
   }
 
   /** Others' games: only the clock runs between the host's updates. */

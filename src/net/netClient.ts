@@ -52,6 +52,8 @@ export class NetClient {
         return;
       }
       if (msg.t === 'welcome') {
+        // A new connection: poses kept aside from the old one are no longer anyone's.
+        this.newest.clear();
         this.status = 'online';
         this.id = msg.id;
         this.retry = 1;
@@ -82,6 +84,7 @@ export class NetClient {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.newest.clear();
       const wasOnline = this.status === 'online';
       if (wasOnline) this.inbox.push({ at: performance.now() / 1000, msg: { t: 'lost' } });
       if (this.closed) {

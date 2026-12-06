@@ -235,7 +235,14 @@ export class Game {
 
   /** Helipads within `range` of a point, nearest first. */
   helipads(x: number, z: number, range = 30000): Helipad[] {
-    return helipadsNear(this.world, x, z, range);
+    // A rooftop pad goes with its building: once that is rubble, it is no place to start.
+    return helipadsNear(this.world, x, z, range).filter((p) => p.kind !== 'roof' || !this.fallenUnder(p.x, p.z));
+  }
+
+  /** A fallen building stands (stood) at this spot. */
+  private fallenUnder(x: number, z: number): boolean {
+    for (const b of this.buildings.fallen()) if (Math.abs(b.x - x) < 1 && Math.abs(b.z - z) < 1) return true;
+    return false;
   }
 
   /** Default start: the nearest city heliport to the world origin, else the nearest helipad, else open ground. */
@@ -342,6 +349,12 @@ export class Game {
 
   /** Back to the last helipad the aircraft stood on, in a fresh aircraft. */
   respawn(): void {
+    // The last pad was on a roof that has since come down: the nearest pad still there.
+    const p = this.lastPad;
+    if (this.fallenUnder(p.x, p.z)) {
+      const pad = this.helipads(p.x, p.z)[0];
+      this.lastPad = pad ? { x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name } : this.findSpawn();
+    }
     this.deploy(this.aircraft, this.lastPad);
   }
 

@@ -24,8 +24,10 @@ describe('match', () => {
     m.catchUp(60);
     expect(m.state.timeLeft).toBeCloseTo(left - 60, 3);
     expect(m.state.scores).toEqual([0, 0]);
-    m.catchUp(1e6);
+    // Exactly to the end of the round: it ends, a draw, still with no objective points.
+    m.catchUp(m.state.timeLeft);
     expect(m.state.ended).toBe(true);
+    expect(m.state.scores).toEqual([0, 0]);
   });
 
   it('king of the hill scores only while one team holds the hill alone', () => {

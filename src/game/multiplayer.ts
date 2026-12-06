@@ -169,13 +169,22 @@ export class Multiplayer {
     return id;
   }
 
-  /** The longest-present other player still running: who stood in while this tab was away. */
-  private get standIn(): number | null {
+  /**
+   * Who stood in for this game at `at`, while its tab was away: the longest-present other
+   * player running then, judged by what had arrived from each by that moment (not by now:
+   * the stand-in may itself have gone quiet since). `sender` sent something at `at`.
+   */
+  private standInAt(at: number, sender: number): number | null {
     let id: number | null = null;
-    const now = performance.now() / 1000;
-    for (const p of this.peers.values()) if ((id === null || p.id < id) && this.active(p, now)) id = p.id;
+    for (const p of this.peers.values()) {
+      const seen = p.id === sender ? at : this.seenAt.get(p.id) ?? -Infinity;
+      if ((id === null || p.id < id) && seen <= at && running(seen, at)) id = p.id;
+    }
     return id;
   }
+
+  /** When something from each player last arrived, as far as the inbox has been read. */
+  private seenAt = new Map<number, number>();
 
   private active(p: Peer, now = performance.now() / 1000): boolean {
     return running(this.client.heardFrom(p.id), now);
@@ -304,13 +313,14 @@ export class Multiplayer {
       if (fresh && !p.shown) continue;
       players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: fresh ? !p.destroyed : true, stale: !fresh });
     }
-    m.hostUpdate(dt, players);
-    // A hidden tab draws no frames: the clock and any restart run on through the gap. Time a
+    // A hidden tab draws no frames: the clock and any restart run on through the gap, before
+    // this frame's objectives (a round that ran out meanwhile takes no points now). Time a
     // snapshot from the previous host already covered (authority moved here meanwhile) is not counted twice.
     if (this.matchGap > 0) {
       const from = Math.max(this.gapFrom, this.snapshotAt);
       m.catchUp(Math.min(1800, Math.max(0, this.gapFrom + this.matchGap - from)));
     }
+    m.hostUpdate(dt, players);
     this.matchTimer -= dt;
     if ((m.dirty || this.matchTimer <= 0) && this.client.status === 'online') {
       m.dirty = false;
@@ -366,6 +376,7 @@ export class Multiplayer {
   // ---- Incoming -----------------------------------------------------------------------
 
   private receive({ at, msg }: Incoming): void {
+    if ('from' in msg && typeof msg.from === 'number') this.seenAt.set(msg.from, Math.max(this.seenAt.get(msg.from) ?? -Infinity, at));
     switch (msg.t) {
       case 'welcome': {
         this.clearPeers();
@@ -467,7 +478,7 @@ export class Multiplayer {
       case 'match':
         // Only from the player running the match, or from the one who stood in for this
         // game while its tab was away (it takes up the match where they left it).
-        if (this.game.match && ((!this.hosting && from === this.hostId) || (at >= this.awayFrom && at <= this.awayTo && from === this.standIn))) {
+        if (this.game.match && ((!this.hosting && from === this.hostId) || (at >= this.awayFrom && at <= this.awayTo && from === this.standInAt(at, from)))) {
           this.game.match.unpack(e.m);
           this.snapshotAt = at;
         }
