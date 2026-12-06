@@ -162,6 +162,23 @@ export class Match {
     this.checkEnd();
   }
 
+  /**
+   * Time the host's tab missed (hidden, no frames): the clock and any restart run on, but
+   * nobody's position is known for that time, so objectives do not score.
+   */
+  catchUp(sec: number): void {
+    if (sec <= 0) return;
+    const s = this.state;
+    this.dirty = true;
+    if (s.ended) {
+      s.restartIn -= sec;
+      if (s.restartIn <= 0) this.state = this.fresh();
+      return;
+    }
+    s.timeLeft = Math.max(0, s.timeLeft - sec);
+    this.checkEnd();
+  }
+
   /** Others' games: only the clock runs between the host's updates. */
   clientUpdate(dt: number): void {
     const s = this.state;

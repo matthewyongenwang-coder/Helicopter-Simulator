@@ -18,6 +18,16 @@ describe('match', () => {
     expect(m.state.winner).toBe(1);
   });
 
+  it('catching up a hidden host runs the clock but scores no objective', () => {
+    const m = new Match('koth', arena);
+    const left = m.state.timeLeft;
+    m.catchUp(60);
+    expect(m.state.timeLeft).toBeCloseTo(left - 60, 3);
+    expect(m.state.scores).toEqual([0, 0]);
+    m.catchUp(1e6);
+    expect(m.state.ended).toBe(true);
+  });
+
   it('king of the hill scores only while one team holds the hill alone', () => {
     const m = new Match('koth', arena);
     const hill = m.zoneList()[0];

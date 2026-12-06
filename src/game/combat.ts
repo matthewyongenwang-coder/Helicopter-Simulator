@@ -1765,6 +1765,9 @@ export class Combat {
       m.y = h.y + h.ny * 0.4;
       m.z = h.z + h.nz * 0.4;
     }
+    // Something on the far side of that wall is shielded from the burst.
+    const h = this.solidHit;
+    const shielded = (x: number, y: number, z: number) => wall && (x - h.x) * h.nx + (y - h.y) * h.ny + (z - h.z) * h.nz < 0;
     // Fuzes.
     if (m.enemy) {
       if (m.target.kind === 'player' && p.alive) {
@@ -1773,7 +1776,7 @@ export class Combat {
         // Burst when close, or as soon as it starts to pull away after a near pass.
         if (d < S.fuse || (m.minDist < S.fuse * 2.5 && d > m.minDist + 2)) {
           const k = Math.max(0, 1 - Math.max(0, Math.min(d, m.minDist) - p.radius) / (S.fuse * 2));
-          if (k > 0) this.hitPlayer(S.damage * p.fragility * (0.45 + 0.55 * k), 'Shot down by a surface-to-air missile', 0.15 * k, m.x - m.dx * 50, m.z - m.dz * 50, true);
+          if (k > 0 && !shielded(p.x, p.y, p.z)) this.hitPlayer(S.damage * p.fragility * (0.45 + 0.55 * k), 'Shot down by a surface-to-air missile', 0.15 * k, m.x - m.dx * 50, m.z - m.dz * 50, true);
           this.detonate(m, 0.9, false);
           return;
         }
@@ -1793,7 +1796,7 @@ export class Combat {
         const d = segPointDist(ax, ay, az, m.x, m.y, m.z, tp.x, tp.y, tp.z);
         if (d < PVP.fuse || (m.minDist < PVP.fuse * 2.5 && d > m.minDist + 2)) {
           const k = Math.max(0, 1 - Math.max(0, Math.min(d, m.minDist) - tp.radius) / (PVP.fuse * 2));
-          if (k > 0) this.hitPilot(tp, this.missileHit(m) * (0.45 + 0.55 * k), PVP.missileCrit * k, true, m);
+          if (k > 0 && !shielded(tp.x, tp.y, tp.z)) this.hitPilot(tp, this.missileHit(m) * (0.45 + 0.55 * k), PVP.missileCrit * k, true, m);
           this.detonate(m, 1.2, true);
           return;
         }

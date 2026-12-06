@@ -59,6 +59,8 @@ export interface Peer {
   target: PilotTarget;
   /** Their team in a match (from their pose), and what they are in. */
   team: Team;
+  /** A pose has arrived, so `team` is theirs rather than the default. */
+  known: boolean;
   vehicle: string;
 }
 
@@ -93,8 +95,11 @@ export class Multiplayer {
   private weatherRev: number;
   /** Wall-clock time of the last update, to catch the weather up after a hidden tab. */
   private lastWall = performance.now();
-  /** Seconds this tab drew no frames before this one. */
+  /** Seconds this tab drew no frames before this one, and when that gap began. */
   private matchGap = 0;
+  private gapFrom = 0;
+  /** When the last match snapshot from the host arrived (seconds, performance clock). */
+  private snapshotAt = -Infinity;
   private wasDown = false;
   private readonly tmp = new Array<number>(10).fill(0);
   private readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
@@ -108,7 +113,7 @@ export class Multiplayer {
   /** Collapses waiting to go out, a few a frame. */
   private collapseOut: string[] = [];
   /** Auto-balance put this player on a team. */
-  onTeam: ((changed: boolean) => void) | null = null;
+  onTeam: (() => void) | null = null;
 
   constructor(private game: Game, readonly client: NetClient) {
     game.combat.recordShots = true;
@@ -159,6 +164,7 @@ export class Multiplayer {
     this.lastWall = wall;
     if (gap > 1) this.game.weather.skip(gap);
     this.matchGap = gap > 1 ? gap : 0;
+    this.gapFrom = now - dt - this.matchGap;
     for (const m of this.client.take()) this.receive(m);
     this.forwardLocalEvents(dt);
     this.sendHits(dt);
@@ -179,23 +185,39 @@ export class Multiplayer {
     if (this.teamPicked || this.client.status !== 'online') return;
     if (this.teamClock < 0) this.teamClock = 0;
     this.teamClock += dt;
-    if (this.teamClock < 1.5) return;
+    // Wait to hear every player's team (a few seconds at most for one that stays silent).
+    if (this.teamClock < 1.5 || (!this.teamsKnown && this.teamClock < 6)) return;
     this.chooseTeam();
   }
 
-  /** Settle the team now, before a first spawn, if auto-balance has not yet. */
+  /** Every player here has sent a pose, so their teams are real. */
+  private get teamsKnown(): boolean {
+    for (const p of this.peers.values()) if (!p.known) return false;
+    return true;
+  }
+
+  /**
+   * Settle the team now, before a first spawn. With every player's team known, auto-balance
+   * picks; otherwise (not online yet, or a pose still to come) the current team is kept, so
+   * the vehicle never starts at one base while the player belongs to the other. The menu can
+   * still change sides.
+   */
   ensureTeam(): void {
-    if (!this.teamPicked && this.client.status === 'online') this.chooseTeam();
+    if (this.teamPicked) return;
+    if (this.client.status === 'online' && this.teamsKnown) this.chooseTeam();
+    else {
+      this.teamPicked = true;
+      this.onNotice?.(`You are on the ${TEAM_NAMES[this.game.team]} team`, 'info');
+    }
   }
 
   private chooseTeam(): void {
-    const was = this.game.team;
     const n: [number, number] = [0, 0];
     for (const p of this.peers.values()) n[p.team]++;
     this.game.team = n[0] < n[1] ? 0 : n[1] < n[0] ? 1 : ((this.client.id & 1) as Team);
     this.teamPicked = true;
     this.onNotice?.(`You are on the ${TEAM_NAMES[this.game.team]} team`, 'info');
-    this.onTeam?.(this.game.team !== was);
+    this.onTeam?.();
   }
 
   /** The host runs the match and sends it out; everyone else follows. */
@@ -214,8 +236,12 @@ export class Multiplayer {
       players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: !p.destroyed });
     }
     m.hostUpdate(dt, players);
-    // A hidden tab draws no frames: the match clock, captures and restart run on through the gap.
-    for (let left = Math.min(this.matchGap, 1800); left > 0; left -= 1) m.hostUpdate(Math.min(1, left), players);
+    // A hidden tab draws no frames: the clock and any restart run on through the gap. Time a
+    // snapshot from the previous host already covered (authority moved here meanwhile) is not counted twice.
+    if (this.matchGap > 0) {
+      const from = Math.max(this.gapFrom, this.snapshotAt);
+      m.catchUp(Math.min(1800, Math.max(0, this.gapFrom + this.matchGap - from)));
+    }
     this.matchTimer -= dt;
     if ((m.dirty || this.matchTimer <= 0) && this.client.status === 'online') {
       m.dirty = false;
@@ -232,8 +258,8 @@ export class Multiplayer {
       if (this.peers.size) this.collapseOut.push(id);
     }
     if (!this.peers.size || this.client.status !== 'online') return;
-    // A few a frame keeps well inside the relay's event rate.
-    for (const id of this.collapseOut.splice(0, 4)) this.client.send({ t: 'ev', e: { k: 'bld', id } });
+    // Paced to what the relay allows each second, after the game's own events; the rest wait.
+    for (const id of this.collapseOut.splice(0, this.client.spareEvents)) this.client.send({ t: 'ev', e: { k: 'bld', id } });
   }
 
   /** Pilots shown, for combat to aim at and hit: in a match, only the other team. */
@@ -296,17 +322,22 @@ export class Multiplayer {
         this.onNotice?.('That room is full', 'warn');
         break;
       case 'p':
-        if (isPose(msg)) (this.peers.get(msg.from) ?? this.addPeer({ id: msg.from, name: 'Pilot' })).buf.push(at, msg);
+        if (isPose(msg)) {
+          const peer = this.peers.get(msg.from) ?? this.addPeer({ id: msg.from, name: 'Pilot' });
+          peer.buf.push(at, msg);
+          peer.team = msg.f & Flag.TeamEast ? 1 : 0;
+          peer.known = true;
+        }
         break;
       case 'ev':
-        if (isEvent(msg)) this.applyEvent(msg.e, msg.from);
+        if (isEvent(msg)) this.applyEvent(msg.e, msg.from, at);
         break;
       default:
         break;
     }
   }
 
-  private applyEvent(e: GameEvent, from: number): void {
+  private applyEvent(e: GameEvent, from: number, at: number): void {
     const g = this.game;
     switch (e.k) {
       case 'part': g.combat.applyRemotePart(e.id, e.i); break;
@@ -346,7 +377,10 @@ export class Multiplayer {
       }
       case 'match':
         // Only from the player running the match.
-        if (!this.hosting && from === this.hostId) this.game.match?.unpack(e.m);
+        if (!this.hosting && from === this.hostId && this.game.match) {
+          this.game.match.unpack(e.m);
+          this.snapshotAt = at;
+        }
         break;
       case 'bld':
         this.collapsed.add(e.id);
@@ -519,7 +553,7 @@ export class Multiplayer {
       id: p.id, name, buf: new PoseBuffer(), view: null, x: 0, y: 0, z: 0, heading: 0, shown: false, destroyed: false,
       onGround: false, rotorN: 0, discR: 5, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
-      team: 0, vehicle: 'medium',
+      team: 0, known: false, vehicle: 'medium',
     };
     this.peers.set(p.id, peer);
     // Someone new: the player running the match tells them which buildings are already down.

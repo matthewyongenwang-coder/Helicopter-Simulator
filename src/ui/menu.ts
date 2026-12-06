@@ -618,12 +618,22 @@ export class Menu {
   /** The start list again, after the team (and so the base) changed. */
   refreshPads(): void {
     if (!this.isOpen) return;
+    // Keyboard focus on the list stays on the list: on the same start if it is still offered,
+    // otherwise on the new default.
+    const active = document.activeElement;
+    const hadFocus = !!active && this.listPads.contains(active);
+    const focusedName = hadFocus ? active.querySelector('.name')?.textContent ?? null : null;
     this.pads = this.host.helipads().slice(0, 14);
     this.pad = this.pads.find((p) => p.kind === 'ground' && p.rank === 3) ?? this.pads[0] ?? null;
     this.renderPads();
     this.renderSummary();
     this.lastTeams = '';
     this.renderTeams();
+    if (hadFocus) {
+      const rows = [...this.listPads.querySelectorAll<HTMLElement>('.row')];
+      const same = rows.find((r) => r.querySelector('.name')?.textContent === focusedName);
+      (same ?? rows.find((r) => r.getAttribute('aria-selected') === 'true') ?? rows[0])?.focus({ preventScroll: true });
+    }
   }
 
   private renderPads(): void {

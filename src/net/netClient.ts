@@ -94,7 +94,31 @@ export class NetClient {
     if (!ws || ws.readyState !== WebSocket.OPEN || this.status !== 'online') return;
     // On a slow link, skip rather than queue stale poses.
     if (msg.t === 'p' && ws.bufferedAmount > 32768) return;
+    if (msg.t === 'ev') {
+      this.windowEvents();
+      this.evCount++;
+    }
     ws.send(JSON.stringify(msg));
+  }
+
+  /** Events sent in the relay's current one-second window. */
+  private evAt = 0;
+  private evCount = 0;
+  private windowEvents(): void {
+    const now = performance.now();
+    if (now - this.evAt >= 1000) {
+      this.evAt = now;
+      this.evCount = 0;
+    }
+  }
+
+  /**
+   * Events that can still go out this second, with room kept for the game's own (the relay
+   * allows 120 a second and drops the rest). For traffic that can wait, like a replay.
+   */
+  get spareEvents(): number {
+    this.windowEvents();
+    return Math.max(0, 80 - this.evCount);
   }
 
   /** Everything received since the last call. */

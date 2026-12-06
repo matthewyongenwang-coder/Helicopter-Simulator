@@ -309,6 +309,50 @@ describe('pilot against pilot', () => {
     expect(missileHits[0]).toBeLessThan(0.5);
   });
 
+  /** One missile at the other pilot, with a wall across its path `dz` metres south of them (+: toward the shooter). */
+  function missileThrough(dz: number) {
+    const { combat, p, other, ray } = duel();
+    let walls = 0;
+    const wallZ = other.z + dz;
+    {
+      combat.solids = {
+        // A wall facing the shooter (who is to the south, +z), across the whole sky.
+        test(ax, ay, az, bx, by, bz, out) {
+          if ((az - wallZ) * (bz - wallZ) > 0 || az === bz) return false;
+          const t = (az - wallZ) / (az - bz);
+          Object.assign(out, { t, x: ax + (bx - ax) * t, y: ay + (by - ay) * t, z: wallZ, nx: 0, ny: 0, nz: Math.sign(az - bz) });
+          return true;
+        },
+        hit() {
+          walls++;
+        },
+      };
+    }
+    let fired = false;
+    const missileHits: number[] = [];
+    run(combat, p, 8, () => {
+      const fire = combat.lock.locked && !fired;
+      if (fire) fired = true;
+      return { gun: false, missile: fire, flares: false, ray: ray() };
+    }, () => {
+      for (const h of combat.pvpHits) if (h.missile) missileHits.push(h.amount);
+      combat.pvpHits.length = 0;
+    });
+    expect(fired).toBe(true);
+    return { missileHits, other, walls };
+  }
+
+  it('a wall shields a pilot just behind it from the missile, even inside the proximity fuze', () => {
+    // 4 m short of the target, well inside the fuze's reach.
+    const { missileHits } = missileThrough(4);
+    expect(missileHits.length).toBe(0);
+  });
+
+  it('a wall beyond the pilot does not stop the missile reaching them', () => {
+    const { missileHits } = missileThrough(-20);
+    expect(missileHits.length).toBe(1);
+  });
+
   it('the launch names the pilot it is locked on to, so they get a warning', () => {
     const { combat, p, ray } = duel();
     const launches = run(combat, p, 4, () => ({ gun: false, missile: combat.lock.locked, flares: false, ray: ray() }))

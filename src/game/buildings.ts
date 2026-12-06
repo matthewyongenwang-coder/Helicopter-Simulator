@@ -159,6 +159,12 @@ export class BuildingDamage {
     const h = BuildingDamage.rubble(b);
     let first = true;
     for (let k = 0; k < data.length; k += COLLIDER_STRIDE) {
+      // A helipad on its roof goes with it (ground pads never stand on a building's spot).
+      if (data[k + 8] === ColliderKind.Helipad && Math.abs(data[k] - b.lx) < 0.05 && Math.abs(data[k + 2] - b.lz) < 0.05 && data[k + 1] > b.base + 2) {
+        data[k + 1] = -1e4;
+        data[k + 4] = 0;
+        continue;
+      }
       if (data[k + 8] !== ColliderKind.Building || data[k] !== b.lx || data[k + 2] !== b.lz) continue;
       if (first) {
         data[k + 1] = b.base + h / 2;

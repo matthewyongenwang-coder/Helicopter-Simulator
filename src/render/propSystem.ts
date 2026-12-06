@@ -515,6 +515,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       for (let i = 0; i < n; i++) {
         const o = i * PAD_STRIDE, p = cell.pads;
         mesh.setMatrixAt(i, compose(p[o], p[o + 1], p[o + 2], p[o + 3], p[o + 4], 1, p[o + 4]));
+        // A rooftop pad falls with its building; ground pads share no building's spot.
+        this.trackBuilding(rec, p[o], p[o + 2], mesh, i);
       }
       mesh.receiveShadow = true;
       this.addPart(rec, mesh, 5000);

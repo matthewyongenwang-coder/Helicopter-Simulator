@@ -37,6 +37,16 @@ describe('buildings', () => {
     expect(c.topAt(100, 100, 1000)).toBeLessThan(8);
   });
 
+  it('takes its rooftop helipad down with it', () => {
+    const c = new ColliderSet();
+    // The building, and a pad on its roof at 30 m.
+    const data = new Float32Array([100, 15, 100, 10, 15, 10, 1, 0, 0, 100, 29.85, 100, 8, 0.15, 8, 1, 0, 2]);
+    c.add('0,0', 0, 0, data);
+    const b = new BuildingDamage(c);
+    for (let i = 0; i < 20; i++) b.blast(100, 10, 88, 1500, 12);
+    expect(data[10] + data[13]).toBeLessThan(0);
+  });
+
   it('stays down when its cell streams back in', () => {
     const { b } = setup();
     for (let i = 0; i < 20; i++) b.blast(100, 10, 88, 1500, 12);

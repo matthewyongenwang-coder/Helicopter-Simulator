@@ -147,11 +147,10 @@ function goOnline(): void {
   mp = new Multiplayer(game, new NetClient(relayUrl, roomCode, cleanName(settings.callsign)));
   mp.onNotice = (text, kind) => combatHud.say(text, kind);
   // Auto-balance chose a side: start from that team's base.
-  mp.onTeam = (changed) => {
+  // Auto-balance picks only before the first spawn (Fly settles the team), so this is the menu's.
+  mp.onTeam = () => {
     game.lastPad = game.findSpawn();
     menu.refreshPads();
-    // Already out (before the room answered) at the other side's base: move to this team's.
-    if (changed && game.mode === 'fly' && game.flightTime < 20) game.deploy(game.aircraft, game.findSpawn());
   };
   game.onNet = (dt) => mp?.update(dt);
 }
@@ -334,8 +333,11 @@ menu = new Menu(menuRoot, {
   } : undefined,
   setCallsign: () => {
     if (!mp) return;
+    // Reconnecting under the new name keeps the side already chosen.
+    const picked = mp.teamPicked;
     goOffline();
     goOnline();
+    if (picked) mp?.setTeam(game.team);
   },
 });
 
