@@ -86,6 +86,8 @@ export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?:
 const DRAW_RANGE = 6000;
 /** Seconds without a pose before a player counts as away (a hidden tab), for who runs the match. */
 const HOST_AWAY = 3;
+/** Seconds after a join before the collapses are sent a second time. */
+const REPLAY_AGAIN = 8;
 /** Rounds and missile tracks go out this often, s. */
 const SHOT_SEND = 0.1;
 const TRACK_SEND = 0.1;
@@ -135,6 +137,8 @@ export class Multiplayer {
   private collapsed = new Set<string>();
   /** Collapses waiting to go out, a few a frame. */
   private collapseOut: string[] = [];
+  /** When the collapses go out once more after a join (0: not due). */
+  private replayAgainAt = 0;
   /** Auto-balance put this player on a team. */
   onTeam: (() => void) | null = null;
 
@@ -303,8 +307,22 @@ export class Multiplayer {
       if (this.peers.size) this.collapseOut.push(id);
     }
     if (!this.peers.size || this.client.status !== 'online') return;
+    // The relay gives no receipt, and a stalled link can still deliver a burst it drops part
+    // of: a few seconds after a join the whole set goes out once more (a collapse that already
+    // happened changes nothing).
+    if (this.replayAgainAt && performance.now() / 1000 >= this.replayAgainAt) {
+      this.replayAgainAt = 0;
+      if (this.hosting) this.replayCollapses(false);
+    }
     // Paced to what the relay allows each second, after the game's own events; the rest wait.
     for (const id of this.collapseOut.splice(0, this.client.spareEvents)) this.client.send({ t: 'ev', e: { k: 'bld', id } });
+  }
+
+  /** Queue every collapse of the match to go out (those not already waiting). */
+  private replayCollapses(again: boolean): void {
+    const waiting = new Set(this.collapseOut);
+    for (const id of this.collapsed) if (!waiting.has(id)) this.collapseOut.push(id);
+    if (again) this.replayAgainAt = performance.now() / 1000 + REPLAY_AGAIN;
   }
 
   /** Pilots shown, for combat to aim at and hit: in a match, only the other team. */
@@ -600,7 +618,7 @@ export class Multiplayer {
     };
     this.peers.set(p.id, peer);
     // Someone new: the player running the match tells them which buildings are already down.
-    if (this.hosting) for (const id of this.collapsed) this.collapseOut.push(id);
+    if (this.hosting) this.replayCollapses(true);
     return peer;
   }
 

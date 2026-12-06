@@ -113,11 +113,28 @@ export class NetClient {
    * game's own events, at 80 or fewer: no window of the relay's can then hold more.
    */
   get spareEvents(): number {
+    // Anything still waiting in the socket would go out together with what is sent now, and
+    // could arrive at the relay as one burst: wait until it has drained. What it held leaves
+    // as it drains, so those events count from then.
+    if (this.ws && this.ws.bufferedAmount > 0) {
+      this.backedUp = true;
+      return 0;
+    }
+    if (this.backedUp) {
+      this.backedUp = false;
+      const now = performance.now();
+      this.evSent.fill(now);
+    }
     this.pruneSent();
     return Math.max(0, 80 - this.evSent.length);
   }
 
+  /** The socket was found holding unsent data: its events have not left yet. */
+  private backedUp = false;
+
   private pruneSent(): void {
+    // Events still in a backed-up socket have not left: keep counting them.
+    if (this.backedUp) return;
     const cut = performance.now() - 1000;
     let k = 0;
     while (k < this.evSent.length && this.evSent[k] <= cut) k++;

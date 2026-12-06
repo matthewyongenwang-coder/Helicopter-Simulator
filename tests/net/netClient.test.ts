@@ -92,4 +92,37 @@ describe('net client event budget', () => {
     expect(c.heardFrom(2)).toBeCloseTo(now / 1000, 6);
     expect(c.heardFrom(3)).toBe(-Infinity);
   });
+
+  it('holds the replay while the socket is still buffering, so a stall cannot release a burst', () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const c = new NetClient('ws://test', 'TDM-AAAA-BBB', 'Tester');
+    c.status = 'online';
+    const ws = FakeSocket.last!;
+    // A stalled link: sends pile up in the socket; when it clears they all arrive at once.
+    let stalled = true;
+    const buffered: number[] = [];
+    const arrived: number[] = [];
+    ws.send = () => {
+      if (stalled) {
+        buffered.push(now);
+        ws.bufferedAmount = buffered.length * 60;
+      } else arrived.push(now);
+    };
+    const queue = Array.from({ length: 400 }, (_, i) => `c|${i}|0`);
+    for (let frame = 0; frame < 60 * 12 && queue.length; frame++) {
+      now = 1000 + frame * (1000 / 60);
+      if (frame === 60 * 3) {
+        // The stall clears: everything buffered lands in one relay window.
+        stalled = false;
+        arrived.push(...buffered.map(() => now));
+        buffered.length = 0;
+        ws.bufferedAmount = 0;
+      }
+      for (const id of queue.splice(0, c.spareEvents)) c.send({ t: 'ev', e: { k: 'bld', id } });
+    }
+    expect(queue.length).toBe(0);
+    for (let offset = 0; offset < 1000; offset += 25) expect(worstWindow(arrived, offset)).toBeLessThanOrEqual(120);
+  });
 });
