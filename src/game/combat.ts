@@ -1358,7 +1358,8 @@ export class Combat {
           this.events.push({ type: 'nearMiss' });
         }
       } else if (b.owner === Owner.Player) {
-        const pilot = this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0);
+        // Anti-aircraft rounds (35 mm) carry a proximity fuse: they burst beside an aircraft.
+        const pilot = this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0) ?? (b.splash >= 3 && !b.shell && !b.bomb ? this.airOnSegment(ax, ay, az, b.x, b.y, b.z, b.splash) : null);
         const hit = pilot ? null : this.segmentPart(ax, ay, az, b.x, b.y, b.z);
         if (pilot) {
           this.pvpHits.push({ id: pilot.id, amount: b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: b.pen ?? 12, fx: ax, fy: ay, fz: az });
@@ -1421,6 +1422,14 @@ export class Combat {
       if (!gone) list[n++] = b;
     }
     list.length = n;
+  }
+
+  /** The first live aircraft the segment passes within `pad` of. */
+  private airOnSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number): PilotTarget | null {
+    for (const q of this.pilots) {
+      if (q.alive && q.air && segPointDist(ax, ay, az, bx, by, bz, q.x, q.y, q.z) < q.radius + pad) return q;
+    }
+    return null;
   }
 
   /** The first live pilot whose sphere (grown by `pad`) the segment passes through. */

@@ -621,13 +621,25 @@ export class Game {
       inp.barrel = b;
       // Point the gun at what is under the sight, raised for the shell's drop.
       const a = c.aim;
-      const dx = a.x - b.x, dz = a.z - b.z;
-      let dy = a.y - b.y;
       const speed = L.cannon ? L.cannon.shells[c.shell].speed : L.gun?.speed ?? 900;
+      let ax = a.x, ay = a.y, az = a.z;
+      // The anti-aircraft truck's radar: an aircraft near the sight line is tracked and led.
+      const air = isGround(spec) && spec.class === 'spaa' ? this.radarTrack(ray, b) : null;
+      if (air) {
+        let px = air.x, py = air.y, pz = air.z;
+        for (let k = 0; k < 3; k++) {
+          const t = Math.hypot(px - b.x, py - b.y, pz - b.z) / speed;
+          px = air.x + air.vx * t; py = air.y + air.vy * t; pz = air.z + air.vz * t;
+        }
+        ax = px; ay = py; az = pz;
+      }
+      this.radarLock = !!air;
+      const dx = ax - b.x, dz = az - b.z;
+      let dy = ay - b.y;
       const tof = Math.hypot(dx, dy, dz) / speed;
       dy += 0.5 * 9.81 * tof * tof;
       h.aimDir = this.aimDir.set(dx, dy, dz).normalize();
-      const reach = Math.max(30, Math.min(2500, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)));
+      const reach = Math.max(30, Math.min(2500, Math.hypot(ax - b.x, ay - b.y, az - b.z)));
       const bm = this.barrelMark;
       bm.x = b.x + b.dx * reach; bm.y = b.y + b.dy * reach - 0.5 * 9.81 * tof * tof; bm.z = b.z + b.dz * reach;
       bm.on = true;
@@ -825,6 +837,25 @@ export class Game {
     // Jets: the guns are fixed, so the reticle sits where the nose points.
     if (this.rig.bodyChase && this.rig.mode === 'chase') return this.boresightY;
     return AIM_NDC_Y[this.rig.mode];
+  }
+
+  /** The anti-aircraft truck's radar has an aircraft. */
+  radarLock = false;
+
+  /** An aircraft within 6° of the sight line and 4 km, nearest the line first. */
+  private radarTrack(ray: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }, b: { x: number; y: number; z: number }) {
+    let best: (typeof this.combat.pilots)[number] | null = null, bestDot = Math.cos((6 * Math.PI) / 180);
+    for (const q of this.combat.pilots) {
+      if (!q.alive || !q.air) continue;
+      const dx = q.x - ray.ox, dy = q.y - ray.oy, dz = q.z - ray.oz, d = Math.hypot(dx, dy, dz);
+      if (d < 20 || Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z) > 4000) continue;
+      const dot = (dx * ray.dx + dy * ray.dy + dz * ray.dz) / d;
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = q;
+      }
+    }
+    return best;
   }
 
   /** Jets: the nose's line on screen, this frame. */

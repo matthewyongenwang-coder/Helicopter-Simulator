@@ -452,6 +452,7 @@ function combatPills(): [string, string][] {
   if (c.incoming > 0) out.push(['warning blink', `Missile · ${k.flares} flares`]);
   else if (c.samLocking) out.push(['caution', 'SAM radar lock']);
   if (c.threats.length > 0 && c.incoming === 0) out.push(['caution', 'Under fire']);
+  if (game.radarLock) out.push(['info', 'Radar tracking']);
   return out;
 }
 
