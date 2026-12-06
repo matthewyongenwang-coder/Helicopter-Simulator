@@ -59,10 +59,13 @@ export class NetClient {
         this.status = 'full';
         this.closed = true;
       }
+      const at = performance.now() / 1000;
+      // Who is still running, kept apart from the inbox so a dropped pose still counts.
+      if ('from' in msg && typeof msg.from === 'number') this.heard.set(msg.from, at);
       // A hidden tab stops drawing frames but keeps receiving: drop poses rather than pile them up.
       // Events (wrecks) are always kept.
       if (msg.t === 'p' && this.inbox.length > 400) return;
-      this.inbox.push({ at: performance.now() / 1000, msg });
+      this.inbox.push({ at, msg });
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
@@ -119,6 +122,14 @@ export class NetClient {
     let k = 0;
     while (k < this.evSent.length && this.evSent[k] <= cut) k++;
     if (k) this.evSent.splice(0, k);
+  }
+
+  /** When each player was last heard from (seconds, performance clock). */
+  private heard = new Map<number, number>();
+
+  /** When this player's last message arrived, even one dropped from a full inbox (-Infinity: never). */
+  heardFrom(id: number): number {
+    return this.heard.get(id) ?? -Infinity;
   }
 
   /** Everything received since the last call. */

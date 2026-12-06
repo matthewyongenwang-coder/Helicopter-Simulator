@@ -4,10 +4,14 @@ import { NetClient } from '../../src/net/netClient';
 /** A socket that is always open. */
 class FakeSocket {
   static OPEN = 1;
+  static last: FakeSocket | null = null;
+  constructor() {
+    FakeSocket.last = this;
+  }
   readyState = 1;
   bufferedAmount = 0;
   onopen: (() => void) | null = null;
-  onmessage: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   send(): void {}
@@ -66,5 +70,26 @@ describe('net client event budget', () => {
     expect(c.spareEvents).toBe(0);
     now += 2;
     expect(c.spareEvents).toBe(80);
+  });
+
+  it('still knows a player is running after a full inbox drops their poses', () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const c = new NetClient('ws://test', 'TDM-AAAA-BBB', 'Tester');
+    const ws = FakeSocket.last!;
+    const deliver = (m: object) => ws.onmessage!({ data: JSON.stringify(m) });
+    deliver({ t: 'welcome', id: 9, peers: [] });
+    // A hidden tab: frames stop, poses pile up past what the inbox keeps.
+    const pose = (from: number) => ({ t: 'p', from, a: 'mbt', s: [0, 0, 0, 0, 0, 0, 1, 0, 0, 0], r: 0, f: 0 });
+    for (let i = 0; i < 450; i++) {
+      now += 50;
+      deliver(pose(2));
+    }
+    const inbox = c.take();
+    expect(inbox.length).toBeLessThan(410);
+    // The last pose was dropped from the inbox, but its arrival still counts.
+    expect(c.heardFrom(2)).toBeCloseTo(now / 1000, 6);
+    expect(c.heardFrom(3)).toBe(-Infinity);
   });
 });
