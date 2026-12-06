@@ -10,10 +10,13 @@ import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
 import type { TrailState } from '../render/effects';
 import { RemoteAircraft, type RemotePose } from '../render/remoteView';
 import type { PilotTarget } from './combat';
-import { armourFace, faceEdge } from './armour';
+import { armourFace } from './armour';
 
-/** Within this of an edge between armour faces (radians), a hit is judged on its own. */
-const FACE_MARGIN = (12 * Math.PI) / 180;
+/** Hits on a ground vehicle share a message only from within this bearing (radians). */
+const BEARING_BIN = (2 * Math.PI) / 180;
+/** How far out along that bearing the message's origin is put: far enough that where the
+ * target sees itself (a few metres from where this game sees it) barely turns it. */
+const ORIGIN_OUT = 2000;
 import { sizeOf, type Game } from './game';
 
 /**
@@ -80,15 +83,18 @@ export function running(heardAt: number, now: number): boolean {
  * the same target, penetration and missile, and (on a ground vehicle) the same armour face,
  * worked out as the target does, from where the shot came and the way the vehicle faces.
  */
-export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?: number; fz?: number }, target?: { x: number; z: number; heading: number; vehicle: string }): string {
+export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?: number; fz?: number }, target?: { x: number; z: number; heading: number; vehicle: string }): { key: string; fx?: number; fz?: number } {
   const pen = Math.round(hit.pen ?? 12);
+  const head = `${hit.id}|${hit.missile ? 1 : 0}|${pen}`;
   const ground = !!target && Object.hasOwn(VEHICLES, target.vehicle) && isGround(VEHICLES[target.vehicle]);
-  if (!ground || hit.fx === undefined) return `${hit.id}|${hit.missile ? 1 : 0}|${pen}|-`;
-  // The target judges by its own pose, which this game sees a little late. Near an edge
-  // between faces the two views can disagree, so such a hit goes out on its own, with its
-  // own origin, and the target decides it alone.
-  if (faceEdge(hit.fx, hit.fz!, target.x, target.z, target.heading) < FACE_MARGIN) return `${hit.id}|${hit.missile ? 1 : 0}|${pen}|@${hit.fx.toFixed(1)},${hit.fz!.toFixed(1)}`;
-  return `${hit.id}|${hit.missile ? 1 : 0}|${pen}|${armourFace(hit.fx, hit.fz!, target.x, target.z, target.heading)}`;
+  if (!ground || hit.fx === undefined) return { key: `${head}|-`, fx: hit.fx, fz: hit.fz };
+  // The target judges each message by its own pose and the one origin the message carries.
+  // Hits share a message only when they came from the same bearing (to BEARING_BIN), and the
+  // message carries that bearing as its origin, far out along it: whatever pose the target
+  // has, it judges them all by exactly the direction they came from.
+  const q = Math.round(Math.atan2(hit.fx - target.x, -(hit.fz! - target.z)) / BEARING_BIN);
+  const a = q * BEARING_BIN;
+  return { key: `${head}|b${q}`, fx: target.x + Math.sin(a) * ORIGIN_OUT, fz: target.z - Math.cos(a) * ORIGIN_OUT };
 }
 
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
@@ -554,7 +560,9 @@ export class Multiplayer {
       const armor = spec.armor[armourFace(fx, fz, h.pos.x, h.pos.z, h.att.heading)];
       const pen = e.p ?? 12;
       if (pen < armor) {
-        g.injected.push({ type: 'impact', x: h.pos.x + dx * 0.02, y: h.pos.y + 1, z: h.pos.z + dz * 0.02, water: false, hit: true, player: false });
+        // Sparks on the face it glanced off, a couple of metres out toward the shot.
+        const dl = Math.hypot(dx, dz) || 1;
+        g.injected.push({ type: 'impact', x: h.pos.x + (dx / dl) * 2, y: h.pos.y + 1, z: h.pos.z + (dz / dl) * 2, water: false, hit: true, player: false });
         return;
       }
       if (e.m && pen >= 500) amount *= PVP.heavyMissile;
@@ -591,13 +599,14 @@ export class Multiplayer {
     let urgent = false;
     for (const hit of c.pvpHits) {
       const pen = Math.round(hit.pen ?? 12);
-      const key = hitGroup(hit, this.peers.get(hit.id));
+      const g = hitGroup(hit, this.peers.get(hit.id));
+      const key = g.key;
       const acc = this.hitAcc.get(key) ?? { to: hit.id, a: 0, c: 0, m: hit.missile, p: pen };
       acc.a += hit.amount;
       acc.c = Math.max(acc.c, hit.crit);
-      if (hit.fx !== undefined) {
-        acc.fx = hit.fx;
-        acc.fz = hit.fz;
+      if (g.fx !== undefined) {
+        acc.fx = g.fx;
+        acc.fz = g.fz;
       }
       urgent ||= hit.missile;
       this.hitAcc.set(key, acc);

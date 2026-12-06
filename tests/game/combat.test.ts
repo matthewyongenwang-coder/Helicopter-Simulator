@@ -405,6 +405,31 @@ describe('pilot against pilot', () => {
     expect(combat.pvpHits.length).toBe(0);
   });
 
+  it('an AA burst passes over a shielded aircraft to one in the open within reach', () => {
+    const { combat, p, other } = duel();
+    other.air = true;
+    const wallZ = other.z + 5;
+    combat.solids = {
+      test(ax, ay, az, bx, by, bz, out) {
+        if ((az - wallZ) * (bz - wallZ) > 0 || az === bz) return false;
+        const t = (az - wallZ) / (az - bz);
+        Object.assign(out, { t, x: ax + (bx - ax) * t, y: ay + (by - ay) * t, z: wallZ, nx: 0, ny: 0, nz: Math.sign(az - bz) });
+        return true;
+      },
+      hit() {},
+    };
+    // A second aircraft on this side of the wall, 4 m off the round's line: in reach, not touched.
+    const open = { id: 8, x: other.x - 3, y: other.y, z: wallZ + 2, vx: 0, vy: 0, vz: 0, radius: 3.5, alive: true, air: true };
+    combat.pilots = [other, open];
+    combat.bullets.push({ x: other.x + 1, y: other.y, z: other.z + 60, vx: 0, vy: 0, vz: -1100, life: 3, owner: 0, damage: 40, splash: 4, tracer: false, nearMissed: true, pen: 20 });
+    const ids: number[] = [];
+    run(combat, p, 0.3, () => ({ gun: false, missile: false, flares: false, ray: null }), () => {
+      ids.push(...combat.pvpHits.map((h) => h.id));
+      combat.pvpHits.length = 0;
+    });
+    expect(ids).toEqual([8]);
+  });
+
   it('the same round with no wall bursts beside the aircraft', () => {
     const { combat, p, other } = duel();
     other.air = true;

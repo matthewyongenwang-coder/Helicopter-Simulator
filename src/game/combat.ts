@@ -1374,10 +1374,10 @@ export class Combat {
       } else if (b.owner === Owner.Player) {
         // Anti-aircraft rounds (35 mm) carry a proximity fuse: they burst beside an aircraft.
         const direct = this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0);
-        let near = !direct && b.splash >= 3 && !b.shell && !b.bomb ? this.airOnSegment(ax, ay, az, b.x, b.y, b.z, b.splash) : null;
         // A proximity burst does not reach through a building (seen from where the round was,
-        // on the open side of any wall this step ran into).
-        if (near && this.occluded(ax, ay, az, near.x, near.y, near.z)) near = null;
+        // on the open side of any wall this step ran into): the first aircraft in reach that
+        // it can see.
+        const near = !direct && b.splash >= 3 && !b.shell && !b.bomb ? this.airOnSegment(ax, ay, az, b.x, b.y, b.z, b.splash, true) : null;
         const pilot = direct ?? near;
         const hit = pilot ? null : this.segmentPart(ax, ay, az, b.x, b.y, b.z);
         if (pilot) {
@@ -1445,9 +1445,12 @@ export class Combat {
   }
 
   /** The first live aircraft the segment passes within `pad` of. */
-  private airOnSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number): PilotTarget | null {
+  private airOnSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number, inSight: boolean): PilotTarget | null {
     for (const q of this.pilots) {
-      if (q.alive && q.air && segPointDist(ax, ay, az, bx, by, bz, q.x, q.y, q.z) < q.radius + pad) return q;
+      if (!q.alive || !q.air || segPointDist(ax, ay, az, bx, by, bz, q.x, q.y, q.z) >= q.radius + pad) continue;
+      // Behind a building from the segment's start: on to the next.
+      if (inSight && this.occluded(ax, ay, az, q.x, q.y, q.z)) continue;
+      return q;
     }
     return null;
   }
