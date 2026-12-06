@@ -190,8 +190,8 @@ export const PVP = {
   missileCrit: 0.08,
   /** Proximity fuse radius, m: it has to get close, but when it does it counts. */
   fuse: 6,
-  /** Chance a missile chasing a pilot takes a flare they drop (rolled at most every 0.7 s). */
-  decoy: 0.7,
+  /** Base chance a missile chasing a pilot takes a flare they drop (rolled at most every 0.7 s; see FLARES). */
+  decoy: 0.4,
   /** Hits are summed and sent this often, s. */
   hitBatch: 0.1,
   /** The largest single hit message a game accepts. */
@@ -212,6 +212,28 @@ export const PVP = {
  * less, and a target that swings far off the missile's nose is lost, so a hard, well-timed
  * break or flip in the last second or two can make it miss. Flares remain the sure answer.
  */
+/**
+ * Flares only lower the odds. A salvo is weighed once per missile; what it is
+ * worth depends on how far the missile still has to fly (a seeker already
+ * filled by the target ignores a flare at the last moment) and on aspect (a
+ * missile coming from behind sees the hot exhaust and is harder to fool). A
+ * seduced missile keeps looking: while the real aircraft stays in its field
+ * of view it may take it back, and does whenever the flare burns out.
+ */
+export const FLARES = {
+  /** Closer than this the decoy chance falls away, reaching `closeScale` at 0 m. */
+  closeRange: 450,
+  closeScale: 0.25,
+  /** Multiplier for a missile closing from directly behind (rear aspect) and head-on. */
+  rearScale: 0.75,
+  headScale: 1.15,
+  /** How often a seduced seeker checks for the real target, s, and the chance each time. */
+  recheck: 0.3,
+  reacquire: 0.22,
+  /** A SAM launched into fresh flares starts on one this often. */
+  launchInto: 0.2,
+};
+
 export const SEEKER = {
   /**
    * The seeker's picture of the target (position, velocity and turn) lags the real one by
@@ -248,8 +270,8 @@ export const ENEMY = {
     life: 13,
     damage: 0.7,
     fuse: 6.5,
-    /** Chance one flare salvo pulls a missile off. */
-    decoy: 0.8,
+    /** Base chance one flare salvo pulls a missile off (see FLARES for what scales it). */
+    decoy: 0.42,
   },
 };
 

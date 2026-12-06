@@ -1,4 +1,4 @@
-import { COMPOUNDS, ENEMY, LOADOUTS, PVP, SEEKER, type EnemyGun, type Loadout } from '../data/weapons';
+import { COMPOUNDS, ENEMY, FLARES, LOADOUTS, PVP, SEEKER, type EnemyGun, type Loadout } from '../data/weapons';
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
@@ -193,6 +193,10 @@ export interface Missile {
   source: PartState | null;
   /** Combat time a pilot's flare was last weighed against this missile. */
   decoyAt?: number;
+  /** The aircraft a flare pulled it off, which the seeker may take back. */
+  prey?: MissileTarget;
+  /** Combat time the seeker last looked for its prey while on a flare. */
+  recheckAt?: number;
   /** The seeker's lagging picture of an aircraft target: position, velocity, acceleration, and the last true velocity. */
   seen?: number[];
   /** This aircraft's missiles: a number other pilots' games know it by. */
@@ -903,7 +907,7 @@ export class Combat {
         this.releaseFlares(p);
         const decoy = this.flares[this.flares.length - 1];
         for (const m of this.missiles) {
-          if (m.enemy && m.target.kind === 'player' && decoy && this.rand() < ENEMY.sam.decoy) m.target = { kind: 'flare', flare: decoy };
+          if (m.enemy && m.target.kind === 'player' && decoy) this.tryDecoy(m, decoy, ENEMY.sam.decoy, p.x, p.y, p.z, p.vx, p.vy, p.vz);
         }
       }
     }
@@ -1122,7 +1126,10 @@ export class Combat {
     };
     // Flares already burning may take it straight away.
     const fresh = this.flares.filter((f) => f.age < 1.6 && !f.remote);
-    if (fresh.length && this.rand() < 0.5) m.target = { kind: 'flare', flare: fresh[fresh.length - 1] };
+    if (fresh.length && this.rand() < FLARES.launchInto) {
+      m.prey = m.target;
+      m.target = { kind: 'flare', flare: fresh[fresh.length - 1] };
+    }
     this.missiles.push(m);
     this.events.push({ type: 'missileLaunch', enemy: true, x: q.mx, y: q.my, z: q.mz });
   }
@@ -1230,7 +1237,61 @@ export class Combat {
       if (m.enemy || m.target.kind !== 'pilot' || m.target.id !== from) continue;
       if (m.decoyAt !== undefined && this.time - m.decoyAt < 0.7) continue;
       m.decoyAt = this.time;
-      if (this.rand() < PVP.decoy) m.target = { kind: 'flare', flare: f };
+      const q = this.pilots.find((o) => o.id === from && o.alive);
+      if (q) this.tryDecoy(m, f, PVP.decoy, q.x, q.y, q.z, q.vx, q.vy, q.vz);
+      else if (this.rand() < PVP.decoy) {
+        m.prey = m.target;
+        m.target = { kind: 'flare', flare: f };
+      }
+    }
+  }
+
+  /**
+   * Weigh one flare salvo against a missile chasing an aircraft at (x, y, z) moving at v.
+   * It only shifts the odds: less when the missile is nearly there or coming up the exhaust.
+   */
+  tryDecoy(m: Missile, f: Flare, base: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): boolean {
+    const rx = x - m.x, ry = y - m.y, rz = z - m.z;
+    const range = Math.hypot(rx, ry, rz) || 1;
+    const close = Math.min(1, range / FLARES.closeRange);
+    let chance = base * (FLARES.closeScale + (1 - FLARES.closeScale) * close);
+    const sp = Math.hypot(vx, vy, vz);
+    if (sp > 5) {
+      // +1: the missile looks along the target's motion (from behind); −1: head-on.
+      const a = (rx * vx + ry * vy + rz * vz) / (range * sp);
+      chance *= a > 0 ? 1 + (FLARES.rearScale - 1) * a : 1 + (FLARES.headScale - 1) * -a;
+    }
+    if (this.rand() >= chance) return false;
+    m.prey = m.target;
+    m.recheckAt = this.time;
+    m.target = { kind: 'flare', flare: f };
+    return true;
+  }
+
+  /** A seeker on a flare looks for the aircraft it lost: back on it when the flare dies, or by chance while in view. */
+  private seekPrey(m: Missile, p: PlayerState): void {
+    const prey = m.prey;
+    if (!prey || m.target.kind !== 'flare') return;
+    let x: number, y: number, z: number;
+    if (prey.kind === 'player') {
+      if (!p.alive) return;
+      x = p.x; y = p.y; z = p.z;
+    } else if (prey.kind === 'pilot') {
+      const q = this.pilots.find((o) => o.id === prey.id && o.alive);
+      if (!q) return;
+      x = q.x; y = q.y; z = q.z;
+    } else return;
+    const ox = x - m.x, oy = y - m.y, oz = z - m.z;
+    const ol = Math.hypot(ox, oy, oz) || 1;
+    const inView = (ox * m.dx + oy * m.dy + oz * m.dz) / ol > Math.cos((SEEKER.gimbal * Math.PI) / 180);
+    if (!inView) return;
+    const f = m.target.flare;
+    const burnt = f.age >= f.life;
+    if (!burnt && this.time - (m.recheckAt ?? 0) < FLARES.recheck) return;
+    m.recheckAt = this.time;
+    if (burnt || this.rand() < FLARES.reacquire) {
+      m.target = prey;
+      m.seen = undefined;
     }
   }
 
@@ -1372,6 +1433,7 @@ export class Combat {
     const spec = m.enemy ? ENEMY.sam : (this.loadout.missile ?? LOADOUTS.attack.missile!);
     const ax = m.x, ay = m.y, az = m.z;
     m.age += dt;
+    if (m.prey) this.seekPrey(m, p);
     if (m.age < m.delay) {
       // Dropping clear of the rail.
       m.vy -= G * dt;

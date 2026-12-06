@@ -112,6 +112,24 @@ describe('combat', () => {
     expect(hits.length).toBe(0);
   });
 
+  it('flares only lower the odds, less so close in', () => {
+    const { combat } = setup(2600, 200);
+    const flare = { x: 0, y: 100, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 4 };
+    const trial = (range: number) => {
+      let n = 0;
+      for (let i = 0; i < 2000; i++) {
+        const m = { target: { kind: 'player' } } as unknown as Parameters<Combat['tryDecoy']>[0];
+        Object.assign(m, { x: 0, y: 100, z: range, dx: 0, dy: 0, dz: -1, alive: true, enemy: true });
+        if (combat.tryDecoy(m, flare, ENEMY.sam.decoy, 0, 100, 0, 30, 0, 0)) n++;
+      }
+      return n / 2000;
+    };
+    const far = trial(1500), near = trial(60);
+    expect(far).toBeGreaterThan(0.25);
+    expect(far).toBeLessThan(0.6);
+    expect(near).toBeLessThan(far * 0.5);
+  });
+
   it('flares pull missiles off the aircraft', () => {
     const { combat, p } = setup(2600, 200);
     let fired = false;
