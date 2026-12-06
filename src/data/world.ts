@@ -38,6 +38,19 @@ export const WORLD = {
     octaves: 5,
     height: 1150,
     base: 130,
+    /** Downhill ribs and gullies cut into the flanks: first wavelength and depth (m), and their octaves. */
+    gullies: {
+      wavelength: 420,
+      depth: 28,
+      octaves: 3,
+      lacunarity: 2.2,
+      gain: 0.4,
+      /** Massif slope (rise over run) over which the gullies grow in. */
+      slopeLow: 0.08,
+      slopeHigh: 0.55,
+      /** Octaves of the massif used to find which way is downhill. */
+      slopeOctaves: 3,
+    },
   },
 
   detail: {

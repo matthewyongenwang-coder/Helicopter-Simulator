@@ -4,7 +4,7 @@ import { compoundInCell, type CompoundSite } from './compounds';
 import { supplyInCell, type SupplySite } from './supply';
 import { newRoadHit, Roads, type RoadHit } from './roads';
 import { Settlements } from './settlements';
-import { newSample, newSurface, smoothstep, Terrain, type Surface, type TerrainSample } from './terrain';
+import { blendCover, newSample, newSurface, smoothstep, Terrain, type Surface, type TerrainSample } from './terrain';
 
 export interface GroundNormal {
   nx: number;
@@ -182,6 +182,8 @@ export class World {
       out.r += (0.4 - out.r) * k * 0.7;
       out.g += (0.39 - out.g) * k * 0.7;
       out.b += (0.36 - out.b) * k * 0.7;
+      out.rock *= 1 - k;
+      out.snow *= 1 - k;
       out.trees = 0;
     }
   }
@@ -194,6 +196,6 @@ export class World {
     const dz = this.height(x, z + eps) - this.height(x, z - eps);
     const h = this.sample(x, z, 0, s);
     this.classify(x, z, h, Math.hypot(dx, dz) / (2 * eps), s, out);
-    return out;
+    return blendCover(out);
   }
 }

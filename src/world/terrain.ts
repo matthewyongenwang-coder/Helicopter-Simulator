@@ -28,9 +28,18 @@ export function newSample(): TerrainSample {
 
 export interface Surface {
   biome: Biome;
+  /**
+   * Ground colour. After `classify` this is the soil and vegetation alone; rock and
+   * snow are the separate cover amounts below, which the terrain shader lays on per
+   * pixel. `blendCover` folds them into the colour for everything else.
+   */
   r: number;
   g: number;
   b: number;
+  /** Bare rock 0–1, its brightness, and snow cover 0–1 (snow lies over the rock). */
+  rock: number;
+  rockShade: number;
+  snow: number;
   /** Tree cover 0–1 and whether conifers dominate. */
   trees: number;
   conifer: number;
@@ -38,7 +47,27 @@ export interface Surface {
 }
 
 export function newSurface(): Surface {
-  return { biome: Biome.Plains, r: 0, g: 0, b: 0, trees: 0, conifer: 0, moisture: 0 };
+  return { biome: Biome.Plains, r: 0, g: 0, b: 0, rock: 0, rockShade: 1, snow: 0, trees: 0, conifer: 0, moisture: 0 };
+}
+
+/** Fold a surface's rock and snow cover into its colour: what the ground looks like from afar. */
+export function blendCover(out: Surface): Surface {
+  if (out.rock > 0) {
+    const k = BIOME_COLORS[Biome.Rock], t = out.rock, sh = out.rockShade;
+    out.r = lerp(out.r, k[0] * sh, t); out.g = lerp(out.g, k[1] * sh, t); out.b = lerp(out.b, k[2] * sh, t);
+  }
+  if (out.snow > 0) {
+    const k = BIOME_COLORS[Biome.Snow], t = out.snow;
+    out.r = lerp(out.r, k[0], t); out.g = lerp(out.g, k[1], t); out.b = lerp(out.b, k[2], t);
+  }
+  out.rock = 0;
+  out.snow = 0;
+  return out;
+}
+
+/** Rock and snow packed into one byte-friendly value: 0 bare ground, 0.5 rock, 1 snow. */
+export function coverCode(s: Surface): number {
+  return lerp(0.5 * s.rock, 1, s.snow);
 }
 
 const CROPS: [number, number, number][] = [
@@ -127,8 +156,17 @@ export class Terrain {
       const m = this.nMtnMask.fbm(wx, wz, P.mountains.maskScale, 2, mw) + 0.35 * c;
       mm = smoothstep(P.mountains.maskLow, P.mountains.maskHigh, m) * smoothstep(0.06, 0.3, c);
       if (mm > 0) {
-        const r = this.nMtn.ridged(wx, wz, P.mountains.scale, P.mountains.octaves, mw);
-        e += mm * (P.mountains.base + P.mountains.height * r * r);
+        const M = P.mountains;
+        const r = this.nMtn.ridged(wx, wz, M.scale, M.octaves, mw);
+        e += mm * (M.base + M.height * r * r);
+        // Erosion: ribs and gullies running straight down the flanks, from the slope of the broad massif.
+        const eps = 45;
+        const so = M.gullies.slopeOctaves;
+        const r0 = this.nMtn.ridged(wx, wz, M.scale, so, 0);
+        const rx = this.nMtn.ridged(wx + eps, wz, M.scale, so, 0);
+        const rz = this.nMtn.ridged(wx, wz + eps, M.scale, so, 0);
+        const k = (mm * M.height) / eps;
+        e += mm * this.gullies(wx, wz, k * (rx * rx - r0 * r0), k * (rz * rz - r0 * r0), mw);
       }
     }
 
@@ -172,6 +210,49 @@ export class Terrain {
     return e;
   }
 
+  /**
+   * Erosion relief for ground whose slope is (gx, gz): ribs and gullies that run
+   * straight downhill, as phasor noise from jittered cells so they break, wander and
+   * branch. Each octave is steered by the slope including the octaves before it,
+   * so the fine runnels feed into the coarse ones.
+   */
+  private gullies(x: number, z: number, gx: number, gz: number, mw: number): number {
+    const G = WORLD.mountains.gullies;
+    const TAU = Math.PI * 2;
+    let out = 0, wl = G.wavelength, amp = G.depth;
+    for (let o = 0; o < G.octaves; o++) {
+      // Fade an octave out as the LOD approaches its wavelength instead of popping it.
+      const fade = mw > 0 ? Math.min(1, Math.max(0, (wl - mw) / mw)) : 1;
+      const slope = Math.hypot(gx, gz);
+      if (fade <= 0 || slope < 1e-4) break;
+      // Unit vector across the slope: the stripes keep their phase going downhill.
+      const px = -gz / slope, pz = gx / slope;
+      const strength = smoothstep(G.slopeLow, G.slopeHigh, slope) * amp * fade;
+      const cx = Math.floor(x / wl), cz = Math.floor(z / wl);
+      let re = 0, im = 0;
+      for (let j = -1; j <= 1; j++) {
+        for (let i = -1; i <= 1; i++) {
+          const h = hash2(cx + i, cz + j, this.seed ^ (0x6a5d + o * 977));
+          const dx = x - (cx + i + (h & 1023) / 1024) * wl;
+          const dz = z - (cz + j + ((h >>> 10) & 1023) / 1024) * wl;
+          const w = Math.exp(-1.6 * (dx * dx + dz * dz) / (wl * wl));
+          const ph = (TAU * (dx * px + dz * pz)) / wl + (TAU * (h >>> 22)) / 1024;
+          re += w * Math.cos(ph);
+          im += w * Math.sin(ph);
+        }
+      }
+      const mag = Math.hypot(re, im) + 1e-9;
+      const c = re / mag, s = im / mag;
+      out += strength * c;
+      const d = (-strength * s * TAU) / wl;
+      gx += d * px;
+      gz += d * pz;
+      wl /= G.lacunarity;
+      amp *= G.gain;
+    }
+    return out;
+  }
+
   /** Moisture 0–1 at a point: wetter in valleys and near lakes, drier in the mountains. */
   moisture(x: number, z: number, s: TerrainSample): number {
     const m = 0.5 + 0.5 * this.nMoist.fbm(x, z, WORLD.biome.moistureScale, 3);
@@ -189,6 +270,9 @@ export class Terrain {
     out.moisture = moisture;
     out.trees = 0;
     out.conifer = 0;
+    out.rock = 0;
+    out.rockShade = 1;
+    out.snow = 0;
 
     if (h < -0.25) {
       // Under water: sand shelving into dark depths.
@@ -247,23 +331,6 @@ export class Terrain {
       }
     }
 
-    // Bare rock on steep ground and high up.
-    const rock = Math.max(smoothstep(B.rockSlope * 0.72, B.rockSlope * 1.25, slope), 0.85 * smoothstep(B.rockLine, B.rockLine + 170, h));
-    if (rock > 0.01) {
-      const k = BIOME_COLORS[Biome.Rock];
-      const shade = 0.85 + 0.3 * this.nTint.get(x / 140 - 11, z / 140 + 5);
-      r = lerp(r, k[0] * shade, rock); g = lerp(g, k[1] * shade, rock); b = lerp(b, k[2] * shade, rock);
-      if (rock > 0.5) biome = Biome.Rock;
-    }
-
-    // Snow above the snow line, except on the steepest faces.
-    const snow = smoothstep(snowLine - B.snowBlend, snowLine + B.snowBlend * 0.3, h) * (1 - smoothstep(0.85, 1.4, slope));
-    if (snow > 0.01) {
-      const k = BIOME_COLORS[Biome.Snow];
-      r = lerp(r, k[0], snow); g = lerp(g, k[1], snow); b = lerp(b, k[2], snow);
-      if (snow > 0.5) biome = Biome.Snow;
-    }
-
     // Beaches along any shore.
     if (h < beachTop && slope < 0.3) {
       const k = BIOME_COLORS[Biome.Beach];
@@ -273,9 +340,20 @@ export class Terrain {
       forest *= 1 - t;
     }
 
+    // Bare rock on steep ground and high up.
+    const rock = Math.max(smoothstep(B.rockSlope * 0.72, B.rockSlope * 1.25, slope), 0.85 * smoothstep(B.rockLine, B.rockLine + 170, h));
+    if (rock > 0.5) biome = Biome.Rock;
+
+    // Snow above the snow line, except on the steepest faces.
+    const snow = smoothstep(snowLine - B.snowBlend, snowLine + B.snowBlend * 0.3, h) * (1 - smoothstep(0.85, 1.4, slope));
+    if (snow > 0.5) biome = Biome.Snow;
+
     out.r = r * tint;
     out.g = g * tint;
     out.b = b * tint;
+    out.rock = rock > 0.01 ? rock : 0;
+    out.rockShade = tint * (0.85 + 0.3 * this.nTint.get(x / 140 - 11, z / 140 + 5));
+    out.snow = snow > 0.01 ? snow : 0;
     out.biome = biome;
     out.trees = forest * (1 - rock) * (1 - snow);
     if (biome === Biome.Plains || biome === Biome.Hills) out.trees = Math.max(out.trees, 0.035 * (1 - rock));
