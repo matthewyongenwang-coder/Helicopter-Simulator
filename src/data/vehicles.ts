@@ -158,13 +158,14 @@ const mbt: GroundData = {
 
 const ifv: GroundData = {
   id: 'ifv', kind: 'ground', class: 'ifv', tracked: true, name: 'M2A3', designation: 'Bradley', role: 'Infantry fighting vehicle',
-  blurb: 'A rapid 25 mm cannon for anything light and a TOW launcher for tanks. Quick, but thin-skinned.',
+  blurb: 'A rapid 25 mm cannon for anything light and a TOW launcher for tanks. Far faster than a tank, but thin-skinned.',
   mass: { empty: 30000, maxTakeoff: 31000, crew: 270, payloadStd: 0 },
   fuel: { capacity: 750, burnRated: 160, idleFraction: 0.25 },
   body: { length: 6.55, width: 3.6, height: 2.98 },
   damage: { fragility: 0.62, hardLanding: 7, crash: 22 },
-  engine: { powerKW: 450 },
-  perf: { topSpeedKmh: 100, reverseKmh: 40, turn: 46 },
+  // Tuned far past the real 450 kW for play: lighter and thinner-skinned than the tank, so it far outruns it.
+  engine: { powerKW: 1300 },
+  perf: { topSpeedKmh: 150, reverseKmh: 55, turn: 50 },
   running: { z: [-2.2, -1.3, -0.4, 0.5, 1.4, 2.25], track: 2.8, y: -0.6, radius: 0.33, stroke: 0.3 },
   turret: { y: 0.95, z: 0.4, traverse: 45, elevate: 40, elevMin: -9, elevMax: 59, gunY: 0.22, barrel: 2.6 },
   armor: { front: 60, side: 30, rear: 25, top: 15 },
