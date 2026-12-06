@@ -469,9 +469,11 @@ export class FlightAudio {
     const ctx = this.ctx;
     const t0 = ctx.currentTime + 0.01 + delay, t1 = t0 + travel;
     const bus = ctx.createGain();
+    // Loud, and with plenty of mid-range body so it carries on laptop speakers too.
+    bus.gain.value = 1.7;
     bus.connect(this.master);
     const verb = ctx.createGain();
-    verb.gain.value = 0.35;
+    verb.gain.value = 0.4;
     bus.connect(verb).connect(this.reverbIn);
     const sources: AudioScheduledSourceNode[] = [];
     const play = <T extends AudioScheduledSourceNode>(s: T, from: number, to: number, offset?: number): T => {
@@ -497,30 +499,39 @@ export class FlightAudio {
 
     // Motor and latch: a dull clunk as the leaves break free.
     const clunk = play(ctx.createOscillator(), t0 - 0.05, t0 + 0.6);
-    clunk.frequency.setValueAtTime(95, t0 - 0.05);
+    clunk.frequency.setValueAtTime(140, t0 - 0.05);
     clunk.frequency.exponentialRampToValueAtTime(42, t0 + 0.25);
     const cg = silent();
     cg.gain.setValueAtTime(0, t0 - 0.05);
-    cg.gain.linearRampToValueAtTime(0.42, t0 - 0.045);
+    cg.gain.linearRampToValueAtTime(0.5, t0 - 0.045);
     cg.gain.setTargetAtTime(0, t0 - 0.03, 0.07);
     clunk.connect(cg).connect(bus);
     const clank = play(ctx.createBufferSource(), t0 - 0.05, t0 + 0.4, Math.random() * 2);
     clank.buffer = this.pink;
     const kg = silent();
     kg.gain.setValueAtTime(0, t0 - 0.05);
-    kg.gain.linearRampToValueAtTime(0.35, t0 - 0.046);
-    kg.gain.setTargetAtTime(0, t0 - 0.04, 0.04);
+    kg.gain.linearRampToValueAtTime(0.6, t0 - 0.046);
+    kg.gain.setTargetAtTime(0, t0 - 0.04, 0.06);
     clank.connect(this.filter('bandpass', 700, 1.4)).connect(kg).connect(bus);
 
     // The rumble of tonnes of steel on a track, louder and brighter as it speeds up.
     const rumble = play(ctx.createBufferSource(), t0, t1 + 0.5, Math.random() * 2);
     rumble.buffer = this.brown;
     const rf = this.filter('lowpass', 160, 0.9);
-    rf.frequency.setValueCurveAtTime(speed.map((s) => 140 + 380 * s), t0, travel);
+    rf.frequency.setValueCurveAtTime(speed.map((s) => 200 + 700 * s), t0, travel);
     const rg = silent();
-    rg.gain.setValueCurveAtTime(speed.map((s) => s * 0.9), t0, travel);
+    rg.gain.setValueCurveAtTime(speed.map((s) => s * 1.1), t0, travel);
     rg.gain.setTargetAtTime(0, end, 0.08);
     rumble.connect(rf).connect(rg).connect(bus);
+    // The leaves' sheet steel shuddering: the rumble's audible upper half.
+    const sheet = play(ctx.createBufferSource(), t0, t1 + 0.5, Math.random() * 2);
+    sheet.buffer = this.pink;
+    const sf = this.filter('bandpass', 600, 0.8);
+    sf.frequency.setValueCurveAtTime(speed.map((s) => 380 + 520 * s), t0, travel);
+    const shg = silent();
+    shg.gain.setValueCurveAtTime(speed.map((s) => 0.4 * s), t0, travel);
+    shg.gain.setTargetAtTime(0, end, 0.07);
+    sheet.connect(sf).connect(shg).connect(bus);
     // A drive motor's hum under it, rising in pitch with speed.
     const motor = play(ctx.createOscillator(), t0, t1 + 0.5);
     motor.type = 'sawtooth';
@@ -535,7 +546,7 @@ export class FlightAudio {
     const wf = this.filter('bandpass', 900, 14);
     wf.frequency.setValueCurveAtTime(speed.map((s) => 760 + 420 * s), t0, travel);
     const wg = silent();
-    wg.gain.setValueCurveAtTime(speed.map((s) => 0.11 * s * s), t0, travel);
+    wg.gain.setValueCurveAtTime(speed.map((s) => 0.16 * s * s), t0, travel);
     wg.gain.setTargetAtTime(0, end, 0.06);
     whine.connect(wf).connect(wg).connect(bus);
     // Rollers ticking over the rail joints: grains that come faster as it speeds up.
@@ -546,7 +557,7 @@ export class FlightAudio {
       g.buffer = Math.random() < 0.5 ? this.pink : this.brown;
       const gg = silent();
       gg.gain.setValueAtTime(0, t);
-      gg.gain.linearRampToValueAtTime((0.12 + 0.3 * s) * (0.5 + 0.5 * Math.random()), t + 0.002);
+      gg.gain.linearRampToValueAtTime((0.22 + 0.45 * s) * (0.5 + 0.5 * Math.random()), t + 0.002);
       gg.gain.setTargetAtTime(0, t + 0.004, 0.012);
       g.connect(this.filter('bandpass', 260 + Math.random() * 900, 0.9)).connect(gg).connect(bus);
       t += (0.2 - 0.14 * s) * (0.75 + 0.5 * Math.random());
@@ -554,20 +565,28 @@ export class FlightAudio {
 
     // The leaves meeting their end stops.
     const stop = play(ctx.createOscillator(), t1 - 0.02, t1 + 0.9);
-    stop.frequency.setValueAtTime(78, t1 - 0.02);
-    stop.frequency.exponentialRampToValueAtTime(36, t1 + 0.35);
+    stop.frequency.setValueAtTime(120, t1 - 0.02);
+    stop.frequency.exponentialRampToValueAtTime(42, t1 + 0.35);
     const sg = silent();
     sg.gain.setValueAtTime(0, t1 - 0.02);
-    sg.gain.linearRampToValueAtTime(0.32, t1 - 0.015);
+    sg.gain.linearRampToValueAtTime(0.55, t1 - 0.015);
     sg.gain.setTargetAtTime(0, t1, 0.11);
     stop.connect(sg).connect(bus);
     const ring = play(ctx.createBufferSource(), t1 - 0.02, t1 + 1.2, Math.random() * 2);
     ring.buffer = this.pink;
     const ng = silent();
     ng.gain.setValueAtTime(0, t1 - 0.02);
-    ng.gain.linearRampToValueAtTime(0.2, t1 - 0.016);
-    ng.gain.setTargetAtTime(0, t1, 0.18);
-    ring.connect(this.filter('bandpass', 420, 3)).connect(ng).connect(bus);
+    ng.gain.linearRampToValueAtTime(0.5, t1 - 0.016);
+    ng.gain.setTargetAtTime(0, t1, 0.2);
+    ring.connect(this.filter('bandpass', 380, 2.5)).connect(ng).connect(bus);
+    // And the clang of steel on steel ringing over it.
+    const clang = play(ctx.createBufferSource(), t1 - 0.02, t1 + 1.0, Math.random() * 2);
+    clang.buffer = this.noise;
+    const lg = silent();
+    lg.gain.setValueAtTime(0, t1 - 0.02);
+    lg.gain.linearRampToValueAtTime(0.28, t1 - 0.017);
+    lg.gain.setTargetAtTime(0, t1, 0.12);
+    clang.connect(this.filter('bandpass', 1150, 6)).connect(lg).connect(bus);
 
     let cut = false;
     return () => {

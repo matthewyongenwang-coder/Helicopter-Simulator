@@ -82,7 +82,7 @@ export class PropSystem {
   private gBoat = boatGeometry();
   private gTree = [broadleafGeometry(true), coniferGeometry(true)];
   private gFarTree = [broadleafGeometry(false), coniferGeometry(false)];
-  private mBuilding: THREE.MeshLambertMaterial;
+  private mBuilding: THREE.MeshStandardMaterial;
   private mHouse: THREE.MeshLambertMaterial;
   private mSlab = new THREE.MeshLambertMaterial({ color: 0x8d8f92 });
   private mRibbon: THREE.MeshLambertMaterial;
@@ -99,54 +99,110 @@ export class PropSystem {
     const night = this.night, time = engine.timeUniform;
     const q = engine.quality;
 
-    // Buildings: one box per building, windows drawn by the shader.
-    this.mBuilding = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    // Buildings: one box per building, facades drawn by the shader. Physically based,
+    // so curtain-wall glass reflects the sky and catches the sun.
+    this.mBuilding = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
     this.mBuilding.onBeforeCompile = (sh) => {
       sh.uniforms.uNight = night;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec2 aStyle;\nvarying vec3 vLocal;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;')
+        .replace('#include <common>', '#include <common>\nattribute vec2 aStyle;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;')
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          vec3 bScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-          vLocal = position * bScale;
+          vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+          vLocal = position * vSize;
           vFaceN = normal;
           vStyle = aStyle;`,
         );
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vLocal;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;\n${HASH_GLSL}`)
+        .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;\n${HASH_GLSL}
+// An anti-aliased 0..1 window between lo and hi along x, softened by w.
+float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo + w, x) - smoothstep(hi - w, hi + w, x); }`)
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          float bLit = 0.0;
+          float bLit = 0.0, bRough = 0.9, bMetal = 0.0;
           {
             float style = mod(vStyle.x, 8.0);
-            float glassy = step(7.5, vStyle.x);
-            vec3 wall = style < 0.5 ? vec3(0.52, 0.5, 0.46) : style < 1.5 ? vec3(0.62, 0.6, 0.57) : style < 2.5 ? vec3(0.42, 0.24, 0.18)
-              : style < 3.5 ? vec3(0.36, 0.38, 0.41) : style < 4.5 ? vec3(0.66, 0.61, 0.5) : style < 5.5 ? vec3(0.3, 0.33, 0.36) : vec3(0.55, 0.56, 0.58);
-            wall = mix(wall, vec3(0.46, 0.5, 0.55), glassy * 0.7);
+            float tower = step(7.5, vStyle.x);
+            // About half the downtown towers are glass curtain wall, the rest stone and precast.
+            float glassy = tower * ((abs(style - 1.0) < 0.5 || abs(style - 3.0) < 0.5 || style > 4.5) ? 1.0 : 0.0);
+            float hb = hash12(vec2(style * 3.7 + 0.31, vStyle.y * 0.173 + 1.3));
+            float hb2 = hash12(vec2(vStyle.y * 0.291 + 7.1, style + 2.9));
+            vec3 wall = style < 0.5 ? vec3(0.6, 0.57, 0.52) : style < 1.5 ? vec3(0.7, 0.68, 0.64) : style < 2.5 ? vec3(0.46, 0.3, 0.24)
+              : style < 3.5 ? vec3(0.44, 0.46, 0.48) : style < 4.5 ? vec3(0.72, 0.65, 0.52) : style < 5.5 ? vec3(0.38, 0.4, 0.42) : vec3(0.62, 0.62, 0.6);
+            wall *= 0.86 + 0.26 * hb2;
+
             float top = step(0.5, vFaceN.y);
             vec2 uv = abs(vFaceN.x) > 0.5 ? vec2(vLocal.z, vLocal.y) : vec2(vLocal.x, vLocal.y);
-            vec2 cell = mix(vec2(3.3, 3.5), vec2(2.5, 3.7), glassy);
-            vec2 g = uv / cell;
-            vec2 id = floor(g) + vFaceN.xz * 31.0;
-            vec2 f = fract(g);
-            vec2 lo = mix(vec2(0.2, 0.24), vec2(0.06, 0.1), glassy), hi = mix(vec2(0.8, 0.8), vec2(0.94, 0.9), glassy);
-            float win = step(lo.x, f.x) * step(f.x, hi.x) * step(lo.y, f.y) * step(f.y, hi.y);
-            float cover = (hi.x - lo.x) * (hi.y - lo.y);
-            // Blend to the average once windows are smaller than a pixel.
-            float px = max(fwidth(g.x), fwidth(g.y));
-            float amt = mix(win, cover, smoothstep(0.3, 0.9, px));
-            float h = hash12(id + vStyle.y * 0.37);
-            // Glass: dark panes on masonry buildings, sky-tinted curtain wall on towers.
-            vec3 glass = mix(vec3(0.16, 0.2, 0.26), vec3(0.34, 0.42, 0.5), h);
-            glass = mix(glass, mix(vec3(0.38, 0.5, 0.62), vec3(0.6, 0.7, 0.8), h), glassy);
-            vec3 col = mix(wall, glass, amt);
-            col = mix(col, vec3(0.3, 0.3, 0.31), top);
+            float y = vLocal.y - 0.6;
+            vec3 col;
+            float amt = 0.0, ph = 0.0;
+            vec2 id = vec2(0.0);
+
+            if (top > 0.5) {
+              // Roof: gravel or membrane, with a parapet round the edge.
+              vec2 e = vSize.xz * 0.5 - abs(vLocal.xz);
+              float rim = 1.0 - smoothstep(0.45, 0.6, min(e.x, e.y));
+              float grit = hash12(floor(vLocal.xz * 1.5) + vStyle.y);
+              col = mix(vec3(0.3, 0.3, 0.31), vec3(0.46, 0.45, 0.43), hb) * (0.92 + 0.12 * grit);
+              col = mix(col, wall * 0.9, rim);
+            } else {
+              // Facades. Curtain wall: narrow panes, slim mullions, a spandrel band per floor.
+              // Masonry: punched windows whose spacing and size vary building to building.
+              float fh = mix(3.6, 3.9, glassy);
+              float pitch = mix(2.5 + 1.6 * hb2, 1.55, glassy);
+              float ww = mix(0.2 + 0.14 * hb, 0.47, glassy);
+              vec2 g = vec2(uv.x / pitch, y / fh);
+              vec2 f = fract(g);
+              vec2 w = fwidth(g) * 0.75;
+              vec2 lo = mix(vec2(0.5 - ww, 0.3), vec2(0.03, 0.02), glassy);
+              vec2 hi = mix(vec2(0.5 + ww, 0.84), vec2(0.97, 0.77), glassy);
+              float win = bBand(f.x, lo.x, hi.x, w.x) * bBand(f.y, lo.y, hi.y, w.y);
+              float cover = (hi.x - lo.x) * (hi.y - lo.y);
+              // Once a window is about a pixel across, use its average instead of aliasing.
+              amt = mix(win, cover, smoothstep(0.12, 0.4, max(w.x, w.y)));
+              id = floor(g) + vFaceN.xz * 31.0;
+
+              // The ground floor: shopfronts on masonry, a tall lobby on glass towers.
+              float gfH = mix(4.4, 6.0, tower);
+              float ground = 1.0 - smoothstep(gfH - 0.1, gfH + 0.1, y);
+              float sx = fract(uv.x / 4.2);
+              float sw = fwidth(uv.x / 4.2) * 0.75;
+              float shop = bBand(sx, 0.07, 0.93, sw) * bBand(y, 0.7, gfH - 0.5, fwidth(y));
+              amt = mix(amt, mix(shop, 0.6, smoothstep(0.12, 0.4, sw)), ground);
+              id = mix(id, vec2(floor(uv.x / 4.2), -7.0) + vFaceN.xz * 31.0, ground);
+
+              // A parapet coping along the top, where there are no windows.
+              float cap = smoothstep(vSize.y - 1.5, vSize.y - 1.3, vLocal.y) * (1.0 - glassy * 0.6);
+              amt *= 1.0 - cap;
+
+              ph = hash12(id + vStyle.y * 0.37);
+              // Curtain-wall tints: blue, sea green, bronze, silver.
+              vec3 tint = hb < 0.3 ? vec3(0.32, 0.46, 0.6) : hb < 0.55 ? vec3(0.33, 0.5, 0.48) : hb < 0.78 ? vec3(0.52, 0.42, 0.32) : vec3(0.5, 0.53, 0.57);
+              tint *= 0.86 + 0.24 * ph;
+              // Masonry panes are dark; a few have blinds drawn.
+              vec3 pane = mix(vec3(0.07, 0.09, 0.11), vec3(0.2, 0.23, 0.27), ph);
+              pane = mix(pane, vec3(0.55, 0.52, 0.46), step(0.86, ph) * (1.0 - ground));
+              vec3 glass = mix(pane, tint, glassy * (1.0 - ground * 0.5));
+
+              // Glass towers' opaque parts are spandrel glass and metal, not stone.
+              vec3 solid = mix(wall, tint * 0.42, glassy);
+              solid = mix(solid, solid * 0.78, cap);
+              // Weathering: faint vertical streaks, and grime toward the street.
+              solid *= 0.93 + 0.07 * hash12(vec2(floor(uv.x * 1.2), vStyle.y)) * (1.0 - glassy);
+              col = mix(solid, glass, amt);
+              col *= mix(0.62, 1.0, smoothstep(0.0, 4.0, y));
+
+              bRough = mix(mix(0.9, 0.3, glassy), mix(0.14, 0.04 + 0.1 * ph, glassy), amt);
+              bMetal = mix(glassy * 0.55, mix(0.55, 0.92, glassy), amt);
+              bLit = step(1.0 - mix(0.34, 0.6, ground) * uNight, hash12(id * 1.31 + vStyle.y)) * amt * uNight * (0.45 + 0.55 * ph);
+            }
             diffuseColor.rgb = pow(col, vec3(2.2));
-            bLit = step(1.0 - 0.34 * uNight, hash12(id * 1.31 + vStyle.y)) * amt * (1.0 - top) * uNight * (0.45 + 0.55 * h);
           }`,
         )
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = bRough;')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = bMetal;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.76, 0.44) * bLit * 0.9;');
     };
 
@@ -177,14 +233,18 @@ export class PropSystem {
           transformed.y += max(0.0, rd - 250.0) * 0.0016;`,
         );
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vRoad;')
+        .replace('#include <common>', `#include <common>\nvarying vec3 vRoad;\n${HASH_GLSL}`)
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
           {
             float across = vRoad.x, along = vRoad.y, kind = vRoad.z;
             float width = kind < 0.5 ? 9.0 : kind < 1.5 ? 8.4 : 17.0;
-            vec3 col = kind < 0.5 ? vec3(0.019) : kind < 1.5 ? vec3(0.022) : vec3(0.015);
+            // Weathered asphalt, patched here and there, and polished darker along the wheel tracks.
+            vec3 col = kind < 0.5 ? vec3(0.05, 0.05, 0.048) : kind < 1.5 ? vec3(0.056, 0.056, 0.054) : vec3(0.045, 0.045, 0.044);
+            col *= 0.84 + 0.3 * hash12(vec2(floor(along / 9.0), kind + floor(across * 2.0)));
+            float lane = kind < 1.5 ? abs(fract(across * 2.0) - 0.5) : abs(fract(across * 4.0) - 0.5);
+            col *= 1.0 - 0.12 * smoothstep(0.12, 0.0, abs(lane - 0.25));
             float lw = 0.16 / width;
             float dash = step(0.5, fract(along / 12.0));
             float c = abs(across - 0.5);

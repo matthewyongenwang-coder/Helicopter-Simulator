@@ -211,9 +211,9 @@ export const BIOME_COLORS: [number, number, number][] = [
   [0.1, 0.17, 0.2], // ocean floor
   [0.42, 0.44, 0.33], // shallows
   [0.76, 0.7, 0.52], // beach
-  [0.36, 0.5, 0.2], // plains
+  [0.35, 0.46, 0.21], // plains
   [0.16, 0.31, 0.13], // forest floor
-  [0.45, 0.47, 0.25], // hills
+  [0.47, 0.47, 0.29], // hills
   [0.42, 0.4, 0.38], // rock
   [0.93, 0.95, 0.98], // snow
   [0.55, 0.52, 0.24], // farmland

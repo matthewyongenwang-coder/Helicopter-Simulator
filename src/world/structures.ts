@@ -310,7 +310,7 @@ export function buildStructureCell(world: World, cx: number, cz: number): Struct
               collider(x, g + body / 2, z, lot.su / 2, body / 2, lot.sv / 2, s.cos, s.sin, ColliderKind.Building);
               if (lot.crown) {
                 const ch = lot.height - body;
-                boxes.push(x - x0, g + body, z - z0, lot.su * 0.62, ch, lot.sv * 0.62, yaw, lot.style + 8, lot.seed + 1);
+                boxes.push(x - x0, g + body, z - z0, lot.su * 0.62, ch, lot.sv * 0.62, yaw, lot.style + (lot.type === 0 ? 8 : 0), lot.seed);
                 collider(x, g + body + ch / 2, z, lot.su * 0.31, ch / 2, lot.sv * 0.31, s.cos, s.sin, ColliderKind.Building);
               }
               if (lot.pad) {

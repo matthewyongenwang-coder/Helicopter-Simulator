@@ -115,6 +115,18 @@ export class TerrainSystem {
             float fine = (vnoise(vDetail * 0.42) - 0.5) * 0.2 * (1.0 - smoothstep(60.0, 420.0, dist));
             float mid = (vnoise(vDetail * 0.047) - 0.5) * 0.16 * (1.0 - smoothstep(600.0, 3500.0, dist));
             diffuseColor.rgb *= 1.0 + fine + mid;
+            // Grass is never one green: drier and lusher swathes, and darker clumps within them.
+            {
+              vec3 c = diffuseColor.rgb;
+              float grassy = smoothstep(0.004, 0.03, c.g - max(c.r, c.b));
+              float swathe = vnoise(vDetail * 0.0017 + 11.0) * 0.65 + vnoise(vDetail * 0.0061 - 5.0) * 0.35;
+              float clump = vnoise(vDetail * 0.021 + 3.0);
+              vec3 tinted = c * mix(vec3(0.88, 1.0, 1.04), vec3(1.2, 1.04, 0.72), smoothstep(0.3, 0.75, swathe));
+              tinted *= 0.86 + 0.26 * clump;
+              float l = dot(tinted, vec3(0.2126, 0.7152, 0.0722));
+              tinted = mix(vec3(l), tinted, 0.86);
+              diffuseColor.rgb = mix(c, tinted, grassy);
+            }
             // Under water the sea bed fades into the water colour with depth.
             float depth = max(0.0, -vHeight);
             diffuseColor.rgb = mix(diffuseColor.rgb, uDeep * 0.45, 1.0 - exp(-depth * 0.2));
