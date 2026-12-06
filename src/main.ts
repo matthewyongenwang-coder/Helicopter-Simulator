@@ -17,12 +17,20 @@ import type { Helipad } from './world/structures';
 import { Multiplayer } from './game/multiplayer';
 import { NetClient } from './net/netClient';
 import { cleanName, cleanRoom, isLobbyInfo, ROOM_LIMIT, type LobbyInfo } from './net/protocol';
+import { GAME_MODES, matchRoom, parseMatchRoom, type GameModeId } from './data/modes';
+import { TitleScreen } from './ui/title';
 import { PilotTags } from './ui/pilotTags';
 import { DOOR_DELAY, DOOR_TRAVEL } from './render/hangar';
 
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
-const seedParam = params.get('seed');
+// A session is singleplayer (the open world) or a multiplayer match (`?mp=TDM-37M2-QX9`).
+// The old `?online=1` link joins team deathmatch on its seed.
+const mpParam = params.get('mp');
+const legacyOnline = params.get('online') === '1' && params.get('seed');
+const match = mpParam ? parseMatchRoom(cleanRoom(mpParam)) : legacyOnline ? parseMatchRoom(`TDM-${cleanRoom(params.get('seed')!)}`) : null;
+const session: 'single' | 'multi' = match ? 'multi' : 'single';
+const seedParam = match ? match.seed : params.get('seed');
 const seed = seedParam ? seedFromString(seedParam) : randomSeed();
 const q = params.get('quality');
 if (q === 'low' || q === 'medium' || q === 'high') settings.quality = q;
@@ -39,6 +47,7 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const debug = document.getElementById('hud') as HTMLElement;
 const ui = document.getElementById('ui') as HTMLElement;
 const menuRoot = document.getElementById('menu') as HTMLElement;
+const titleRoot = document.getElementById('title') as HTMLElement;
 const overlays = document.getElementById('overlays') as HTMLElement;
 const loading = el('div', { class: 'loading glass' }, 'Generating world…');
 document.body.append(loading);
@@ -55,6 +64,8 @@ const game = new Game({
 });
 const home: SpawnPoint = game.lastPad;
 const seedText = seedToString(seed);
+/** This match's room code. */
+const roomCode = match ? matchRoom(match.mode, seedText) : '';
 
 // ---- Audio --------------------------------------------------------------------
 const audio = new FlightAudio();
@@ -76,6 +87,7 @@ game.onSpawn = () => {
 /** Reload on a given seed, keeping any other query parameters. */
 function reload(seedStr: string): void {
   const p = new URLSearchParams(location.search);
+  if (session === 'multi') return; // a match's map is fixed by its code
   p.set('seed', seedStr);
   p.delete('autostart');
   location.search = p.toString();
@@ -106,20 +118,11 @@ let mp: Multiplayer | null = null;
 let netNote = '';
 let netNoteTimer = 0;
 
-function setOnlineParam(on: boolean): void {
-  const p = new URLSearchParams(location.search);
-  if (on) p.set('online', '1');
-  else p.delete('online');
-  const q = p.toString();
-  history.replaceState(null, '', `${location.pathname}${q ? `?${q}` : ''}${location.hash}`);
-}
-
 function goOnline(): void {
-  if (!relayUrl || mp) return;
-  mp = new Multiplayer(game, new NetClient(relayUrl, seedText, cleanName(settings.callsign)));
+  if (!relayUrl || mp || session !== 'multi') return;
+  mp = new Multiplayer(game, new NetClient(relayUrl, roomCode, cleanName(settings.callsign)));
   mp.onNotice = (text, kind) => combatHud.say(text, kind);
   game.onNet = (dt) => mp?.update(dt);
-  setOnlineParam(true);
 }
 
 function goOffline(): void {
@@ -128,12 +131,10 @@ function goOffline(): void {
   game.onNet = null;
   hud.minimap.pilots = [];
   pilotTags.hide();
-  setOnlineParam(false);
 }
 
 function copyInvite(): void {
-  const p = new URLSearchParams({ seed: seedText, online: '1' });
-  const url = `${location.origin}${location.pathname}?${p}`;
+  const url = `${location.origin}${location.pathname}?mp=${encodeURIComponent(roomCode)}`;
   const done = (ok: boolean) => {
     netNote = ok ? 'Invite link copied' : url;
     netNoteTimer = ok ? 2.5 : 20;
@@ -142,41 +143,47 @@ function copyInvite(): void {
   else done(false);
 }
 
-/** Rooms with pilots in them, from the relay's lobby list (`ws://host` → `http://host/lobbies`). */
+/** Match rooms with players in them, from the relay's lobby list (`ws://host` → `http://host/lobbies`). */
 async function listLobbies(): Promise<LobbyInfo[]> {
   if (!relayUrl) return [];
   const res = await fetch(`${relayUrl.replace(/^ws/i, 'http').replace(/\/$/, '')}/lobbies`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`Lobby list: ${res.status}`);
   const list: unknown = await res.json();
   if (!Array.isArray(list)) return [];
-  // Only rooms named for a world seed can be joined (that is all the game ever opens).
-  const isSeed = (room: string) => seedToString(seedFromString(room)) === room;
-  return list.filter(isLobbyInfo).map((l) => ({ ...l, room: cleanRoom(l.room), names: l.names.map(cleanName) })).filter((l) => isSeed(l.room));
+  return list.filter(isLobbyInfo).map((l) => ({ ...l, room: cleanRoom(l.room), names: l.names.map(cleanName) })).filter((l) => parseMatchRoom(l.room));
 }
 
-/** Fly in another room: its code is its world seed, so load that world and go online there. */
-function joinRoom(room: string): void {
-  room = cleanRoom(room);
-  if (!room) return;
-  if (room === seedText) {
-    goOnline();
+/** Into a match: its code fixes the mode and the map, so load that. */
+function joinMatch(room: string): void {
+  const m = parseMatchRoom(cleanRoom(room));
+  if (!m) return;
+  // Canonical spelling of the seed, so everyone typing a code lands in the same room.
+  room = matchRoom(m.mode, seedToString(seedFromString(m.seed)));
+  location.search = new URLSearchParams({ mp: room }).toString();
+}
+
+function createMatch(mode: GameModeId): void {
+  joinMatch(matchRoom(mode, seedToString(randomSeed())));
+}
+
+/** Back to the title: out of the match (a plain singleplayer load), or just the screen in singleplayer. */
+function mainMenu(): void {
+  if (session === 'multi') {
+    goOffline();
+    location.search = '';
     return;
   }
-  const p = new URLSearchParams(location.search);
-  p.set('seed', room);
-  p.set('online', '1');
-  p.delete('autostart');
-  location.search = p.toString();
+  openTitle();
 }
 
 function netStatusText(): string {
   if (netNoteTimer > 0) return netNote;
-  if (!mp) return 'Pilots on the same world seed fly together.';
+  if (!mp) return relayUrl ? 'Offline' : 'Multiplayer needs a relay server.';
   switch (mp.client.status) {
-    case 'online': return `Room ${seedText} · ${mp.count} pilot${mp.count === 1 ? '' : 's'}`;
-    case 'full': return `Room ${seedText} is full (${ROOM_LIMIT} pilots)`;
+    case 'online': return `Online · ${mp.count} player${mp.count === 1 ? '' : 's'}`;
+    case 'full': return `This match is full (${ROOM_LIMIT} players)`;
     case 'offline': return 'Offline';
-    default: return `Connecting to room ${seedText}…`;
+    default: return 'Connecting…';
   }
 }
 
@@ -219,20 +226,36 @@ function skipLaunch(): void {
   game.hangar.skip();
 }
 
-function openMenu(): void {
+/** The hangar behind the menus: stop flying, free the mouse. */
+function toBackdrop(): void {
   launching = false;
   quietDoor?.();
   quietDoor = null;
   game.hangar.reset();
   releaseMouse();
-  const resumable = game.mode === 'fly' && game.flightTime > 0 && !game.sim.heli.destroyed;
   ui.classList.remove('on');
+}
+
+function openMenu(): void {
+  const resumable = game.mode === 'fly' && game.flightTime > 0 && !game.sim.heli.destroyed;
+  toBackdrop();
+  title.close();
   game.setMode('menu');
   menu.open(resumable);
 }
 
+function openTitle(): void {
+  toBackdrop();
+  menu.close();
+  game.setMode('menu');
+  title.open();
+}
+
 menu = new Menu(menuRoot, {
   seed,
+  session,
+  matchName: match ? `${GAME_MODES[match.mode].name} · ${roomCode}` : undefined,
+  mainMenu,
   settings,
   helipads: () => game.helipads(home.x, home.z, 30000),
   preview: (id, pad) => {
@@ -261,18 +284,28 @@ menu = new Menu(menuRoot, {
     audio.setVolume(v);
     saveSettings(settings);
   },
-  netAvailable: !!relayUrl,
-  goOnline: () => goOnline(),
-  goOffline: () => goOffline(),
   copyInvite: () => copyInvite(),
-  room: seedText,
-  listLobbies,
-  joinRoom,
+  room: roomCode,
   setCallsign: () => {
     if (!mp) return;
     goOffline();
     goOnline();
   },
+});
+
+const title = new TitleScreen(titleRoot, {
+  settings,
+  saveSettings: () => saveSettings(settings),
+  netAvailable: !!relayUrl,
+  singleplayer: () => openMenu(),
+  openSettings: () => {
+    openMenu();
+    menu.show('settings');
+  },
+  openControls: () => controls.open(),
+  listLobbies,
+  joinMatch,
+  createMatch,
 });
 
 const hud = new Hud(ui, game.world, game.pool, (x, z, r) => game.helipads(x, z, r), {
@@ -382,6 +415,7 @@ controls = new ControlsOverlay(overlays, {
 game.onAction = (a) => {
   if (a === 'pause') {
     if (controls.isOpen) controls.close();
+    else if (title.isOpen) return;
     else if (menu.isOpen) {
       if (game.flightTime > 0 && !game.sim.heli.destroyed) startFlying();
     } else openMenu();
@@ -454,7 +488,7 @@ game.onFrame = (dt) => {
   }
   netNoteTimer -= dt;
   netTimer -= dt;
-  if (menu.isOpen && netTimer <= 0) {
+  if (menu.isOpen && session === 'multi' && netTimer <= 0) {
     netTimer = 0.25;
     menu.setNet(netStatusText(), !!mp);
   }
@@ -559,11 +593,13 @@ window.addEventListener('keydown', (e) => {
 if (autostart) {
   game.setMode('fly');
   ui.classList.add('on');
-} else {
+} else if (session === 'multi') {
   openMenu();
+} else {
+  openTitle();
 }
-if (params.get('online') === '1') goOnline();
+if (session === 'multi') goOnline();
 game.start();
 
 // Handle for the end-to-end tests and for poking at the game from the console.
-Object.assign(window, { __combatHud: combatHud, __game: game, __menu: menu, __settings: settings, __hud: hud, __audio: audio, __controls: controls, __net: () => mp });
+Object.assign(window, { __title: title, __combatHud: combatHud, __game: game, __menu: menu, __settings: settings, __hud: hud, __audio: audio, __controls: controls, __net: () => mp });

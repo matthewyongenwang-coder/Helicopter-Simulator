@@ -3,7 +3,6 @@ import { LOADOUTS } from '../data/weapons';
 import { GRAPHICS, type QualityName } from '../data/graphics';
 import { WEATHER, WEATHER_ORDER } from '../data/weather';
 import type { Settings } from '../game/settings';
-import { ROOM_LIMIT, type LobbyInfo } from '../net/protocol';
 import { renderThumbnails } from '../render/thumbnails';
 import { deriveAircraft } from '../sim/derive';
 import { seedToString } from '../world/rng';
@@ -27,6 +26,12 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 
 export interface MenuHost {
   seed: number;
+  /** Singleplayer (open world) or a multiplayer match. */
+  session: 'single' | 'multi';
+  /** Match line for the Match page, e.g. "Team Deathmatch · TDM-37M2-QX9". */
+  matchName?: string;
+  /** Back to the title screen (leaves the match in multiplayer). */
+  mainMenu(): void;
   settings: Settings;
   /** Helipads near the start area, nearest first. */
   helipads(): Helipad[];
@@ -44,25 +49,14 @@ export interface MenuHost {
   /** Start hour, or −1 for the default morning start. */
   setHour(hour: number): void;
   setVolume(v: number): void;
-  /** A multiplayer relay is configured for this build. */
-  netAvailable: boolean;
-  /** Join the room for this world seed, or leave it. */
-  goOnline(): void;
-  goOffline(): void;
-  /** Copy a link that opens this world, online. */
+  /** Copy a link that opens this match. */
   copyInvite(): void;
   /** The callsign changed (reconnect if online, so others see it). */
   setCallsign(name: string): void;
-  /** This world's room code (its seed). */
+  /** This match's room code. */
   room: string;
-  /** Rooms with pilots in them, from the relay. */
-  listLobbies(): Promise<LobbyInfo[]>;
-  /** Fly in another pilot's room (reloads on its seed, online). */
-  joinRoom(room: string): void;
 }
 
-/** Seconds between lobby list refreshes while the menu is open. */
-const LOBBY_POLL = 5;
 
 const TIMES: [string, number][] = [
   ['Morning', -1],
@@ -121,12 +115,14 @@ const HEALTH_MAX = Math.max(...AIRCRAFT_ORDER.map(health));
 // ---- Pages ---------------------------------------------------------------------------
 
 type PageId = 'deploy' | 'hangar' | 'online' | 'settings';
-const PAGES: { id: PageId; label: string; sub: string; icon: IconName }[] = [
+const ALL_PAGES: { id: PageId; label: string; sub: string; icon: IconName }[] = [
   { id: 'deploy', label: 'Deploy', sub: 'Where to start and what to carry.', icon: 'deploy' },
-  { id: 'hangar', label: 'Hangar', sub: 'Point at an aircraft to see its details. Click to choose it.', icon: 'hangar' },
-  { id: 'online', label: 'Online', sub: 'Fly the same world with other pilots.', icon: 'online' },
+  { id: 'hangar', label: 'Hangar', sub: 'Point at a vehicle to see its details. Click to choose it.', icon: 'hangar' },
+  { id: 'online', label: 'Match', sub: 'Who is here, and the code to bring others in.', icon: 'online' },
   { id: 'settings', label: 'Settings', sub: 'World, picture, sound and keys.', icon: 'settings' },
 ];
+/** Pages for this session: singleplayer has no Match page. */
+let PAGES = ALL_PAGES;
 
 /** The spawn menu: a rail of pages (deploy, hangar, online, settings) and a Fly button. */
 export class Menu {
@@ -152,15 +148,10 @@ export class Menu {
   /** A flight is in progress behind the menu; picking anything else replaces it. */
   private resumable = false;
   private netStatus = el('p', { class: 'net-status', 'aria-live': 'polite' });
-  private netBtn = el('button', { class: 'btn primary', onclick: () => (this.netOnline ? this.host.goOffline() : this.host.goOnline()) }, 'Play online');
   private inviteBtn = el('button', { class: 'btn', onclick: () => this.host.copyInvite() }, 'Copy invite link');
-  private netOnline = false;
-  private lobbyList = el('div', { class: 'lobbies', 'aria-label': 'Open lobbies', 'aria-live': 'polite' });
-  private lobbies: LobbyInfo[] | null = null;
-  private lobbyError = false;
-  private lobbyTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private root: HTMLElement, private host: MenuHost) {
+    PAGES = host.session === 'multi' ? ALL_PAGES : ALL_PAGES.filter((p) => p.id !== 'online');
     this.aircraft = Object.hasOwn(AIRCRAFT, host.settings.aircraft) ? host.settings.aircraft : 'medium';
 
     const nav = el('div', { class: 'nav', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Menu pages' });
@@ -181,16 +172,17 @@ export class Menu {
     });
 
     const rail = el('nav', { class: 'rail', 'aria-label': 'Menu' },
-      el('div', { class: 'brand' }, icon('hangar', 'brand-mark'), el('div', {}, el('div', { class: 'brand-name' }, 'Helicopter'), el('div', { class: 'brand-sub' }, 'Simulator'))),
+      el('div', { class: 'brand' }, icon('hangar', 'brand-mark'), el('div', {}, el('div', { class: 'brand-name' }, 'Combined Arms'), el('div', { class: 'brand-sub' }, host.session === 'multi' ? 'Multiplayer' : 'Singleplayer'))),
       nav,
-      el('div', { class: 'rail-foot' }, this.summary, el('div', { class: 'go' }, this.resumeBtn, this.flyBtn)),
+      el('div', { class: 'rail-foot' }, this.summary, el('div', { class: 'go' }, this.resumeBtn, this.flyBtn),
+        el('button', { class: 'link-btn', onclick: () => host.mainMenu() }, host.session === 'multi' ? 'Leave match' : 'Main menu')),
     );
 
     const pages = el('main', { class: 'pages' });
     const bodies: Record<PageId, HTMLElement> = {
       deploy: this.deployPage(),
       hangar: el('div', { class: 'hangar' }, this.cards, this.details),
-      online: this.onlinePage(),
+      online: host.session === 'multi' ? this.onlinePage() : el('div'),
       settings: this.settingsPage(),
     };
     for (const p of PAGES) {
@@ -255,9 +247,6 @@ export class Menu {
 
   private onlinePage(): HTMLElement {
     const host = this.host, s = host.settings;
-    if (!host.netAvailable) {
-      return el('div', { class: 'online' }, el('div', { class: 'panel' }, el('p', { class: 'net-status' }, 'Multiplayer needs a relay server. See README, "Multiplayer".')));
-    }
     const name = el('input', { value: s.callsign, spellcheck: false, 'aria-label': 'Callsign', maxlength: 16 });
     const commit = () => {
       const v = name.value.trim().slice(0, 16);
@@ -274,16 +263,18 @@ export class Menu {
       if (e.key === 'Enter') name.blur();
     });
     name.addEventListener('change', commit);
-    this.setNet('Pilots on the same world seed fly together.', false);
-    this.renderLobbies();
+    this.setNet('Connecting…', false);
     return el('div', { class: 'online' },
+      el('div', { class: 'panel' },
+        el('div', { class: 'panel-title' }, 'Match'),
+        el('p', { class: 'match-name' }, host.matchName ?? host.room),
+        this.netStatus,
+        el('div', { class: 'net-row' }, this.inviteBtn, el('button', { class: 'btn', onclick: () => host.mainMenu() }, 'Leave match')),
+      ),
       el('div', { class: 'panel' },
         el('div', { class: 'panel-title' }, 'Your callsign'),
         el('div', { class: 'seed callsign' }, name),
-        this.netStatus,
-        el('div', { class: 'net-row' }, this.netBtn, this.inviteBtn),
       ),
-      el('div', { class: 'panel grow' }, el('div', { class: 'panel-title' }, 'Open lobbies'), this.lobbyList),
     );
   }
 
@@ -361,65 +352,10 @@ export class Menu {
 
   /** Connection line on the Online page, and which button shows. */
   setNet(text: string, online: boolean): void {
-    const wasOnline = this.netOnline;
     if (this.netStatus.textContent !== text) this.netStatus.textContent = text;
     this.netStatus.classList.toggle('on', online);
-    this.netOnline = online;
-    this.netBtn.textContent = online ? 'Go offline' : 'Play online';
-    this.netBtn.className = online ? 'btn' : 'btn primary';
     this.inviteBtn.style.display = online ? '' : 'none';
     this.navButtons.get('online')?.classList.toggle('live', online);
-    if (online !== wasOnline) this.renderLobbies();
-  }
-
-  /** Fetch the lobby list now, then every few seconds while the menu stays open. */
-  private pollLobbies(): void {
-    if (this.lobbyTimer) clearTimeout(this.lobbyTimer);
-    this.lobbyTimer = null;
-    if (!this.isOpen || !this.host.netAvailable) return;
-    this.host.listLobbies().then(
-      (list) => {
-        this.lobbies = list;
-        this.lobbyError = false;
-      },
-      () => (this.lobbyError = true),
-    ).finally(() => {
-      if (!this.isOpen) return;
-      this.renderLobbies();
-      this.lobbyTimer = setTimeout(() => this.pollLobbies(), LOBBY_POLL * 1000);
-    });
-  }
-
-  private renderLobbies(): void {
-    if (!this.host.netAvailable) return;
-    const here = this.host.room;
-    const note = (text: string) => el('p', { class: 'net-status' }, text);
-    if (!this.lobbies) {
-      this.lobbyList.replaceChildren(note(this.lobbyError ? 'Can’t reach the lobby list.' : 'Looking for pilots…'));
-      return;
-    }
-    // While offline this world's own room is listed like any other; online, it is the one you are in.
-    const rows = this.lobbies.map((l) => {
-      const mine = l.room === here && this.netOnline;
-      const full = l.pilots >= ROOM_LIMIT && !mine;
-      const btn = mine
-        ? el('span', { class: 'lobby-here' }, 'You’re here')
-        : el('button', {
-          class: 'btn small',
-          'aria-label': `Join room ${l.room}`,
-          onclick: () => (l.room === here ? this.host.goOnline() : this.host.joinRoom(l.room)),
-        }, full ? 'Full' : 'Join');
-      if (full) (btn as HTMLButtonElement).disabled = true;
-      return el('div', { class: `lobby${mine ? ' mine' : ''}` },
-        el('div', { class: 'lobby-text' },
-          el('span', { class: 'lobby-room num' }, l.room, el('span', { class: 'lobby-count' }, ` · ${l.pilots}/${ROOM_LIMIT}`)),
-          el('span', { class: 'lobby-names' }, l.names.join(', ')),
-        ),
-        btn,
-      );
-    });
-    this.lobbyList.replaceChildren(...(rows.length ? rows : [note('No one is flying online right now. Press Play online to open this world to others.')]));
-    if (this.lobbyError) this.lobbyList.append(note('Can’t reach the lobby list; showing the last one.'));
   }
 
   // ---- Open and close ------------------------------------------------------------------
@@ -440,7 +376,6 @@ export class Menu {
     this.renderSummary();
     this.setPage('deploy');
     this.root.classList.add('open');
-    this.pollLobbies();
     this.setResumable(resumable);
     if (!resumable) this.host.preview(this.aircraft, this.pad);
     (resumable ? this.resumeBtn : this.flyBtn).focus({ preventScroll: true });
@@ -480,6 +415,11 @@ export class Menu {
     this.flyBtn.textContent = r ? 'New flight' : 'Fly';
   }
 
+  /** Jump to a page (the title screen's Settings opens the menu here). */
+  show(page: PageId): void {
+    if (PAGES.some((p) => p.id === page)) this.setPage(page);
+  }
+
   /** Show the current choice behind the menu (this ends any flight in progress). */
   private showPreview(): void {
     if (this.resumable) this.setResumable(false);
@@ -489,8 +429,6 @@ export class Menu {
   close(): void {
     this.isOpen = false;
     this.root.classList.remove('open');
-    if (this.lobbyTimer) clearTimeout(this.lobbyTimer);
-    this.lobbyTimer = null;
   }
 
   // ---- Aircraft ------------------------------------------------------------------------
