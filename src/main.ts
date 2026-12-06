@@ -70,7 +70,11 @@ const game = new Game({
   hour: settings.hour,
 });
 // A match on the battlefield: its mode from the room code.
-if (match && game.world.arena) game.match = new Match(match.mode, game.world.arena);
+if (match && game.world.arena) {
+  game.match = new Match(match.mode, game.world.arena);
+  // Start again now the match exists: at this team's base, the way this vehicle starts there.
+  game.deploy(game.aircraft, game.findSpawn());
+}
 const home: SpawnPoint = game.lastPad;
 const seedText = seedToString(seed);
 /** This match's room code. */

@@ -375,7 +375,7 @@ export class Multiplayer {
       }
       if (e.m && pen >= 500) amount *= PVP.heavyMissile;
     }
-    h.takeHit(amount, `Shot down by ${peer?.name ?? 'another pilot'}`, e.c);
+    h.takeHit(amount, `${isGround(spec) ? 'Knocked out' : 'Shot down'} by ${peer?.name ?? 'another player'}`, e.c);
     g.injected.push({ type: 'playerHit', amount, fromX: peer?.x ?? h.pos.x, fromZ: peer?.z ?? h.pos.z, missile: e.m });
     this.lastHit = { id: from, at: performance.now() / 1000 };
     if (e.m) {
