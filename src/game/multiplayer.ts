@@ -281,11 +281,13 @@ export class Multiplayer {
     const g = this.game, b = g.sim.body;
     const players: MatchPlayer[] = [];
     if (g.mode === 'fly') players.push({ id: this.client.id, team: g.team, x: b.pos.x, y: b.pos.y, z: b.pos.z, agl: b.tel.radarAlt, alive: !b.destroyed });
+    const now = performance.now() / 1000;
     for (const p of this.peers.values()) {
-      // Only where a player is now counts: a game that has stopped (a hidden tab), or a
-      // position older than that, holds nothing.
-      if (!p.shown || !running(p.poseAt, performance.now() / 1000)) continue;
-      players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: !p.destroyed });
+      // A game that has stopped (a hidden tab) is out of the match for now. One still running
+      // whose latest position has not come through is in it, but marked stale: it keeps a
+      // carried flag and takes nothing new.
+      if (!p.shown || !this.active(p, now)) continue;
+      players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: !p.destroyed, stale: !running(p.poseAt, now) });
     }
     m.hostUpdate(dt, players);
     // A hidden tab draws no frames: the clock and any restart run on through the gap. Time a

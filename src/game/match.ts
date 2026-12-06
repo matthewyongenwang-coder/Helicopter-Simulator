@@ -17,6 +17,12 @@ export interface MatchPlayer {
   /** Height above the ground (aircraft high overhead do not hold a zone). */
   agl: number;
   alive: boolean;
+  /**
+   * Still playing, but where they are now is not known (their latest position has not come
+   * through). They hold what they held, a carried flag stays with them, and nothing else
+   * changes on their account: no zone, pickup or capture.
+   */
+  stale?: boolean;
 }
 
 export const enum FlagState {
@@ -191,7 +197,7 @@ export class Match {
     this.zoneList().forEach((z, i) => {
       let w = 0, e = 0;
       for (const p of players) {
-        if (!p.alive || p.agl > ZONE_AGL || Math.hypot(p.x - z.x, p.z - z.z) > z.r) continue;
+        if (p.stale || !p.alive || p.agl > ZONE_AGL || Math.hypot(p.x - z.x, p.z - z.z) > z.r) continue;
         if (p.team === 0) w++;
         else e++;
       }
@@ -232,6 +238,8 @@ export class Match {
           this.dirty = true;
           continue;
         }
+        // Where the carrier is now is not known: the flag stays with them, nothing more.
+        if (c.stale) continue;
         f.x = c.x;
         f.z = c.z;
         // Home with it, while their own flag is safe: a capture.
@@ -246,7 +254,7 @@ export class Match {
         continue;
       }
       for (const p of players) {
-        if (!p.alive || p.agl > 25 || Math.hypot(p.x - f.x, p.z - f.z) > FLAG_REACH) continue;
+        if (p.stale || !p.alive || p.agl > 25 || Math.hypot(p.x - f.x, p.z - f.z) > FLAG_REACH) continue;
         if (p.team !== team) {
           f.state = FlagState.Carried;
           f.carrier = p.id;

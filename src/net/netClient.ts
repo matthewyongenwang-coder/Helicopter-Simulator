@@ -67,8 +67,13 @@ export class NetClient {
       // Events (wrecks, scores) are always kept.
       if (msg.t === 'p' && this.inbox.length > 400) {
         const old = this.inbox.findIndex((m) => m.msg.t === 'p');
-        if (old < 0) return;
-        this.inbox.splice(old, 1);
+        if (old >= 0) this.inbox.splice(old, 1);
+        else {
+          // All events, nothing to make room: keep each player's newest pose aside, to come
+          // after the backlog, so nobody is left at an old position.
+          this.newest.set(msg.from, { at, msg });
+          return;
+        }
       }
       this.inbox.push({ at, msg });
     };
@@ -158,8 +163,13 @@ export class NetClient {
   take(): Incoming[] {
     const out = this.inbox;
     this.inbox = [];
+    for (const m of this.newest.values()) out.push(m);
+    this.newest.clear();
     return out;
   }
+
+  /** Each player's newest pose, when a backlog of events left no room for it in the inbox. */
+  private newest = new Map<number, Incoming>();
 
   close(): void {
     this.closed = true;
