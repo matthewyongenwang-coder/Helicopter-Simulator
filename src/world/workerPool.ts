@@ -26,12 +26,12 @@ export class WorkerPool {
   private busy = new Map<Worker, number>();
   private nextId = 1;
 
-  constructor(seed: number, count: number) {
+  constructor(seed: number, count: number, map: import('./world').MapKind = 'open') {
     for (let i = 0; i < count; i++) {
       const w = new Worker(new URL('./chunkWorker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<WorkerResponse>) => this.onResult(w, e.data);
       w.onerror = (e) => this.onCrash(w, e);
-      w.postMessage({ type: 'init', seed } satisfies WorkerRequest);
+      w.postMessage({ type: 'init', seed, map } satisfies WorkerRequest);
       this.workers.push(w);
       this.idle.push(w);
     }

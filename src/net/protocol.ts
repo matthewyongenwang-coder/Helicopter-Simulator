@@ -40,6 +40,11 @@ export const Flag = {
   Burning: 256,
   /** In the menu, parked on a pad: not in the shared world, so it is not drawn, hit or flown into. */
   InMenu: 512,
+  /** On the east team (otherwise west), in a match. */
+  TeamEast: 1024,
+  /** Jets: gear down, afterburner lit. */
+  GearDown: 2048,
+  Afterburner: 4096,
 } as const;
 
 /** Numbers in a weather blend (`fr`, `to` in a `wx` event), in WeatherSystem's order. */
@@ -95,8 +100,11 @@ export type GameEvent =
   | { k: 'boom'; x: number; y: number; z: number; s: number }
   /** A missile launch; `at` is the pilot it is locked on to, so they get a warning. */
   | { k: 'launch'; x: number; y: number; z: number; at?: number }
-  /** The sender's shots hit pilot `to` for `a` of an airframe (`c` tail-rotor chance, `m` a missile). */
-  | { k: 'hit'; to: number; a: number; c: number; m: boolean }
+  /**
+   * The sender's shots hit pilot `to` for `a` of an airframe (`c` tail-rotor chance, `m` a missile).
+   * `p` is the penetration in mm and (`fx`, `fz`) where it came from, for the target's armour.
+   */
+  | { k: 'hit'; to: number; a: number; c: number; m: boolean; p?: number; fx?: number; fz?: number }
   /** The sender was shot down by pilot `by`. */
   | { k: 'kill'; by: number }
   | { k: 'flare'; x: number; y: number; z: number }
@@ -104,7 +112,11 @@ export type GameEvent =
   /** Rounds the sender's gun fired since the last one, SHOT_STRIDE numbers each. */
   | { k: 'shot'; b: number[] }
   /** Where the sender's missiles in flight are, MSL_STRIDE numbers each; an empty list once none are left. */
-  | { k: 'msl'; m: number[] };
+  | { k: 'msl'; m: number[] }
+  /** The match as the host runs it (see Match.pack). */
+  | { k: 'match'; m: number[] }
+  /** A building the sender's shots brought down. */
+  | { k: 'bld'; id: string };
 
 export interface EventMsg {
   t: 'ev';
@@ -218,7 +230,11 @@ export function isEvent(m: unknown): m is EventMsg {
     case 'boom': return [e.x, e.y, e.z, e.s].every(Number.isFinite);
     case 'launch': return [e.x, e.y, e.z].every(Number.isFinite) && (e.at === undefined || isId(e.at));
     case 'flare': return [e.x, e.y, e.z].every(Number.isFinite);
-    case 'hit': return isId(e.to) && Number.isFinite(e.a) && e.a > 0 && e.a <= 1 && Number.isFinite(e.c) && e.c >= 0 && e.c <= 1 && typeof e.m === 'boolean';
+    case 'hit': return isId(e.to) && Number.isFinite(e.a) && e.a > 0 && e.a <= 1.5 && Number.isFinite(e.c) && e.c >= 0 && e.c <= 1 && typeof e.m === 'boolean'
+      && (e.p === undefined || (Number.isFinite(e.p) && e.p >= 0 && e.p < 5000))
+      && (e.fx === undefined || Number.isFinite(e.fx)) && (e.fz === undefined || Number.isFinite(e.fz));
+    case 'match': return isNums(e.m, 1, 64);
+    case 'bld': return typeof e.id === 'string' && e.id.length < 48;
     case 'kill': return isId(e.by);
     case 'wx':
       return Number.isFinite(e.h) && e.h >= 0 && e.h <= 24 && isKey(e.m) && isKey(e.tg) && isKey(e.pv)

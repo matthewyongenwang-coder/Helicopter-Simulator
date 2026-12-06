@@ -56,6 +56,8 @@ export interface MenuHost {
   setCallsign(name: string): void;
   /** This match's room code. */
   room: string;
+  /** Multiplayer: the two teams, which one this player is on, and switching. */
+  teams?: { counts(): [number, number]; current(): 0 | 1; pick(t: 0 | 1): void };
 }
 
 
@@ -284,7 +286,10 @@ export class Menu {
     });
     name.addEventListener('change', commit);
     this.setNet('Connecting…', false);
+    const teams = host.teams;
+    const teamPanel = teams ? el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Team'), this.teamRow) : null;
     return el('div', { class: 'online' },
+      teamPanel,
       el('div', { class: 'panel' },
         el('div', { class: 'panel-title' }, 'Match'),
         el('p', { class: 'match-name' }, host.matchName ?? host.room),
@@ -370,8 +375,29 @@ export class Menu {
 
   // ---- Multiplayer ---------------------------------------------------------------------
 
+  private teamRow = el('div', { class: 'team-row' });
+  private lastTeams = '';
+
+  /** The team buttons: who is on each side, and which one this player is on. */
+  private renderTeams(): void {
+    const t = this.host.teams;
+    if (!t) return;
+    const [w, e] = t.counts(), cur = t.current();
+    const key = `${w}|${e}|${cur}`;
+    if (key === this.lastTeams) return;
+    this.lastTeams = key;
+    const btn = (team: 0 | 1, name: string, n: number) =>
+      el('button', { class: `team-btn t${team}`, 'aria-pressed': String(cur === team), onclick: () => {
+        t.pick(team);
+        this.lastTeams = '';
+        this.renderTeams();
+      } }, el('span', { class: 'team-name' }, name), el('span', { class: 'team-count num' }, `${n} player${n === 1 ? '' : 's'}`));
+    this.teamRow.replaceChildren(btn(0, 'West', w), btn(1, 'East', e));
+  }
+
   /** Connection line on the Online page, and which button shows. */
   setNet(text: string, online: boolean): void {
+    this.renderTeams();
     if (this.netStatus.textContent !== text) this.netStatus.textContent = text;
     this.netStatus.classList.toggle('on', online);
     this.inviteBtn.style.display = online ? '' : 'none';

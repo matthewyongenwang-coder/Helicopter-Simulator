@@ -19,6 +19,10 @@ import { NetClient } from './net/netClient';
 import { cleanName, cleanRoom, isLobbyInfo, ROOM_LIMIT, type LobbyInfo } from './net/protocol';
 import { GAME_MODES, matchRoom, parseMatchRoom, type GameModeId } from './data/modes';
 import { TitleScreen } from './ui/title';
+import { Match, TEAM_COLORS, type Team } from './game/match';
+import { MatchHud } from './ui/matchHud';
+import { MatchView } from './render/matchView';
+import { OUT_OF_BOUNDS } from './game/game';
 import { PilotTags } from './ui/pilotTags';
 import { DOOR_DELAY, DOOR_TRAVEL } from './render/hangar';
 import { Jet } from './sim/jet';
@@ -55,6 +59,7 @@ const loading = el('div', { class: 'loading glass' }, 'Generating world…');
 document.body.append(loading);
 
 const game = new Game({
+  map: session === 'multi' ? 'arena' : 'open',
   canvas,
   hud: debug,
   seed,
@@ -64,6 +69,8 @@ const game = new Game({
   weather: settings.weather,
   hour: settings.hour,
 });
+// A match on the battlefield: its mode from the room code.
+if (match && game.world.arena) game.match = new Match(match.mode, game.world.arena);
 const home: SpawnPoint = game.lastPad;
 const seedText = seedToString(seed);
 /** This match's room code. */
@@ -259,7 +266,7 @@ menu = new Menu(menuRoot, {
   matchName: match ? `${GAME_MODES[match.mode].name} · ${roomCode}` : undefined,
   mainMenu,
   settings,
-  helipads: () => game.helipads(home.x, home.z, 30000),
+  helipads: () => (game.world.arena ? game.helipads(game.findSpawn().x, game.findSpawn().z, 400) : game.helipads(home.x, home.z, 30000)),
   preview: (id, pad) => {
     game.lastLoad = loadOf(id);
     // Behind the menu every vehicle sits in the hangar; only the choice matters here.
@@ -290,6 +297,16 @@ menu = new Menu(menuRoot, {
   },
   copyInvite: () => copyInvite(),
   room: roomCode,
+  teams: session === 'multi' ? {
+    counts: () => mp?.teamCounts() ?? [game.team === 0 ? 1 : 0, game.team === 1 ? 1 : 0],
+    current: () => game.team,
+    pick: (t: Team) => {
+      if (mp) mp.setTeam(t);
+      else game.team = t;
+      // The next start is at the new team's base.
+      game.lastPad = game.findSpawn();
+    },
+  } : undefined,
   setCallsign: () => {
     if (!mp) return;
     goOffline();
@@ -319,6 +336,15 @@ const hud = new Hud(ui, game.world, game.pool, (x, z, r) => game.helipads(x, z, 
 });
 
 const combatHud = new CombatHud(ui);
+/** Where a player is (this one or another), for flags carried in capture the flag. */
+const carrierAt = (id: number) => {
+  if (mp && id === mp.client.id) return game.sim.body.pos;
+  const p = mp?.peers.get(id);
+  return p && p.shown ? p : null;
+};
+const matchHud = game.match ? new MatchHud(ui) : null;
+const matchView = game.match ? new MatchView(game.engine, game.match, (x, z) => game.env.ground(x, z), carrierAt) : null;
+if (game.world.arena) hud.minimap.bounds = game.world.arena.half;
 const pilotTags = new PilotTags(ui);
 let netTimer = 0;
 const projV = new THREE.Vector3();
@@ -500,24 +526,46 @@ game.onFrame = (dt) => {
       supply: game.supply.status,
       supplyEvents: game.supplyEvents,
     }, dt);
+    if (game.match && matchHud) {
+      matchHud.visible = true;
+      matchHud.update({
+        match: game.match, team: game.team, outside: game.outside, outLimit: OUT_OF_BOUNDS, project,
+        ground: (x, z) => Math.max(0, game.env.ground(x, z)), carrierAt, myId: mp?.client.id ?? -1,
+      });
+      for (const e of game.match.takeEvents()) {
+        if (e.type === 'score' || e.type === 'flag') combatHud.say(e.text, 'info');
+        else if (e.type === 'captured') combatHud.say(`${e.zone.name} taken by ${e.team === 0 ? 'West' : 'East'}`, e.team === game.team ? 'ok' : 'warn');
+      }
+    }
     mapTimer -= dt;
     if (mapTimer <= 0) {
       mapTimer = 0.5;
+      if (game.match) {
+        const m = game.match, s = m.state;
+        hud.minimap.objectives = [
+          ...m.zoneList().map((z, i) => ({ x: z.x, z: z.z, label: z.id.length === 1 ? z.id : 'H', color: s.owners[i] >= 0 ? TEAM_COLORS[s.owners[i]] : '#e8e4da' })),
+          ...(m.mode === 'ctf' ? s.flags.map((f, t) => {
+            const c = f.state === 1 ? carrierAt(f.carrier) : null;
+            return { x: c?.x ?? f.x, z: c?.z ?? f.z, label: 'F', color: TEAM_COLORS[t] };
+          }) : []),
+        ];
+      }
       hud.minimap.compounds = [...game.combat.compounds.values()].map((c) => ({ x: c.site.x, z: c.site.z, dead: c.destroyed, hot: c.engaged }));
       hud.minimap.supplies = game.supply.sites;
-      hud.minimap.pilots = mp ? [...mp.peers.values()].filter((p) => p.shown).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed })) : [];
+      hud.minimap.pilots = mp ? [...mp.peers.values()].filter((p) => p.shown).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: game.match ? TEAM_COLORS[p.team] : undefined })) : [];
     }
     if (mp) {
       const me = h.pos;
       pilotTags.update([...mp.peers.values()].filter((p) => p.shown).map((p) => ({ name: p.name, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed })), project);
     }
-  }
+  } else if (matchHud) matchHud.visible = false;
   netNoteTimer -= dt;
   netTimer -= dt;
   if (menu.isOpen && session === 'multi' && netTimer <= 0) {
     netTimer = 0.25;
     menu.setNet(netStatusText(), !!mp);
   }
+  matchView?.update(dt);
   combatAudio(dt);
   audio.update({
     dt,

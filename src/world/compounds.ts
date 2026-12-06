@@ -216,6 +216,7 @@ export function compoundsNear(
   cache?: Map<string, CompoundSite | null>,
   clear?: { x: number; z: number; r: number },
 ): CompoundSite[] {
+  if (world.arena) return [];
   const C = COMPOUNDS.cell;
   const out: CompoundSite[] = [];
   for (let j = Math.floor((z - range) / C); j <= Math.floor((z + range) / C); j++) {

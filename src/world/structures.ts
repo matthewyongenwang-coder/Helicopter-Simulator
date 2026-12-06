@@ -200,9 +200,21 @@ export function settlementHelipads(world: World, s: Settlement): Helipad[] {
   return pads;
 }
 
+/** The battlefield's base helipads. */
+export function arenaHelipads(world: World): Helipad[] {
+  const out: Helipad[] = [];
+  for (const b of world.arena?.bases ?? []) {
+    b.pads.forEach(([x, z, heading], i) => {
+      out.push({ x, y: world.height(x, z) + 0.12, z, heading, name: `${b.name} pad ${i + 1}`, kind: 'ground', settlement: b.name, rank: 3, size: 22 });
+    });
+  }
+  return out;
+}
+
 /** Helipads of every settlement within `range` of a point, nearest first. */
 export function helipadsNear(world: World, x: number, z: number, range: number): Helipad[] {
   const pads: Helipad[] = [];
+  if (world.arena) pads.push(...arenaHelipads(world).filter((p) => Math.hypot(p.x - x, p.z - z) <= range));
   for (const s of world.settlements.within(x, z, range)) pads.push(...settlementHelipads(world, s));
   pads.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   return pads;
@@ -300,6 +312,24 @@ export function buildStructureCell(world: World, cx: number, cz: number): Struct
             if (g < 1.2) continue;
             const road = world.roadAt(x, z);
             if (road && road.d < road.road!.halfWidth + Math.max(lot.su, lot.sv) * 0.6 + 2) continue;
+            // The ruined quarter: shells of buildings, some gone to heaps of rubble.
+            const ru = world.arena?.ruins;
+            if (ru && Math.hypot(x - ru.x, z - ru.z) < ru.r) {
+              const k = (lot.seed % 1000) / 1000;
+              const heap = Math.min(7, 1.2 + lot.height * 0.15);
+              for (let q = 0; q < 3; q++) {
+                const sx = lot.su * (0.35 + 0.3 * ((lot.seed >> (q * 3)) & 7) / 7), sz = lot.sv * (0.3 + 0.3 * ((lot.seed >> (q * 3 + 9)) & 7) / 7);
+                const ox = (((lot.seed >> (q * 5)) & 15) / 15 - 0.5) * lot.su * 0.6, oz = (((lot.seed >> (q * 5 + 2)) & 15) / 15 - 0.5) * lot.sv * 0.6;
+                const [hx, hz] = local(s, lot.u + ox, lot.v + oz);
+                slabs.push(hx - x0, g + heap * (0.3 - q * 0.08), hz - z0, sx, heap * (0.7 - q * 0.15), sz, yaw + q * 0.4);
+              }
+              collider(x, g + heap * 0.35, z, lot.su * 0.4, heap * 0.35, lot.sv * 0.4, s.cos, s.sin, ColliderKind.Building);
+              if (k < 0.4) continue; // nothing left standing
+              // A broken shell: a fraction of its height, no crown, no roof pad.
+              lot.height = Math.max(3, lot.height * (0.18 + 0.4 * k));
+              lot.crown = 0;
+              lot.pad = false;
+            }
             if (lot.type === 2) {
               houses.push(x - x0, g - 0.4, z - z0, lot.su, lot.height + 0.4, lot.sv, yaw, lot.style, lot.seed % 5);
               const top = lot.height + Math.min(lot.su, lot.sv) * 0.3;
@@ -460,9 +490,44 @@ export function buildStructureCell(world: World, cx: number, cz: number): Struct
     }
   }
 
+  // --- Battlefield bases: helipads, hangars and the runway --------------------------
+  for (const b of world.arena?.bases ?? []) {
+    for (const p of arenaHelipads(world)) {
+      if (p.settlement !== b.name || !inside(p.x, p.z)) continue;
+      pads.push(p.x - x0, p.y, p.z - z0, p.heading, 22);
+      helipads.push(p);
+    }
+    const sx = b.team === 0 ? -1 : 1;
+    // A row of hangars and sheds behind the spawn, out of the line of fire.
+    for (let k = 0; k < 4; k++) {
+      const hx = b.x + sx * 170, hz = b.z - 210 + k * 140;
+      if (!inside(hx, hz)) continue;
+      const g = world.height(hx, hz);
+      const w = 30, d = 24, h = 11;
+      boxes.push(hx - x0, g - 0.5, hz - z0, w, h + 0.5, d, 0, 2, hash2(k, b.team, world.seed));
+      collider(hx, g + h / 2, hz, w / 2, h / 2, d / 2, 1, 0, ColliderKind.Building);
+    }
+    // The runway: a strip of concrete with the highway markings.
+    const R = b.runway;
+    const pieces = Math.ceil(R.length / 60);
+    for (let k = 0; k < pieces; k++) {
+      const z0r = R.z - (k / pieces) * R.length, z1r = R.z - ((k + 1) / pieces) * R.length;
+      if (!inside(R.x, (z0r + z1r) / 2)) continue;
+      const y0 = world.height(R.x, z0r) + 0.22, y1 = world.height(R.x, z1r) + 0.22;
+      quad(R.x - R.halfWidth, y0, z0r, R.x + R.halfWidth, y0, z0r, R.x - R.halfWidth, y1, z1r, R.x + R.halfWidth, y1, z1r, (k / pieces) * R.length, ((k + 1) / pieces) * R.length, 2);
+    }
+    // A control tower beside it.
+    const tx = R.x + sx * 90, tz = R.z - R.length * 0.4;
+    if (inside(tx, tz)) {
+      const g = world.height(tx, tz);
+      boxes.push(tx - x0, g - 0.5, tz - z0, 8, 22, 8, 0, 3, hash2(9, b.team, world.seed));
+      collider(tx, g + 11, tz, 4, 11, 4, 1, 0, ColliderKind.Building);
+    }
+  }
+
   // --- Wind farm ----------------------------------------------------------------
   const cellHash = hash2(cx, cz, world.seed ^ 0x61d);
-  if ((cellHash & 0xffff) / 65536 < PROPS.windFarmChance) {
+  if (!world.arena && (cellHash & 0xffff) / 65536 < PROPS.windFarmChance) {
     const count = 4 + (cellHash >>> 16) % 6;
     const ang = ((cellHash >>> 20) & 255) / 255 * Math.PI;
     const ox = x0 + C * (0.3 + 0.4 * (((cellHash >>> 8) & 255) / 255)), oz = z0 + C * (0.3 + 0.4 * (((cellHash >>> 4) & 255) / 255));

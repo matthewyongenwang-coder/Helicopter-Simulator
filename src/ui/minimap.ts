@@ -86,7 +86,10 @@ export class Minimap {
   /** Supply points to mark. */
   supplies: { x: number; z: number }[] = [];
   /** Other pilots in a multiplayer room: position, heading (rad, clockwise from north) and whether shot down. */
-  pilots: { x: number; z: number; heading: number; dead: boolean }[] = [];
+  pilots: { x: number; z: number; heading: number; dead: boolean; color?: string }[] = [];
+  /** The battlefield's edge (half side, m), objectives and bases, on the multiplayer map. */
+  bounds = 0;
+  objectives: { x: number; z: number; label: string; color: string }[] = [];
 
   draw(x: number, z: number, heading: number, last: { x: number; z: number } | null, wind: { x: number; z: number }): void {
     this.frame++;
@@ -222,13 +225,38 @@ export class Minimap {
       c.fillRect(px - 1, py - 3.5, 2, 7);
     }
 
-    // Other pilots: blue arrows, pinned to the edge when out of range.
+    // The battlefield's edge, and the objectives.
+    if (this.bounds > 0) {
+      c.strokeStyle = 'rgba(255,69,58,0.85)';
+      c.lineWidth = 2;
+      c.setLineDash([6, 4]);
+      c.strokeRect(mx(-this.bounds), my(-this.bounds), mx(this.bounds) - mx(-this.bounds), my(this.bounds) - my(-this.bounds));
+      c.setLineDash([]);
+    }
+    for (const o of this.objectives) {
+      const px = mx(o.x), py = my(o.z);
+      if (px < -10 || py < -10 || px > S + 10 || py > S + 10) continue;
+      c.fillStyle = o.color;
+      c.strokeStyle = 'rgba(0,0,0,0.75)';
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(px, py, 7, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.fillStyle = '#0b0d10';
+      c.font = '700 9px -apple-system, system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(o.label, px, py + 0.5);
+    }
+
+    // Other pilots: blue arrows (team colours in a match), pinned to the edge when out of range.
     for (const k of this.pilots) {
       const px = Math.max(6, Math.min(S - 6, mx(k.x))), py = Math.max(6, Math.min(S - 6, my(k.z)));
       c.save();
       c.translate(px, py);
       c.rotate(k.heading);
-      c.fillStyle = k.dead ? 'rgba(160,170,180,0.8)' : '#64d2ff';
+      c.fillStyle = k.dead ? 'rgba(160,170,180,0.8)' : k.color ?? '#64d2ff';
       c.strokeStyle = 'rgba(0,0,0,0.75)';
       c.lineWidth = 1.5;
       c.beginPath();

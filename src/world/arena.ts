@@ -1,0 +1,205 @@
+import { Noise2D } from './noise';
+import { hash2, rng } from './rng';
+import { SettlementKind, type Settlement } from './settlements';
+import { smoothstep, type TerrainSample } from './terrain';
+
+/**
+ * The multiplayer battlefield: a bounded map instead of the endless world.
+ *
+ *   West (team A)                 river                    East (team B)
+ *   airfield · base · village  ── bridges ──  city ──  village · base · airfield
+ *
+ * Around 7 × 7 km of fighting ground (the air boundary is wider): rolling
+ * farmland and woods, a river winding north to south through the middle with
+ * three bridges, a city astride it whose north-east quarter is already in ruins,
+ * suburbs fading out into the fields, a village on each side, and each team's
+ * base with a ground spawn, helipads and an airfield. Beyond the edge the land
+ * climbs into hills, so the map closes in naturally. Everything is a pure
+ * function of the seed, like the open world, so workers and every player build
+ * the same map.
+ */
+
+/** Half the side of the ground battle area, and of the air boundary, m. */
+export const ARENA_HALF = 3600;
+export const AIR_HALF = 6500;
+/** Ground level of the field. */
+const BASE_Y = 24;
+
+export interface Zone {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  r: number;
+}
+
+export interface TeamBase {
+  team: 0 | 1;
+  name: string;
+  /** Ground vehicle spawn row (centre), facing toward the enemy. */
+  x: number;
+  z: number;
+  heading: number;
+  /** Helipads (x, z, heading) and the runway (threshold x, z, heading, length, half-width). */
+  pads: [number, number, number][];
+  runway: { x: number; z: number; heading: number; length: number; halfWidth: number };
+  /** The flag (capture the flag). */
+  flag: { x: number; z: number };
+}
+
+/** A road the map lays out on purpose: a polyline of control points. */
+export interface ArenaRoad {
+  points: [number, number][];
+  highway: boolean;
+}
+
+/** A level platform (base, airfield) the terrain is cut and filled to. */
+interface Flat {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  y: number;
+  blend: number;
+}
+
+export class Arena {
+  readonly half = ARENA_HALF;
+  readonly airHalf = AIR_HALF;
+  readonly settlements: Settlement[] = [];
+  readonly bases: [TeamBase, TeamBase];
+  readonly roads: ArenaRoad[] = [];
+  /** Neutral resupply zones. */
+  readonly supplies: Zone[] = [];
+  /** Capture points: Domination uses all three, King of the Hill the middle one. */
+  readonly points: Zone[] = [];
+  /** The ruined district: a centre and radius inside the city. */
+  readonly ruins: { x: number; z: number; r: number };
+  private flats: Flat[] = [];
+  private nA: Noise2D;
+  private nB: Noise2D;
+  private nRiver: Noise2D;
+  /** River meander phase and amplitude. */
+  private rp: number;
+  private ra: number;
+
+  constructor(readonly seed: number) {
+    const r = rng(hash2(31, 77, seed ^ 0xa7e4a));
+    this.nA = new Noise2D(hash2(5, 9, seed ^ 0xa1));
+    this.nB = new Noise2D(hash2(7, 3, seed ^ 0xb2));
+    this.nRiver = new Noise2D(hash2(2, 8, seed ^ 0xc3));
+    this.rp = r() * 10;
+    this.ra = 140 + r() * 120;
+
+    // The city sits astride the river near the middle; villages one each side, offset north/south.
+    const flip = r() < 0.5 ? 1 : -1;
+    const cityZ = (r() - 0.5) * 500;
+    const cityX = this.riverX(cityZ) + (r() - 0.5) * 200;
+    const city = this.settlement(cityX, cityZ, 1150, SettlementKind.City, r, 'Halden');
+    const villageA = this.settlement(-1900, -1500 * flip, 420, SettlementKind.Village, r, 'Westmere');
+    const villageB = this.settlement(1900, 1500 * flip, 420, SettlementKind.Village, r, 'Eastholm');
+    const townS = this.settlement(-700, 2500 * flip, 300, SettlementKind.Village, r, 'Southgate');
+    const townN = this.settlement(800, -2500 * flip, 300, SettlementKind.Village, r, 'Northcross');
+    this.settlements.push(city, villageA, villageB, townS, townN);
+    // The quarter facing team B's side of the river, north-east of the centre, lies in ruins.
+    this.ruins = { x: cityX + 420, z: cityZ - 380, r: 480 };
+
+    const base = (team: 0 | 1): TeamBase => {
+      const sx = team === 0 ? -1 : 1;
+      const x = sx * 3000, z = (r() - 0.5) * 600;
+      const rwx = sx * 4600, rwz = z + (r() - 0.5) * 800;
+      this.flats.push({ x0: x - 220, z0: z - 260, x1: x + 220, z1: z + 260, y: BASE_Y + 2, blend: 120 });
+      this.flats.push({ x0: rwx - 120, z0: rwz - 1100, x1: rwx + 120, z1: rwz + 1100, y: BASE_Y + 4, blend: 260 });
+      return {
+        team,
+        name: team === 0 ? 'West base' : 'East base',
+        x, z,
+        heading: team === 0 ? Math.PI / 2 : -Math.PI / 2,
+        pads: [[x - sx * 120, z - 140, 0], [x - sx * 120, z, 0], [x - sx * 120, z + 140, 0]],
+        runway: { x: rwx, z: rwz + 900, heading: 0, length: 1800, halfWidth: 24 },
+        flag: { x: x + sx * 60, z },
+      };
+    };
+    this.bases = [base(0), base(1)];
+
+    // Roads: a highway across the middle through the city, two country roads north and south
+    // crossing the river on their own bridges, and spurs to the villages and airfields.
+    const [A, B] = this.bases;
+    const rx = (z: number) => this.riverX(z);
+    this.roads.push({ highway: true, points: [[A.x, A.z], [villageA.x, (villageA.z + A.z) / 2], [city.x - 700, city.z], [rx(city.z), city.z], [city.x + 700, city.z], [villageB.x, (villageB.z + B.z) / 2], [B.x, B.z]] });
+    for (const zz of [-1700, 1700]) {
+      this.roads.push({ highway: false, points: [[A.x + 150, A.z + zz * 0.25], [-1600, zz], [rx(zz) - 200, zz], [rx(zz) + 200, zz], [1600, zz], [B.x - 150, B.z + zz * 0.25]] });
+    }
+    for (const v of [villageA, villageB, townN, townS]) this.roads.push({ highway: false, points: [[v.x, v.z], [v.x * 0.6 + city.x * 0.4, v.z * 0.6 + city.z * 0.4], [city.x + Math.sign(v.x - city.x) * 500, city.z + Math.sign(v.z - city.z) * 300]] });
+    for (const b of this.bases) this.roads.push({ highway: false, points: [[b.x, b.z], [(b.x + b.runway.x) / 2, (b.z + b.runway.z - 900) / 2], [b.runway.x - Math.sign(b.runway.x) * 140, b.runway.z - 900]] });
+
+    // Neutral ground: resupply north and south on the river, and in the fields between.
+    for (const [i, zz] of [[0, -2700], [1, 2700]] as const) this.supplies.push({ id: `sup${i}`, name: zz < 0 ? 'North depot' : 'South depot', x: rx(zz) + 260, z: zz, r: 55 });
+    this.supplies.push({ id: 'sup2', name: 'Mill depot', x: -900, z: 300 * flip, r: 55 });
+    this.supplies.push({ id: 'sup3', name: 'Farm depot', x: 900, z: -300 * flip, r: 55 });
+    for (const s of this.supplies) this.flats.push({ x0: s.x - 60, z0: s.z - 60, x1: s.x + 60, z1: s.z + 60, y: 0, blend: 60 });
+
+    this.points.push({ id: 'A', name: 'Alpha', x: rx(-1700) + 320, z: -1700, r: 70 });
+    this.points.push({ id: 'B', name: 'Bravo', x: city.x, z: city.z, r: 80 });
+    this.points.push({ id: 'C', name: 'Charlie', x: rx(1700) - 320, z: 1700, r: 70 });
+  }
+
+  private settlement(x: number, z: number, radius: number, kind: SettlementKind, r: () => number, name: string): Settlement {
+    const ang = r() * Math.PI;
+    const id = hash2(Math.round(x), Math.round(z), this.seed ^ 0x5e7);
+    return { id, ci: 0, cj: 0, x, z, y: BASE_Y + 1, radius, kind, cos: Math.cos(ang), sin: Math.sin(ang), name, seed: id };
+  }
+
+  /** Centre line of the river at a given z. */
+  riverX(z: number): number {
+    return this.ra * Math.sin(z / 900 + this.rp) + 70 * this.nRiver.get(z / 600, 3.1);
+  }
+
+  /** Inside the ground battle area? (`margin` widens it.) */
+  inside(x: number, z: number, margin = 0): boolean {
+    return Math.abs(x) <= this.half + margin && Math.abs(z) <= this.half + margin;
+  }
+
+  /** Team that owns a position by side of the map (spawn halves): 0 west, 1 east. */
+  sideOf(x: number): 0 | 1 {
+    return x < 0 ? 0 : 1;
+  }
+
+  /**
+   * Shape the natural terrain into the battlefield: rolling fields inside the area, a
+   * river valley through the middle, level bases and airfields, hills beyond the edge.
+   */
+  shape(x: number, z: number, h: number, out: TerrainSample): number {
+    const ex = Math.max(0, Math.abs(x) - this.half), ez = Math.max(0, Math.abs(z) - this.half);
+    const outside = Math.hypot(ex, ez);
+    let e = BASE_Y + 11 * this.nA.get(x / 1500, z / 1500) + 4 * this.nB.get(x / 430, z / 430) + 1.2 * this.nB.get(x / 90 + 17, z / 90);
+    // Toward the edges the fields rise a little into low ridges.
+    const edge = Math.max(Math.abs(x), Math.abs(z)) / this.half;
+    e += 18 * smoothstep(0.75, 1, edge);
+    // Beyond the edge: hills, then the natural land raised into a ring of high ground.
+    const rim = smoothstep(0, 1600, outside);
+    if (rim > 0) e = e + (Math.max(h, 0) * 0.6 + 70 + 260 * smoothstep(400, 3500, outside) - e) * rim;
+    // Level pads for bases, airfields and depots.
+    for (const f of this.flats) {
+      const dx = Math.max(f.x0 - x, 0, x - f.x1), dz = Math.max(f.z0 - z, 0, z - f.z1);
+      const d = Math.hypot(dx, dz);
+      if (d < f.blend) {
+        const k = 1 - smoothstep(0, f.blend, d);
+        e += ((f.y || BASE_Y + 1) - e) * k;
+      }
+    }
+    // The river: a valley, then the channel itself, all the way through.
+    const d = Math.abs(x - this.riverX(z));
+    const valley = 1 - smoothstep(40, 300, d);
+    e += (8 - e) * valley * 0.85 * (1 - rim * 0.5);
+    const channel = 1 - smoothstep(18, 38, d);
+    e += (-3.5 - e) * channel;
+    out.h = e;
+    out.cont = Math.max(out.cont, 0.35);
+    out.mountain = out.mountain * rim;
+    out.river = channel;
+    out.valley = valley;
+    out.lake = 0;
+    return e;
+  }
+}

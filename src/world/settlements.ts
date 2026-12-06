@@ -211,6 +211,25 @@ export class Settlements {
   }
 }
 
+/** The battlefield's settlements: a fixed list instead of one per generation cell. */
+export class FixedSettlements extends Settlements {
+  constructor(terrain: Terrain, seed: number, private list: Settlement[]) {
+    super(terrain, seed);
+  }
+
+  override at(): Settlement | null {
+    return null;
+  }
+
+  override nearby(): Settlement[] {
+    return this.list;
+  }
+
+  override within(x: number, z: number, range: number): Settlement[] {
+    return this.list.filter((s) => Math.hypot(s.x - x, s.z - z) <= range);
+  }
+}
+
 /** Build density a single settlement contributes at a distance `d` from its centre. */
 export function densityAt(s: Settlement, d: number): number {
   return d >= s.radius ? 0 : PEAK[s.kind] * Math.pow(1 - d / s.radius, 0.75);

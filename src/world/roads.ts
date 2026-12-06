@@ -75,7 +75,7 @@ export class Roads {
   /** Corridor each segment is indexed with: wide enough for the terrain blend. */
   private readonly corridor = R.highway.halfWidth + R.shoulder + R.blend + 2;
 
-  constructor(private settlements: Settlements, private ground: (x: number, z: number) => number, private seed: number) {
+  constructor(protected settlements: Settlements, protected ground: (x: number, z: number) => number, protected seed: number) {
     this.noise = new Noise2D(hash2(101, 202, seed));
   }
 
@@ -98,14 +98,30 @@ export class Roads {
     const amp = Math.min(R.wander * len, R.maxWander);
     const off = (id >>> 16) * 0.013;
 
-    const xs = new Float64Array(n + 1), zs = new Float64Array(n + 1), g = new Float64Array(n + 1);
-    let run = 0, longest = 0, wet = 0, peak = -Infinity;
+    const xs = new Float64Array(n + 1), zs = new Float64Array(n + 1);
     for (let i = 0; i <= n; i++) {
       const t = i / n;
       // Sideways wander, pinned to zero at both ends.
       const w = amp * Math.sin(Math.PI * t) * (this.noise.get(t * 2.6 + off, off * 0.37) + 0.45 * this.noise.get(t * 7.1 - off, 3.3));
       xs[i] = a.x + dx * t + px * w;
       zs[i] = a.z + dz * t + pz * w;
+    }
+    return this.fromPath(xs, zs, kind, id, a, b, false);
+  }
+
+  /**
+   * A road along a path of points: heights from the ground, bridges where it crosses
+   * water, smoothed and grade-limited. `force` builds it whatever the terrain (the
+   * battlefield's planned roads); otherwise a road that would need too long a bridge,
+   * too much water or too high a pass is not built.
+   */
+  protected fromPath(xs: Float64Array, zs: Float64Array, kind: RoadKind, id: number, a: Settlement, b: Settlement, force: boolean): Road | null {
+    const n = xs.length - 1;
+    let len = 0;
+    for (let i = 1; i <= n; i++) len += Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
+    const g = new Float64Array(n + 1);
+    let run = 0, longest = 0, wet = 0, peak = -Infinity;
+    for (let i = 0; i <= n; i++) {
       g[i] = this.ground(xs[i], zs[i]);
       peak = Math.max(peak, g[i]);
     }
@@ -124,7 +140,7 @@ export class Roads {
       i = j;
     }
     void run;
-    if (longest > R.maxBridge || wet / (n + 1) > R.maxWaterFraction || peak > R.maxElevation) return null;
+    if (!force && (longest > R.maxBridge || wet / (n + 1) > R.maxWaterFraction || peak > R.maxElevation)) return null;
 
     // Height profile: follow the ground on land, sit at deck height over water, then smooth.
     const raw = new Float64Array(n + 1), y = new Float64Array(n + 1);
@@ -191,7 +207,7 @@ export class Roads {
     return { id, kind, halfWidth: kind === RoadKind.Highway ? R.highway.halfWidth : R.rural.halfWidth, points, a, b, bridges };
   }
 
-  private index(road: Road): void {
+  protected index(road: Road): void {
     const c = this.corridor;
     for (let i = 0; i < road.points.length - 1; i++) {
       const p = road.points[i], q = road.points[i + 1];
@@ -209,7 +225,7 @@ export class Roads {
   }
 
   /** Make sure every road that can pass through the settlement cell containing (x, z) exists. */
-  private ensure(x: number, z: number): void {
+  protected ensure(x: number, z: number): void {
     const ci = Math.floor(x / S.cellSize), cj = Math.floor(z / S.cellSize);
     const key = cellKey(ci, cj);
     if (this.done.has(key)) return;
@@ -275,5 +291,44 @@ export class Roads {
   /** Stable pseudo-random value per road, for optional features such as power lines. */
   static chance(road: Road, salt: number): number {
     return rand2(road.id, salt, 0x70ad);
+  }
+}
+
+/**
+ * The battlefield's roads: laid along planned paths (densified and given a gentle
+ * wander), with bridges wherever they cross the river. Built once, up front.
+ */
+export class FixedRoads extends Roads {
+  constructor(settlements: Settlements, ground: (x: number, z: number) => number, seed: number, paths: { points: [number, number][]; highway: boolean }[], anchor: Settlement) {
+    super(settlements, ground, seed);
+    paths.forEach((p, k) => {
+      const xs: number[] = [], zs: number[] = [];
+      for (let i = 0; i < p.points.length - 1; i++) {
+        const [ax, az] = p.points[i], [bx, bz] = p.points[i + 1];
+        const len = Math.hypot(bx - ax, bz - az);
+        const n = Math.max(2, Math.ceil(len / R.spacing));
+        for (let j = 0; j < n; j++) {
+          const t = j / n;
+          xs.push(ax + (bx - ax) * t);
+          zs.push(az + (bz - az) * t);
+        }
+      }
+      const last = p.points[p.points.length - 1];
+      xs.push(last[0]);
+      zs.push(last[1]);
+      // Round the corners: a few passes of neighbour averaging, ends pinned.
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 1; i < xs.length - 1; i++) {
+          xs[i] = (xs[i - 1] + 2 * xs[i] + xs[i + 1]) / 4;
+          zs[i] = (zs[i - 1] + 2 * zs[i] + zs[i + 1]) / 4;
+        }
+      }
+      const road = this.fromPath(Float64Array.from(xs), Float64Array.from(zs), p.highway ? RoadKind.Highway : RoadKind.Rural, hash2(k, 77, seed ^ 0xa0ad), anchor, anchor, true);
+      if (road) this.index(road);
+    });
+  }
+
+  protected override ensure(): void {
+    // Every road was built up front.
   }
 }

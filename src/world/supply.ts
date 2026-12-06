@@ -68,6 +68,7 @@ export function supplyInCell(world: World, i: number, j: number): SupplySite | n
 
 /** Every supply point within `range` of a point. `cache` keeps generated cells between calls. */
 export function suppliesNear(world: World, x: number, z: number, range: number, cache?: Map<string, SupplySite | null>): SupplySite[] {
+  if (world.arena) return world.arenaSupplies().filter((s) => Math.hypot(s.x - x, s.z - z) <= range);
   const C = SUPPLY.cell;
   const out: SupplySite[] = [];
   for (let j = Math.floor((z - range) / C); j <= Math.floor((z + range) / C); j++) {

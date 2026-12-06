@@ -38,7 +38,7 @@ export interface Building {
 
 export type BuildingEvent =
   | { type: 'damaged'; b: Building; x: number; y: number; z: number; nx: number; ny: number; nz: number; amount: number; blast: boolean }
-  | { type: 'collapsed'; b: Building };
+  | { type: 'collapsed'; b: Building; remote?: boolean };
 
 export const buildingId = (cell: string, lx: number, lz: number) => `${cell}|${Math.round(lx * 10)}|${Math.round(lz * 10)}`;
 
@@ -50,6 +50,12 @@ export class BuildingDamage {
 
   /** The building a box belongs to (the body or a crown share one id). */
   private building(cell: string, o: number, data: Float32Array, x0: number, z0: number): Building {
+    const made = this.make(cell, o, data, x0, z0);
+    if (this.pendingRemote.delete(made.id)) this.collapse(made.id);
+    return made;
+  }
+
+  private make(cell: string, o: number, data: Float32Array, x0: number, z0: number): Building {
     const lx = data[o], lz = data[o + 2];
     const id = buildingId(cell, lx, lz);
     let b = this.buildings.get(id);
@@ -123,9 +129,14 @@ export class BuildingDamage {
     const b = this.buildings.get(id);
     if (b && !b.down) {
       b.hp = 0;
-      this.hurt(b, 1);
-    }
+      b.down = true;
+      this.flatten(b);
+      this.events.push({ type: 'collapsed', b, remote: true });
+    } else if (!b) this.pendingRemote.add(id);
   }
+
+  /** Fallen elsewhere before this game had seen the building: it falls as soon as it is known. */
+  private pendingRemote = new Set<string>();
 
   /** Rubble height for a fallen building. */
   static rubble(b: Building): number {
@@ -155,8 +166,22 @@ export class BuildingDamage {
   }
 
   /** A structure cell has streamed in: buildings already down there are rubble in its boxes too. */
-  restore(cell: string, data: Float32Array): void {
+  restore(cell: string, data: Float32Array, x0: number, z0: number): void {
     for (const b of this.buildings.values()) if (b.down && b.cell === cell) this.flattenIn(b, data);
+    // Brought down in another player's world before this one had loaded them.
+    for (const id of [...this.pendingRemote]) {
+      if (!id.startsWith(`${cell}|`)) continue;
+      for (let k = 0; k < data.length; k += COLLIDER_STRIDE) {
+        if (data[k + 8] !== ColliderKind.Building || buildingId(cell, data[k], data[k + 2]) !== id) continue;
+        this.pendingRemote.delete(id);
+        const b = this.make(cell, k, data, x0, z0);
+        b.hp = 0;
+        b.down = true;
+        this.flattenIn(b, data);
+        this.events.push({ type: 'collapsed', b, remote: true });
+        break;
+      }
+    }
   }
 
   /** Every fallen building, for late joiners and for cells streaming in. */

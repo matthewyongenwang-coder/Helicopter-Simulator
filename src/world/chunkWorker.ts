@@ -2,10 +2,10 @@
 import { buildForestCell, type ForestCell } from './forest';
 import { buildMapTile, buildTerrainMesh } from './meshgen';
 import { buildStructureCell, type StructureCell } from './structures';
-import { World } from './world';
+import { World, type MapKind } from './world';
 
 export type WorkerRequest =
-  | { type: 'init'; seed: number }
+  | { type: 'init'; seed: number; map?: MapKind }
   | { type: 'terrain'; id: number; x0: number; z0: number; size: number; cells: number; craters?: Float32Array }
   | { type: 'structures'; id: number; cx: number; cz: number }
   | { type: 'forest'; id: number; cx: number; cz: number; density: number }
@@ -33,7 +33,7 @@ const post = (res: WorkerResponse, transfer: Transferable[]) => (self as unknown
 self.onmessage = (e: MessageEvent<WorkerRequest>) => {
   const m = e.data;
   if (m.type === 'init') {
-    world = new World(m.seed);
+    world = new World(m.seed, m.map ?? 'open');
     return;
   }
   if (!world) return;

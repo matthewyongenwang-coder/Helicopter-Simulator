@@ -2,8 +2,9 @@ import { COMPOUNDS, SUPPLY } from '../data/weapons';
 import { Biome, ROADS } from '../data/world';
 import { compoundInCell, type CompoundSite } from './compounds';
 import { supplyInCell, type SupplySite } from './supply';
-import { newRoadHit, Roads, type RoadHit } from './roads';
-import { Settlements } from './settlements';
+import { FixedRoads, newRoadHit, Roads, type RoadHit } from './roads';
+import { FixedSettlements, Settlements } from './settlements';
+import { Arena } from './arena';
 import { blendCover, newSample, newSurface, smoothstep, Terrain, type Surface, type TerrainSample } from './terrain';
 
 export interface GroundNormal {
@@ -17,8 +18,13 @@ export interface GroundNormal {
  * A pure function of the seed, so it runs unchanged on the main thread, in
  * workers and in tests.
  */
+/** Which world to build: the endless open world, or the bounded multiplayer battlefield. */
+export type MapKind = 'open' | 'arena';
+
 export class World {
   readonly seed: number;
+  /** The battlefield's layout, when this is the multiplayer map. */
+  readonly arena: Arena | null;
   readonly terrain: Terrain;
   readonly settlements: Settlements;
   readonly roads: Roads;
@@ -33,16 +39,28 @@ export class World {
   private lastSupplyCell = NaN;
   private lastSupply: SupplySite | null = null;
 
-  constructor(seed: number) {
+  constructor(seed: number, map: MapKind = 'open') {
     this.seed = seed >>> 0;
     this.terrain = new Terrain(this.seed);
-    this.settlements = new Settlements(this.terrain, this.seed);
-    this.roads = new Roads(this.settlements, (x, z) => this.groundBase(x, z), this.seed);
+    this.arena = map === 'arena' ? new Arena(this.seed) : null;
+    if (this.arena) {
+      this.settlements = new FixedSettlements(this.terrain, this.seed, this.arena.settlements);
+      this.roads = new FixedRoads(this.settlements, (x, z) => this.groundBase(x, z), this.seed, this.arena.roads, this.arena.settlements[0]);
+    } else {
+      this.settlements = new Settlements(this.terrain, this.seed);
+      this.roads = new Roads(this.settlements, (x, z) => this.groundBase(x, z), this.seed);
+    }
+  }
+
+  /** Natural terrain, shaped into the battlefield on the multiplayer map. */
+  private natural(x: number, z: number, minWavelength: number, out: TerrainSample): number {
+    const h = this.terrain.sample(x, z, minWavelength, out);
+    return this.arena ? this.arena.shape(x, z, h, out) : h;
   }
 
   /** Ground with settlements levelled but before any road is cut into it. */
   groundBase(x: number, z: number): number {
-    return this.settlements.flatten(x, z, this.terrain.sample(x, z, 0, this.sBase));
+    return this.settlements.flatten(x, z, this.natural(x, z, 0, this.sBase));
   }
 
   /** Ground height including man-made changes. Negative means under water. */
@@ -55,7 +73,7 @@ export class World {
    * finer than that; road beds are skipped once they are too narrow to resolve.
    */
   sample(x: number, z: number, minWavelength: number, out: TerrainSample): number {
-    let h = this.settlements.flatten(x, z, this.terrain.sample(x, z, minWavelength, out));
+    let h = this.settlements.flatten(x, z, this.natural(x, z, minWavelength, out));
     if (minWavelength < 44 && h > -1) {
       const hit = this.hit;
       // On a bridge the ground is left alone, except where a bank stands higher than the deck:
@@ -77,6 +95,8 @@ export class World {
    * keeps well inside its cell, so its yard never crosses into the next one.
    */
   compoundAt(x: number, z: number): CompoundSite | null {
+    // No enemy outposts on the battlefield: the other players are the enemy.
+    if (this.arena) return null;
     const C = COMPOUNDS.cell;
     const key = (Math.floor(x / C) + 32768) * 65536 + (Math.floor(z / C) + 32768);
     if (key === this.lastCell) return this.lastSite;
@@ -93,6 +113,10 @@ export class World {
 
   /** The supply point whose generation cell holds this point, if any. */
   supplyAt(x: number, z: number): SupplySite | null {
+    if (this.arena) {
+      for (const s of this.arenaSupplies()) if (Math.hypot(s.x - x, s.z - z) < 400) return s;
+      return null;
+    }
     const C = SUPPLY.cell;
     const key = (Math.floor(x / C) + 32768) * 65536 + (Math.floor(z / C) + 32768);
     if (key === this.lastSupplyCell) return this.lastSupply;
@@ -105,6 +129,16 @@ export class World {
     this.lastSupplyCell = key;
     this.lastSupply = site;
     return site;
+  }
+
+  private arenaSites: SupplySite[] | null = null;
+  /** The battlefield's neutral resupply depots, as supply points. */
+  arenaSupplies(): SupplySite[] {
+    if (!this.arena) return [];
+    if (!this.arenaSites) {
+      this.arenaSites = this.arena.supplies.map((z) => ({ id: z.id, name: z.name, x: z.x, z: z.z, y: Math.max(0, this.height(z.x, z.z)), yaw: 0, field: true }));
+    }
+    return this.arenaSites;
   }
 
   /** Nearest road to a point. The returned object is reused between calls. */

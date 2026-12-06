@@ -24,7 +24,8 @@ import { FIXED_DT, Simulation } from '../sim/simulation';
 import { seedToString } from '../world/rng';
 import { helipadsNear, type Helipad } from '../world/structures';
 import { WorkerPool } from '../world/workerPool';
-import { World } from '../world/world';
+import { World, type MapKind } from '../world/world';
+import type { Match, Team } from './match';
 import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './combat';
 import { KeyboardInput } from './input';
 import { Resupply, type SupplyEvent } from './resupply';
@@ -44,6 +45,8 @@ export interface GameOptions {
   weather?: string;
   /** Start hour, or −1 for the default. */
   hour?: number;
+  /** The endless open world, or the bounded multiplayer battlefield. */
+  map?: MapKind;
 }
 
 export interface SpawnPoint {
@@ -66,6 +69,9 @@ const NAV_COLORS = [0xff2a1a, 0x1aff4a, 0xffffff];
 
 /** Where the reticle sits on screen (normalised device y), per camera: above the aircraft in the chase view. */
 export const AIM_NDC_Y = { chase: 0.3, cockpit: 0, orbit: 0 } as const;
+/** Seconds a vehicle may spend outside the battlefield before it is lost. */
+export const OUT_OF_BOUNDS = 10;
+
 /** Ground vehicles aim through the middle of the screen (the camera looks where the gun should). */
 export const AIM_NDC_GROUND = 0.04;
 
@@ -143,6 +149,13 @@ export class Game {
     return this.engine.nightVision.enabled;
   }
 
+  /** Multiplayer: this player's team, the match, and buildings this game brought down (to tell the others). */
+  team: Team = 0;
+  match: Match | null = null;
+  readonly collapsedHere: string[] = [];
+  /** Seconds spent outside the battlefield; at OUT_OF_BOUNDS the vehicle is lost. */
+  outside = 0;
+
   /** Tests and screenshots: hold the camera here, looking at (tx, ty, tz). */
   debugCam: { x: number; y: number; z: number; tx: number; ty: number; tz: number } | null = null;
 
@@ -182,16 +195,16 @@ export class Game {
     this.hud = opts.hud;
     this.bindings = opts.bindings;
     this.engine = new Engine(opts.canvas, opts.quality);
-    this.world = new World(opts.seed);
+    this.world = new World(opts.seed, opts.map ?? 'open');
     this.env = new WorldEnvironment(this.world, this.craters);
-    this.pool = new WorkerPool(opts.seed, Math.max(1, Math.min(this.engine.quality.workers, (navigator.hardwareConcurrency || 4) - 1)));
+    this.pool = new WorkerPool(opts.seed, Math.max(1, Math.min(this.engine.quality.workers, (navigator.hardwareConcurrency || 4) - 1)), opts.map ?? 'open');
     this.sky = new Sky(this.engine);
     this.clouds = new Clouds(this.engine, this.sky);
     this.terrain = new TerrainSystem(this.engine, this.pool, this.craters, this.clouds.enabled ? this.clouds.uniforms : undefined, this.sky.uniforms.uSunDir);
     this.water = new Water(this.engine, this.sky);
     this.props = new PropSystem(this.engine, this.pool, {
       onStructures: (key, cell) => {
-        this.buildings.restore(key, cell.colliders);
+        this.buildings.restore(key, cell.colliders, cell.x0, cell.z0);
         this.env.colliders.add(key, cell.x0, cell.z0, cell.colliders);
       },
       onRemove: (key) => this.env.colliders.remove(key),
@@ -227,6 +240,11 @@ export class Game {
 
   /** Default start: the nearest city heliport to the world origin, else the nearest helipad, else open ground. */
   findSpawn(): SpawnPoint {
+    const A = this.world.arena;
+    if (A) {
+      const b = A.bases[this.team], p = b.pads[1];
+      return { x: p[0], z: p[1], heading: p[2], name: `${b.name} pad 2` };
+    }
     const pads = this.helipads(0, 0);
     const pad = pads.find((p) => p.kind === 'ground' && p.rank === 3) ?? pads.find((p) => p.kind === 'ground') ?? pads[0];
     if (pad) return { x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name };
@@ -332,6 +350,15 @@ export class Game {
    * air (there are no runways in the open world), ground vehicles on the nearest clear road.
    */
   deploy(data: VehicleSpec, at: SpawnPoint, airborne = false): void {
+    if (this.match) {
+      // A match: always from this team's base (never the other team's).
+      const spot = this.match.spawnFor(this.team, data, Math.floor(Math.random() * 12));
+      this.spawn(data, spot, 0, 0);
+      const b = this.match.arena.bases[this.team], pad = b.pads[1];
+      this.setSupplyHome({ x: pad[0], z: pad[1], heading: pad[2] });
+      this.lastPad = spot;
+      return;
+    }
     if (isJet(data)) this.spawn(data, at, 700, 230);
     else if (isGround(data)) this.spawn(data, this.groundSpawn(at));
     else this.spawn(data, at, airborne ? 300 : 0, 0);
@@ -382,6 +409,7 @@ export class Game {
       this.flightTime += dt;
       for (const a of this.sim.takeGameActions()) this.handleAction(a);
       this.trackPad(dt);
+      this.checkBounds(dt);
       this.supply.update(dt, h, this.combat);
     } else {
       this.supply.update(0, h, this.combat);
@@ -602,7 +630,10 @@ export class Game {
       this.injected.length = 0;
     }
     if (!this.paused) this.dig(this.combatEvents);
-    this.buildingView.update(this.buildings.takeEvents());
+    const bev = this.buildings.takeEvents();
+    for (const e of bev) if (e.type === 'collapsed' && !e.remote) this.collapsedHere.push(e.b.id);
+    if (this.collapsedHere.length > 50) this.collapsedHere.splice(0, this.collapsedHere.length - 50);
+    this.buildingView.update(bev);
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
     this.combatView.update(this.paused ? 0 : dt, this.combatEvents, w.x, w.y, w.z);
@@ -783,6 +814,19 @@ export class Game {
   /** What kind of vehicle is in use. */
   get kind() {
     return kindOf(this.aircraft);
+  }
+
+  /** The battlefield has an edge: ten seconds outside it and the vehicle is lost. */
+  private checkBounds(dt: number): void {
+    const A = this.world.arena, h = this.sim.body;
+    if (!A || h.destroyed) {
+      this.outside = 0;
+      return;
+    }
+    const lim = isGround(this.aircraft) ? A.half + 300 : A.airHalf;
+    const out = Math.max(Math.abs(h.pos.x), Math.abs(h.pos.z)) > lim;
+    this.outside = out ? this.outside + dt : 0;
+    if (this.outside > OUT_OF_BOUNDS) h.takeHit(10, 'Left the battlefield');
   }
 
   /** Remember the helipad the aircraft is resting on, for respawning. */

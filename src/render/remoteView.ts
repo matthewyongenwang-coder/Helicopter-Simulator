@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { AIRCRAFT } from '../data/aircraft';
+import { isHeli, VEHICLES } from '../data/vehicles';
 import type { Engine } from './engine';
-import { buildHeliModel, type HeliModel } from './heliModel';
+import { buildVehicleModel, type VehicleModel } from './vehicleModels';
 
 /** What the renderer needs to draw another pilot's aircraft this frame. */
 export interface RemotePose {
@@ -18,6 +18,11 @@ export interface RemotePose {
   destroyed: boolean;
   rotorOk: boolean;
   tailRotorOk: boolean;
+  /** Ground vehicles: turret angle off the hull and gun elevation, rad. Jets: gear and afterburner. */
+  turretYaw: number;
+  gunPitch: number;
+  gearDown: boolean;
+  afterburner: boolean;
 }
 
 const NAV_COLORS = [0xff2a1a, 0x1aff4a, 0xffffff];
@@ -29,19 +34,19 @@ const NAV_COLORS = [0xff2a1a, 0x1aff4a, 0xffffff];
  * material recompile and costs fill rate.
  */
 export class RemoteAircraft {
-  model: HeliModel;
+  model: VehicleModel;
   aircraftId: string;
   private angle = 0;
   private charred = false;
 
   constructor(private engine: Engine, aircraftId: string) {
     // The id comes from the network: own keys only, so "toString" cannot reach buildHeliModel.
-    this.aircraftId = Object.hasOwn(AIRCRAFT, aircraftId) ? aircraftId : 'medium';
+    this.aircraftId = Object.hasOwn(VEHICLES, aircraftId) ? aircraftId : 'medium';
     this.model = this.build(this.aircraftId);
   }
 
-  private build(id: string): HeliModel {
-    const m = buildHeliModel(AIRCRAFT[id]);
+  private build(id: string): VehicleModel {
+    const m = buildVehicleModel(VEHICLES[id]);
     m.landingLight.target?.removeFromParent();
     m.landingLight.removeFromParent();
     m.cockpit.visible = false;
@@ -52,7 +57,7 @@ export class RemoteAircraft {
 
   /** Swap the model when the pilot changes aircraft. */
   setAircraft(id: string): void {
-    if (id === this.aircraftId || !Object.hasOwn(AIRCRAFT, id)) return;
+    if (id === this.aircraftId || !Object.hasOwn(VEHICLES, id)) return;
     this.dispose();
     this.aircraftId = id;
     this.model = this.build(id);
@@ -64,9 +69,17 @@ export class RemoteAircraft {
       this.dispose();
       this.model = this.build(this.aircraftId);
     }
-    const m = this.model, d = AIRCRAFT[this.aircraftId];
+    const m = this.model, d = VEHICLES[this.aircraftId];
     this.engine.toScene(p.x, p.y, p.z, m.root.position);
     m.root.quaternion.set(p.qx, p.qy, p.qz, p.qw);
+    if (!isHeli(d)) {
+      if (m.turret) m.turret.rotation.y = -p.turretYaw;
+      if (m.gun) m.gun.rotation.x = p.gunPitch;
+      if (m.gear) m.gear.visible = p.gearDown;
+      for (const f of m.flames ?? []) (f.material as THREE.MeshBasicMaterial).opacity = p.afterburner ? 0.8 : 0;
+      this.scorch(p.destroyed);
+      return;
+    }
     const n = p.rotorN;
     this.angle = (this.angle + n * (d.rotor.tipSpeed / (d.rotor.diameter / 2)) * dt) % (Math.PI * 2);
     m.blades.rotation.y = this.angle;
@@ -81,13 +94,16 @@ export class RemoteAircraft {
     const level = p.powered ? 0.7 + 1.6 * (1 - daylight) : 0.05;
     m.navLights.forEach((l, i) => l.color.setHex(NAV_COLORS[i]).multiplyScalar(level));
     m.beacon.color.setHex(0xff2010).multiplyScalar(p.powered && time % 1.1 < 0.12 ? 4 : 0.05);
-    if (p.destroyed && !this.charred) {
-      this.charred = true;
-      for (const mat of m.materials) {
-        mat.color.multiplyScalar(0.16);
-        mat.roughness = 1;
-        mat.metalness = 0;
-      }
+    this.scorch(p.destroyed);
+  }
+
+  private scorch(destroyed: boolean): void {
+    if (!destroyed || this.charred) return;
+    this.charred = true;
+    for (const mat of this.model.materials) {
+      mat.color.multiplyScalar(0.16);
+      mat.roughness = 1;
+      mat.metalness = 0;
     }
   }
 

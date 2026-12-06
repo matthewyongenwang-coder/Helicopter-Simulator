@@ -3,6 +3,10 @@ import type { Incoming, NetClient } from '../net/netClient';
 import { cleanName, encodePose, Flag, INTERP_DELAY, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
 import { PVP } from '../data/weapons';
+import { isGround, kindOf, VEHICLES } from '../data/vehicles';
+import { GroundVehicle } from '../sim/ground';
+import { Jet } from '../sim/jet';
+import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
 import type { TrailState } from '../render/effects';
 import { RemoteAircraft, type RemotePose } from '../render/remoteView';
 import type { PilotTarget } from './combat';
@@ -53,6 +57,9 @@ export interface Peer {
   trail: TrailState;
   /** What combat aims at and hits. */
   target: PilotTarget;
+  /** Their team in a match (from their pose), and what they are in. */
+  team: Team;
+  vehicle: string;
 }
 
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
@@ -70,7 +77,7 @@ export class Multiplayer {
   private sendTimer = 0;
   private gunRecent = 0;
   /** Hits scored on each pilot, summed until the next send. */
-  private hitAcc = new Map<number, { a: number; c: number; m: boolean }>();
+  private hitAcc = new Map<number, { a: number; c: number; m: boolean; p: number; fx?: number; fz?: number }>();
   private hitTimer = 0;
   /** Missiles locked on this aircraft by other pilots, until they should have arrived. */
   private threats: { from: number; until: number }[] = [];
@@ -84,7 +91,12 @@ export class Multiplayer {
   private lastWall = performance.now();
   private wasDown = false;
   private readonly tmp = new Array<number>(10).fill(0);
-  private readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true };
+  private readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
+  /** Seconds since welcome, until a team is picked. */
+  private teamClock = -1;
+  /** A team has been picked for this player (automatically, or from the menu). */
+  teamPicked = false;
+  private matchTimer = 0;
 
   constructor(private game: Game, readonly client: NetClient) {
     game.combat.recordShots = true;
@@ -95,6 +107,25 @@ export class Multiplayer {
   get keepsWeather(): boolean {
     for (const id of this.peers.keys()) if (id < this.client.id) return false;
     return true;
+  }
+
+  /** This game runs the match (the same player who keeps the weather). */
+  get hosting(): boolean {
+    return this.client.status === 'online' && this.keepsWeather;
+  }
+
+  /** Players on each team, this one included. */
+  teamCounts(): [number, number] {
+    const n: [number, number] = [0, 0];
+    n[this.game.team]++;
+    for (const p of this.peers.values()) n[p.team]++;
+    return n;
+  }
+
+  /** Change team (from the menu). The next spawn is at the new team's base. */
+  setTeam(t: Team): void {
+    this.game.team = t;
+    this.teamPicked = true;
   }
 
   /** Pilots in the room, this one included. */
@@ -118,12 +149,59 @@ export class Multiplayer {
     this.drawPeers(dt, now - INTERP_DELAY);
     this.collide(dt);
     this.watchOwnAircraft(now);
+    this.pickTeam(dt);
+    this.runMatch(dt);
+    this.sendCollapses();
   }
 
-  /** Pilots shown, for combat to aim at and hit. */
+  /** Shortly after joining, take the smaller team (the menu can change it). */
+  private pickTeam(dt: number): void {
+    if (this.teamPicked || this.client.status !== 'online') return;
+    if (this.teamClock < 0) this.teamClock = 0;
+    this.teamClock += dt;
+    if (this.teamClock < 1.5) return;
+    const n: [number, number] = [0, 0];
+    for (const p of this.peers.values()) n[p.team]++;
+    this.game.team = n[0] < n[1] ? 0 : n[1] < n[0] ? 1 : ((this.client.id & 1) as Team);
+    this.teamPicked = true;
+    this.onNotice?.(`You are on the ${TEAM_NAMES[this.game.team]} team`, 'info');
+  }
+
+  /** The host runs the match and sends it out; everyone else follows. */
+  private runMatch(dt: number): void {
+    const m = this.game.match;
+    if (!m) return;
+    if (!this.hosting) {
+      m.clientUpdate(dt);
+      return;
+    }
+    const g = this.game, b = g.sim.body;
+    const players: MatchPlayer[] = [];
+    if (g.mode === 'fly') players.push({ id: this.client.id, team: g.team, x: b.pos.x, y: b.pos.y, z: b.pos.z, agl: b.tel.radarAlt, alive: !b.destroyed });
+    for (const p of this.peers.values()) {
+      if (!p.shown) continue;
+      players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: !p.destroyed });
+    }
+    m.hostUpdate(dt, players);
+    this.matchTimer -= dt;
+    if ((m.dirty || this.matchTimer <= 0) && this.client.status === 'online') {
+      m.dirty = false;
+      this.matchTimer = 1;
+      if (this.peers.size) this.client.send({ t: 'ev', e: { k: 'match', m: m.pack() } });
+    }
+  }
+
+  /** Buildings this game brought down: everyone else's comes down too. */
+  private sendCollapses(): void {
+    const g = this.game;
+    for (const id of g.collapsedHere.splice(0)) if (this.peers.size) this.client.send({ t: 'ev', e: { k: 'bld', id } });
+  }
+
+  /** Pilots shown, for combat to aim at and hit: in a match, only the other team. */
   private refreshTargets(): void {
     const list: PilotTarget[] = [];
-    for (const p of this.peers.values()) if (p.shown) list.push(p.target);
+    const teams = !!this.game.match;
+    for (const p of this.peers.values()) if (p.shown && (!teams || p.team !== this.game.team)) list.push(p.target);
     this.game.combat.pilots = list;
   }
 
@@ -157,8 +235,11 @@ export class Multiplayer {
       }
       case 'join':
         this.onNotice?.(`${this.addPeer(msg).name} joined`, 'info');
-        // The newcomer takes on this room's time and sky straight away.
-        if (this.keepsWeather) this.weatherTimer = 0;
+        // The newcomer takes on this room's time and sky, and the match, straight away.
+        if (this.keepsWeather) {
+          this.weatherTimer = 0;
+          this.matchTimer = 0;
+        }
         break;
       case 'leave': {
         const p = this.peers.get(msg.id);
@@ -220,9 +301,16 @@ export class Multiplayer {
         const victim = this.peers.get(from)?.name ?? 'Pilot';
         const mine = e.by === this.client.id;
         const killer = mine ? 'You' : this.peers.get(e.by)?.name ?? 'Pilot';
-        this.onNotice?.(`${killer} shot down ${victim}`, mine ? 'ok' : 'info');
+        this.onNotice?.(`${killer} destroyed ${victim}`, mine ? 'ok' : 'info');
+        if (this.hosting) this.game.match?.kill(this.teamOf(e.by), this.teamOf(from), killer, victim);
         break;
       }
+      case 'match':
+        if (!this.hosting) this.game.match?.unpack(e.m);
+        break;
+      case 'bld':
+        g.buildings.collapse(e.id);
+        break;
     }
   }
 
@@ -259,12 +347,34 @@ export class Multiplayer {
     c.endRemoteMissiles(from, live);
   }
 
+  private teamOf(id: number): Team | null {
+    if (id === this.client.id) return this.game.team;
+    return this.peers.get(id)?.team ?? null;
+  }
+
   /** Another pilot's shots hit this aircraft. */
   private takeHit(e: Extract<GameEvent, { k: 'hit' }>, from: number): void {
     const g = this.game, h = g.sim.body;
     if (h.destroyed) return;
     const peer = this.peers.get(from);
-    const amount = Math.min(PVP.maxHit, e.a) * g.aircraft.damage.fragility;
+    // In a match, teammates cannot hurt each other.
+    if (g.match && peer && peer.team === g.team) return;
+    let amount = Math.min(PVP.maxHit, e.a) * g.aircraft.damage.fragility;
+    const spec = g.aircraft;
+    if (isGround(spec)) {
+      // Armour: which face the shot met, from where it came. Too little penetration does nothing.
+      const fx = e.fx ?? peer?.x ?? h.pos.x, fz = e.fz ?? peer?.z ?? h.pos.z;
+      const dx = fx - h.pos.x, dz = fz - h.pos.z;
+      const ang = Math.atan2(dx, -dz) - h.att.heading;
+      const off = Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang)));
+      const armor = off < Math.PI / 4 ? spec.armor.front : off > (3 * Math.PI) / 4 ? spec.armor.rear : spec.armor.side;
+      const pen = e.p ?? 12;
+      if (pen < armor) {
+        g.injected.push({ type: 'impact', x: h.pos.x + dx * 0.02, y: h.pos.y + 1, z: h.pos.z + dz * 0.02, water: false, hit: true, player: false });
+        return;
+      }
+      if (e.m && pen >= 500) amount *= PVP.heavyMissile;
+    }
     h.takeHit(amount, `Shot down by ${peer?.name ?? 'another pilot'}`, e.c);
     g.injected.push({ type: 'playerHit', amount, fromX: peer?.x ?? h.pos.x, fromZ: peer?.z ?? h.pos.z, missile: e.m });
     this.lastHit = { id: from, at: performance.now() / 1000 };
@@ -292,10 +402,15 @@ export class Multiplayer {
     const c = this.game.combat;
     let urgent = false;
     for (const hit of c.pvpHits) {
-      const acc = this.hitAcc.get(hit.id) ?? { a: 0, c: 0, m: false };
+      const acc = this.hitAcc.get(hit.id) ?? { a: 0, c: 0, m: false, p: 0 };
       acc.a += hit.amount;
       acc.c = Math.max(acc.c, hit.crit);
       acc.m ||= hit.missile;
+      acc.p = Math.max(acc.p, hit.pen ?? 12);
+      if (hit.fx !== undefined) {
+        acc.fx = hit.fx;
+        acc.fz = hit.fz;
+      }
       urgent ||= hit.missile;
       this.hitAcc.set(hit.id, acc);
     }
@@ -310,7 +425,7 @@ export class Multiplayer {
       while (left > 1e-4) {
         const a = Math.min(PVP.maxHit, left);
         left -= a;
-        this.client.send({ t: 'ev', e: { k: 'hit', to, a: Math.round(a * 1e4) / 1e4 || 1e-4, c: Math.round(acc.c * 100) / 100, m: acc.m } });
+        this.client.send({ t: 'ev', e: { k: 'hit', to, a: Math.round(a * 1e4) / 1e4 || 1e-4, c: Math.round(acc.c * 100) / 100, m: acc.m, p: Math.round(acc.p), ...(acc.fx !== undefined ? { fx: r1(acc.fx), fz: r1(acc.fz!) } : {}) } });
       }
     }
     this.hitAcc.clear();
@@ -357,6 +472,7 @@ export class Multiplayer {
       id: p.id, name, buf: new PoseBuffer(), view: null, x: 0, y: 0, z: 0, heading: 0, shown: false, destroyed: false,
       onGround: false, rotorN: 0, discR: 5, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
+      team: 0, vehicle: 'medium',
     };
     this.peers.set(p.id, peer);
     return peer;
@@ -479,9 +595,16 @@ export class Multiplayer {
     if (h.health < 0.3) f |= Flag.Burning;
     // In the menu the aircraft sits on a spawn pad: others leave it out, so no one spawning there flies into it.
     if (g.mode !== 'fly') f |= Flag.InMenu;
+    if (g.team === 1) f |= Flag.TeamEast;
+    // Rotor speed for helicopters; for jets the spool; for ground vehicles the turret and gun, packed.
+    let r = h.rotorN;
+    if (h instanceof Jet) {
+      if (h.gearPos > 0.5) f |= Flag.GearDown;
+      if (h.afterburner) f |= Flag.Afterburner;
+    } else if (h instanceof GroundVehicle) r = packTurret(h.turretYaw, h.gunPitch);
     // Parked in the menu or paused: no velocity, so others do not see it drift.
     const still = g.mode !== 'fly' || g.paused;
-    this.client.send(encodePose(g.aircraft.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w, still ? 0 : h.vel.x, still ? 0 : h.vel.y, still ? 0 : h.vel.z, h.rotorN, f));
+    this.client.send(encodePose(g.aircraft.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w, still ? 0 : h.vel.x, still ? 0 : h.vel.y, still ? 0 : h.vel.z, r, f));
   }
 
   // ---- Drawing ------------------------------------------------------------------------
@@ -514,13 +637,17 @@ export class Multiplayer {
       peer.health = peer.destroyed ? 0 : sample.f & Flag.Burning ? 0.2 : sample.f & Flag.Smoking ? 0.45 : 1;
       peer.vx = s[7]; peer.vy = s[8]; peer.vz = s[9];
       peer.onGround = (sample.f & Flag.OnGround) !== 0;
-      peer.rotorN = Math.max(0, Math.min(1.2, sample.r));
-      const ac = Object.hasOwn(AIRCRAFT, sample.a) ? AIRCRAFT[sample.a] : AIRCRAFT.medium;
-      peer.discR = ac.rotor.diameter * 0.42;
+      const spec = Object.hasOwn(VEHICLES, sample.a) ? VEHICLES[sample.a] : AIRCRAFT.medium;
+      const kind = kindOf(spec);
+      peer.rotorN = kind === 'ground' ? 0.5 : Math.max(0, Math.min(1.2, sample.r));
+      peer.discR = sizeOf(spec) * 0.84;
+      peer.team = sample.f & Flag.TeamEast ? 1 : 0;
+      peer.vehicle = spec.id;
       const tg = peer.target;
       tg.x = s[0]; tg.y = s[1]; tg.z = s[2]; tg.vx = s[7]; tg.vy = s[8]; tg.vz = s[9];
-      tg.radius = Math.max(2.4, ac.body.length * 0.28);
+      tg.radius = kind === 'ground' ? Math.max(2, spec.body.length * 0.42) : Math.max(2.4, spec.body.length * 0.28);
       tg.alive = !peer.destroyed;
+      tg.air = kind !== 'ground' && !peer.onGround;
       const dist = Math.hypot(s[0] - me.x, s[1] - me.y, s[2] - me.z);
       // Going down: the same fireball and blast everyone sees for their own aircraft.
       const blewUp = peer.wasDestroyed === false && peer.destroyed;
@@ -544,7 +671,10 @@ export class Multiplayer {
       peer.view.visible = true;
       pose.x = s[0]; pose.y = s[1]; pose.z = s[2];
       pose.qx = qx; pose.qy = qy; pose.qz = qz; pose.qw = qw;
-      pose.rotorN = Math.max(0, Math.min(1.2, sample.r));
+      pose.rotorN = peer.rotorN;
+      if (kind === 'ground') [pose.turretYaw, pose.gunPitch] = unpackTurret(sample.r);
+      pose.gearDown = (sample.f & Flag.GearDown) !== 0;
+      pose.afterburner = (sample.f & Flag.Afterburner) !== 0;
       pose.powered = (sample.f & Flag.Powered) !== 0;
       pose.destroyed = peer.destroyed;
       pose.rotorOk = (sample.f & Flag.RotorOk) !== 0;
@@ -552,6 +682,18 @@ export class Multiplayer {
       peer.view.update(dt, pose, g.sky.daylight, time);
     }
   }
+}
+
+/** A turret angle and gun elevation in the pose's one spare number: yaw to 0.36°, pitch to 1°. */
+export function packTurret(yaw: number, pitch: number): number {
+  const y = Math.round((((yaw + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) / (2 * Math.PI) * 999);
+  const p = Math.round(Math.max(0, Math.min(99, ((pitch + 0.35) / 1.9) * 99)));
+  return y * 100 + p;
+}
+
+export function unpackTurret(r: number): [number, number] {
+  const y = Math.floor(r / 100), p = r - y * 100;
+  return [(y / 999) * 2 * Math.PI - Math.PI, (p / 99) * 1.9 - 0.35];
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
