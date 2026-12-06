@@ -30,6 +30,8 @@ interface Tile {
   job: JobHandle | null;
   /** Rebuild wanted (craters changed while a job was out or while it was out of range). */
   stale: boolean;
+  /** Time of the last rebuild: a long burst into one spot re-meshes a few times a second, not every frame. */
+  builtAt: number;
 }
 
 export class DeformTiles {
@@ -78,7 +80,7 @@ export class DeformTiles {
       this.dug.add(k);
       const t = this.tiles.get(k);
       if (t) t.stale = true;
-      else if (this.inRange(i, j)) this.tiles.set(k, { i, j, mesh: null, job: null, stale: true });
+      else if (this.inRange(i, j)) this.tiles.set(k, { i, j, mesh: null, job: null, stale: true, builtAt: -1e9 });
     }
     this.checkTimer--;
     if (this.checkTimer <= 0) {
@@ -87,7 +89,7 @@ export class DeformTiles {
       for (const k of this.dug) {
         if (this.tiles.has(k)) continue;
         const i = Math.floor(k / 65536) - 32768, j = (k % 65536) - 32768;
-        if (this.inRange(i, j)) this.tiles.set(k, { i, j, mesh: null, job: null, stale: true });
+        if (this.inRange(i, j)) this.tiles.set(k, { i, j, mesh: null, job: null, stale: true, builtAt: -1e9 });
       }
       for (const [k, t] of this.tiles) {
         if (!this.inRange(t.i, t.j, 1.15)) {
@@ -97,7 +99,13 @@ export class DeformTiles {
         }
       }
     }
-    for (const t of this.tiles.values()) if (t.stale && !t.job) this.build(t);
+    const now = performance.now();
+    for (const t of this.tiles.values()) {
+      if (t.stale && !t.job && now - t.builtAt > 250) {
+        t.builtAt = now;
+        this.build(t);
+      }
+    }
     // Re-centre the mask on the camera when it has moved a quarter of the way to its edge.
     const n = DEFORM_MASK.size;
     const ci = Math.floor(camX / TILE) - n / 2, cj = Math.floor(camZ / TILE) - n / 2;
