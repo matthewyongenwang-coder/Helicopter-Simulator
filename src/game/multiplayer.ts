@@ -184,20 +184,20 @@ export class Multiplayer {
 
   /**
    * Who stood in for this game at `at`, while its tab was away: the longest-present other
-   * player running then, judged by what had arrived from each by that moment (not by now:
-   * the stand-in may itself have gone quiet since). `sender` sent something at `at`.
+   * player running then, judged by what had arrived from each by that moment, in arrival
+   * order (not by now: the stand-in may itself have gone quiet since; and not by what the
+   * inbox has handed over yet, which can hold poses back). `sender` sent something at `at`.
    */
   private standInAt(at: number, sender: number): number | null {
     let id: number | null = null;
     for (const p of this.peers.values()) {
-      const seen = p.id === sender ? at : this.seenAt.get(p.id) ?? -Infinity;
+      const seen = p.id === sender ? at : this.client.heardBy(p.id, at);
       if ((id === null || p.id < id) && seen <= at && running(seen, at)) id = p.id;
     }
     return id;
   }
 
-  /** When something from each player last arrived, as far as the inbox has been read. */
-  private seenAt = new Map<number, number>();
+
 
   private active(p: Peer, now = performance.now() / 1000): boolean {
     return running(this.client.heardFrom(p.id), now);
@@ -392,12 +392,10 @@ export class Multiplayer {
   // ---- Incoming -----------------------------------------------------------------------
 
   private receive({ at, msg }: Incoming): void {
-    if ('from' in msg && typeof msg.from === 'number') this.seenAt.set(msg.from, Math.max(this.seenAt.get(msg.from) ?? -Infinity, at));
     switch (msg.t) {
       case 'welcome': {
         this.clearPeers();
         this.departed.clear();
-        this.seenAt.clear();
         for (const p of msg.peers) this.addPeer(p);
         const c = this.game.combat;
         for (const key of msg.parts) {
@@ -413,7 +411,6 @@ export class Multiplayer {
       case 'join':
         // The relay may give a newcomer the id of someone who left: nothing of theirs carries over.
         this.departed.delete(msg.id);
-        this.seenAt.delete(msg.id);
         {
           // Added whether or not anyone is listening for the notice.
           const peer = this.addPeer(msg);
@@ -427,7 +424,6 @@ export class Multiplayer {
         break;
       case 'leave': {
         this.departed.add(msg.id);
-        this.seenAt.delete(msg.id);
         const p = this.peers.get(msg.id);
         if (p) {
           this.removePeer(p);

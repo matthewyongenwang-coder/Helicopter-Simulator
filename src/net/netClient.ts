@@ -54,6 +54,7 @@ export class NetClient {
       if (msg.t === 'welcome') {
         // A new connection: poses kept aside from the old one are no longer anyone's.
         this.newest.clear();
+        this.arrivals.clear();
         this.status = 'online';
         this.id = msg.id;
         this.retry = 1;
@@ -63,7 +64,12 @@ export class NetClient {
       }
       const at = performance.now() / 1000;
       // Who is still running, kept apart from the inbox so a dropped pose still counts.
-      if ('from' in msg && typeof msg.from === 'number') this.heard.set(msg.from, at);
+      if ('from' in msg && typeof msg.from === 'number') {
+        this.heard.set(msg.from, at);
+        this.logArrival(msg.from, at);
+      }
+      // An id that leaves, or arrives anew (the relay reuses ids), has no history to carry over.
+      if (msg.t === 'leave' || msg.t === 'join') this.arrivals.delete(msg.id);
       // Gone: a pose of theirs kept aside must not follow the news and bring them back.
       if (msg.t === 'leave') this.newest.delete(msg.id);
       // A hidden tab stops drawing frames but keeps receiving: poses must not pile up, but the
@@ -154,6 +160,37 @@ export class NetClient {
     let k = 0;
     while (k < this.evSent.length && this.evSent[k] <= cut) k++;
     if (k) this.evSent.splice(0, k);
+  }
+
+  /**
+   * When messages from each player arrived, in arrival order whatever the inbox later does
+   * with them (a pose kept aside behind a backlog still counts at its own time). Arrivals
+   * under half a second apart share an entry, which keeps the log small through a long
+   * hidden spell: about two entries a second per player, the oldest dropped past an hour.
+   */
+  private arrivals = new Map<number, number[]>();
+
+  private logArrival(id: number, at: number): void {
+    let a = this.arrivals.get(id);
+    if (!a) this.arrivals.set(id, (a = []));
+    if (a.length && at - a[a.length - 1] < 0.5) a[a.length - 1] = at;
+    else {
+      a.push(at);
+      if (a.length > 7200) a.splice(0, a.length - 7200);
+    }
+  }
+
+  /** The last time something from this player arrived at or before `at` (-Infinity: none). */
+  heardBy(id: number, at: number): number {
+    const a = this.arrivals.get(id);
+    if (!a || !a.length || a[0] > at) return -Infinity;
+    let lo = 0, hi = a.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (a[mid] <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    return a[lo];
   }
 
   /** When each player was last heard from (seconds, performance clock). */

@@ -326,4 +326,28 @@ describe('handoffs and replays', () => {
     mp.update(1 / 60);
     expect(match.state.scores).toEqual([0, 2]);
   });
+
+  it("a lower-id player whose pose was held back behind a backlog still counts as the stand-in", () => {
+    const { clock, match, mp, deliver, pose } = harness();
+    deliver({ t: 'welcome', id: 1, peers: [{ id: 2, name: 'Two' }, { id: 3, name: 'Three' }], parts: [], cmps: [], ages: [] });
+    deliver(pose(2, 0, 0));
+    deliver(pose(3, 50, 50));
+    clock.now += 16;
+    mp.update(1 / 60);
+    // Hidden 20 s. A backlog of 450 events fills the inbox; then Two is heard from (its pose
+    // is kept aside, behind the backlog) and half a second later Three sends a match of its
+    // own. Two was running then, so Two, not Three, was standing in: Three's is not taken up.
+    for (let i = 0; i < 450; i++) {
+      clock.now += 30;
+      deliver({ t: 'ev', from: 4, e: { k: 'unknown-kind' } });
+    }
+    deliver(pose(2, 0, 0));
+    clock.now += 500;
+    const other = new Match('ctf', arena);
+    other.state.scores = [0, 5];
+    deliver({ t: 'ev', from: 3, e: { k: 'match', m: other.pack() } });
+    clock.now += 5000;
+    mp.update(1 / 60);
+    expect(match.state.scores).toEqual([0, 0]);
+  });
 });
