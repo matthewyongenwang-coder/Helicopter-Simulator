@@ -86,6 +86,7 @@ try {
     check(!flying.menu && flying.id === 'medium', 'Fly closes the menu and starts in the chosen aircraft', JSON.stringify(flying));
   } else {
     await page.evaluate(() => {
+      window.__title.close();
       window.__menu.close();
       window.__game.setMode('fly');
     });

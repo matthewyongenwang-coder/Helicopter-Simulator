@@ -98,10 +98,20 @@ game.onSpawn = () => {
   wasDestroyed = false;
 };
 
-/** Reload on a given seed, keeping any other query parameters. */
-function reload(seedStr: string): void {
+/**
+ * Reload on a given seed, keeping any other query parameters. A match's map is fixed by its
+ * code: there `sameMatch` reloads into the same match (for new graphics), and nothing else does.
+ */
+function reload(seedStr: string, sameMatch = false): void {
   const p = new URLSearchParams(location.search);
-  if (session === 'multi') return; // a match's map is fixed by its code
+  if (session === 'multi') {
+    if (!sameMatch) return;
+    // The saved quality applies, not one fixed in the link.
+    p.delete('quality');
+    p.delete('autostart');
+    location.search = p.toString();
+    return;
+  }
   p.set('seed', seedStr);
   p.delete('autostart');
   location.search = p.toString();
@@ -299,7 +309,7 @@ menu = new Menu(menuRoot, {
     settings.quality = quality;
     saveSettings(settings);
     // Terrain resolution and antialiasing are fixed at start-up: reload on the same seed.
-    reload(seedText);
+    reload(seedText, true);
   },
   openControls: () => controls.open(),
   saveSettings: () => saveSettings(settings),

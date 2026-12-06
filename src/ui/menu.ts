@@ -608,7 +608,10 @@ export class Menu {
     this.summary.replaceChildren(
       el('span', { class: 'summary-label' }, 'Ready'),
       el('span', { class: 'summary-name' }, d.name),
-      el('span', { class: 'summary-pad' }, isJet(d) ? 'Air start, 700 m' : isGround(d) ? `Road near ${this.pad?.name ?? 'the start'}` : this.pad ? this.pad.name : 'Free flight'),
+      el('span', { class: 'summary-pad' }, this.host.session === 'multi'
+        // A match starts every vehicle at the team's base.
+        ? isJet(d) ? 'Team runway' : isGround(d) ? 'Team vehicle park' : 'Team helipad'
+        : isJet(d) ? 'Air start, 700 m' : isGround(d) ? `Road near ${this.pad?.name ?? 'the start'}` : this.pad ? this.pad.name : 'Free flight'),
     );
   }
 

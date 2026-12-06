@@ -77,7 +77,11 @@ export class Multiplayer {
   private sendTimer = 0;
   private gunRecent = 0;
   /** Hits scored on each pilot, summed until the next send. */
-  private hitAcc = new Map<number, { a: number; c: number; m: boolean; p: number; fx?: number; fz?: number }>();
+  /**
+   * Hits waiting to go out, grouped by target, penetration, missile and where they came from
+   * (to 20 m): the target judges armour once per message, so unlike hits never share one.
+   */
+  private hitAcc = new Map<string, { to: number; a: number; c: number; m: boolean; p: number; fx?: number; fz?: number }>();
   private hitTimer = 0;
   /** Missiles locked on this aircraft by other pilots, until they should have arrived. */
   private threats: { from: number; until: number }[] = [];
@@ -443,23 +447,25 @@ export class Multiplayer {
     const c = this.game.combat;
     let urgent = false;
     for (const hit of c.pvpHits) {
-      const acc = this.hitAcc.get(hit.id) ?? { a: 0, c: 0, m: false, p: 0 };
+      const pen = Math.round(hit.pen ?? 12);
+      const from = hit.fx !== undefined ? `${Math.round(hit.fx / 20)},${Math.round(hit.fz! / 20)}` : '-';
+      const key = `${hit.id}|${hit.missile ? 1 : 0}|${pen}|${from}`;
+      const acc = this.hitAcc.get(key) ?? { to: hit.id, a: 0, c: 0, m: hit.missile, p: pen };
       acc.a += hit.amount;
       acc.c = Math.max(acc.c, hit.crit);
-      acc.m ||= hit.missile;
-      acc.p = Math.max(acc.p, hit.pen ?? 12);
       if (hit.fx !== undefined) {
         acc.fx = hit.fx;
         acc.fz = hit.fz;
       }
       urgent ||= hit.missile;
-      this.hitAcc.set(hit.id, acc);
+      this.hitAcc.set(key, acc);
     }
     c.pvpHits.length = 0;
     this.hitTimer -= dt;
     if (this.hitAcc.size === 0 || (this.hitTimer > 0 && !urgent)) return;
     this.hitTimer = PVP.hitBatch;
-    for (const [to, acc] of this.hitAcc) {
+    for (const acc of this.hitAcc.values()) {
+      const to = acc.to;
       if (!this.peers.has(to)) continue;
       // Split anything bigger than one message may carry.
       let left = acc.a;
@@ -526,7 +532,7 @@ export class Multiplayer {
     this.peers.delete(p.id);
     this.game.combat.dropRemote(p.id);
     this.threats = this.threats.filter((t) => t.from !== p.id);
-    this.hitAcc.delete(p.id);
+    for (const [k, acc] of this.hitAcc) if (acc.to === p.id) this.hitAcc.delete(k);
     this.refreshTargets();
   }
 

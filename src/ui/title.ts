@@ -82,16 +82,27 @@ export class TitleScreen {
     });
     const modes = el('div', { class: 'mode-grid', role: 'radiogroup', 'aria-label': 'Game mode' });
     const blurb = el('p', { class: 'mode-blurb' });
+    // A radio group: one tab stop, arrow keys move the choice, focus stays on the chosen mode.
+    const choose = (id: GameModeId, focus: boolean) => {
+      this.mode = id;
+      renderModes();
+      if (focus) (modes.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus();
+    };
     const renderModes = () => {
       modes.replaceChildren(...MODE_ORDER.map((id) => el('button', {
-        class: 'mode', role: 'radio', 'aria-checked': String(id === this.mode),
-        onclick: () => {
-          this.mode = id;
-          renderModes();
-        },
+        class: 'mode', role: 'radio', 'aria-checked': String(id === this.mode), tabindex: id === this.mode ? 0 : -1,
+        onclick: () => choose(id, true),
       }, GAME_MODES[id].name)));
       blurb.textContent = GAME_MODES[this.mode].blurb;
     };
+    modes.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const i = MODE_ORDER.indexOf(this.mode);
+      choose(MODE_ORDER[(i + step + MODE_ORDER.length) % MODE_ORDER.length], true);
+    });
     renderModes();
     const code = el('input', { placeholder: 'TDM-37M2-QX9', spellcheck: false, 'aria-label': 'Match code', maxlength: 24 });
     const joinCode = () => {
