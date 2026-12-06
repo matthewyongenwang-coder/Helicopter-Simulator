@@ -1,4 +1,5 @@
 import { AIRCRAFT, AIRCRAFT_ORDER } from '../data/aircraft';
+import { isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type VehicleKind } from '../data/vehicles';
 import { LOADOUTS } from '../data/weapons';
 import { GRAPHICS, type QualityName } from '../data/graphics';
 import { WEATHER, WEATHER_ORDER } from '../data/weather';
@@ -99,18 +100,35 @@ const derived = (id: string) => {
 };
 
 /** Hit points: damage taken scales with fragility, so toughness is its inverse (100 = standard). */
-const health = (id: string) => Math.round(100 / AIRCRAFT[id].damage.fragility);
+const health = (id: string) => Math.round(100 / VEHICLES[id].damage.fragility);
 
 /** Bars in the details panel, each scaled against the best aircraft in the fleet. */
-const STATS: { label: string; get: (id: string) => number; show: (v: number) => string }[] = [
+type Stat = { label: string; get: (id: string) => number; show: (v: number) => string };
+const STATS: Stat[] = [
   { label: 'Speed', get: (id) => AIRCRAFT[id].perf.topSpeedKts, show: (v) => `${fmt(v)} kt` },
   { label: 'Climb', get: (id) => derived(id).computed.maxClimb, show: (v) => `${fmt(v, 1)} m/s` },
   { label: 'Agility', get: (id) => AIRCRAFT[id].handling.rollRate, show: (v) => `${fmt(v)}°/s roll` },
   { label: 'Range', get: (id) => derived(id).computed.range, show: (v) => `${fmt(Math.round(v / 10) * 10)} km` },
   { label: 'Lift', get: (id) => AIRCRAFT[id].mass.maxTakeoff - AIRCRAFT[id].mass.empty, show: (v) => `${fmt(v)} kg` },
 ];
-const statMax = (i: number) => Math.max(...AIRCRAFT_ORDER.map((id) => STATS[i].get(id)));
-const HEALTH_MAX = Math.max(...AIRCRAFT_ORDER.map(health));
+const jet = (id: string) => VEHICLES[id] as import('../data/vehicles').JetData;
+const gnd = (id: string) => VEHICLES[id] as import('../data/vehicles').GroundData;
+const JET_STATS: Stat[] = [
+  { label: 'Speed', get: (id) => jet(id).perf.topSpeedKmh, show: (v) => `${fmt(v)} km/h` },
+  { label: 'Thrust', get: (id) => (jet(id).engine.abKN * 1000) / ((jet(id).mass.empty + jet(id).fuel.capacity * 0.5) * 9.81), show: (v) => `${fmt(v, 2)} T/W` },
+  { label: 'Agility', get: (id) => jet(id).handling.rollRate, show: (v) => `${fmt(v)}°/s roll` },
+  { label: 'Fuel', get: (id) => jet(id).fuel.capacity, show: (v) => `${fmt(v)} kg` },
+];
+const GROUND_STATS: Stat[] = [
+  { label: 'Speed', get: (id) => gnd(id).perf.topSpeedKmh, show: (v) => `${fmt(v)} km/h` },
+  { label: 'Power', get: (id) => gnd(id).engine.powerKW / (gnd(id).mass.empty / 1000), show: (v) => `${fmt(v, 1)} kW/t` },
+  { label: 'Armour', get: (id) => gnd(id).armor.front, show: (v) => `${fmt(v)} mm front` },
+  { label: 'Turret', get: (id) => gnd(id).turret.traverse, show: (v) => `${fmt(v)}°/s` },
+];
+const statsOf = (kind: VehicleKind) => (kind === 'jet' ? JET_STATS : kind === 'ground' ? GROUND_STATS : STATS);
+const groupOf = (kind: VehicleKind) => VEHICLE_GROUPS.find((g) => g.kind === kind)!.ids;
+const statMax = (kind: VehicleKind, i: number) => Math.max(...groupOf(kind).map((id) => statsOf(kind)[i].get(id)));
+const HEALTH_MAX = Math.max(...VEHICLE_ORDER.map(health));
 
 // ---- Pages ---------------------------------------------------------------------------
 
@@ -133,7 +151,8 @@ export class Menu {
   private page: PageId = 'deploy';
   private navButtons = new Map<PageId, HTMLButtonElement>();
   private pageEls = new Map<PageId, HTMLElement>();
-  private cards = el('div', { class: 'cards', role: 'listbox', 'aria-label': 'Aircraft' });
+  private cards = el('div', { class: 'cards', role: 'listbox', 'aria-label': 'Vehicles' });
+  private payloadNode: HTMLElement | null = null;
   private details = el('aside', { class: 'details', 'aria-live': 'polite', 'aria-label': 'Aircraft details' });
   /** Aircraft whose details are on show (the last one pointed at). */
   private shown: string | null = null;
@@ -152,7 +171,7 @@ export class Menu {
 
   constructor(private root: HTMLElement, private host: MenuHost) {
     PAGES = host.session === 'multi' ? ALL_PAGES : ALL_PAGES.filter((p) => p.id !== 'online');
-    this.aircraft = Object.hasOwn(AIRCRAFT, host.settings.aircraft) ? host.settings.aircraft : 'medium';
+    this.aircraft = Object.hasOwn(VEHICLES, host.settings.aircraft) ? host.settings.aircraft : 'medium';
 
     const nav = el('div', { class: 'nav', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Menu pages' });
     for (const p of PAGES) {
@@ -238,8 +257,9 @@ export class Menu {
     }, (v) => `${Math.round(v * 100)} %`);
     const payload = this.range('Payload', () => s.payload, (v) => (s.payload = v), (v) => `${fmt(this.payloadKg(v))} kg`);
     this.payloadVal = payload.refresh;
+    this.payloadNode = payload.node;
     return el('div', { class: 'deploy' },
-      el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Aircraft'), this.chosen),
+      el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Vehicle'), this.chosen),
       el('div', { class: 'panel grow' }, el('div', { class: 'panel-title' }, 'Start location'), this.listPads),
       el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Load'), fuel.node, payload.node),
     );
@@ -362,7 +382,7 @@ export class Menu {
 
   /** Payload in kg for a slider position: the fraction of the room left under max takeoff weight. */
   payloadKg(fraction: number): number {
-    const d = AIRCRAFT[this.aircraft], s = this.host.settings;
+    const d = VEHICLES[this.aircraft], s = this.host.settings;
     const room = d.mass.maxTakeoff - d.mass.empty - d.mass.crew - d.fuel.capacity * s.fuel;
     return Math.max(0, Math.round((room * fraction) / 10) * 10);
   }
@@ -387,7 +407,7 @@ export class Menu {
     if (this.thumbsQueued) return;
     this.thumbsQueued = true;
     setTimeout(() => {
-      this.thumbs = renderThumbnails(AIRCRAFT_ORDER);
+      this.thumbs = renderThumbnails(VEHICLE_ORDER);
       for (const img of this.root.querySelectorAll<HTMLImageElement>('img[data-thumb]')) this.fillThumb(img);
     }, 60);
   }
@@ -412,7 +432,8 @@ export class Menu {
     this.resumeBtn.style.display = r ? '' : 'none';
     this.resumeBtn.className = r ? 'btn primary wide' : 'btn wide';
     this.flyBtn.className = r ? 'btn wide fly' : 'btn primary wide fly';
-    this.flyBtn.textContent = r ? 'New flight' : 'Fly';
+    const ground = isGround(VEHICLES[this.aircraft]);
+    this.flyBtn.textContent = r ? (ground ? 'New start' : 'New flight') : ground ? 'Deploy' : 'Fly';
   }
 
   /** Jump to a page (the title screen's Settings opens the menu here). */
@@ -440,6 +461,7 @@ export class Menu {
     for (const c of this.cards.children) c.setAttribute('aria-selected', String((c as HTMLElement).dataset.id === aircraft));
     this.renderChosen();
     this.renderSummary();
+    this.setResumable(this.resumable);
     this.payloadVal?.();
     this.shown = null;
     this.showDetails(aircraft);
@@ -448,8 +470,8 @@ export class Menu {
 
   private renderCards(): void {
     this.cards.replaceChildren(
-      ...AIRCRAFT_ORDER.map((id) => {
-        const d = AIRCRAFT[id], l = LOADOUTS[id];
+      ...VEHICLE_GROUPS.flatMap((grp) => [el('div', { class: 'card-group', role: 'presentation' }, grp.label), ...grp.ids.map((id) => {
+        const d = VEHICLES[id], l = LOADOUTS[id];
         const card = el('button', { class: 'card', role: 'option', 'data-id': id, 'aria-selected': String(id === this.aircraft), onclick: () => this.pick(id) },
           this.thumb(id, 'thumb'),
           el('span', { class: 'card-text' },
@@ -457,14 +479,14 @@ export class Menu {
             el('span', { class: 'card-role' }, d.role),
           ),
           el('span', { class: 'card-tags', 'aria-hidden': 'true' },
-            ...(l?.gun ? [icon('gun', 'tag')] : []),
+            ...(l?.gun || l?.cannon ? [icon('gun', 'tag')] : []),
             ...(l?.missile ? [icon('missile', 'tag')] : []),
           ),
         );
         card.addEventListener('pointerenter', () => this.showDetails(id));
         card.addEventListener('focus', () => this.showDetails(id));
         return card;
-      }),
+      })]),
     );
   }
 
@@ -472,7 +494,7 @@ export class Menu {
   private showDetails(id: string): void {
     if (this.shown === id) return;
     this.shown = id;
-    const d = AIRCRAFT[id], l = LOADOUTS[id];
+    const d = VEHICLES[id], l = LOADOUTS[id], kind = kindOf(d);
     const tile = (ic: IconName, label: string, value: string, sub: string, off = false) =>
       el('div', { class: `arm${off ? ' off' : ''}` }, icon(ic), el('span', { class: 'arm-label' }, label), el('span', { class: 'arm-value num' }, value), el('span', { class: 'arm-sub' }, sub));
     const hp = health(id);
@@ -482,13 +504,34 @@ export class Menu {
         el('span', { class: 'bar-track' }, el('span', { class: 'bar-fill', style: `--f:${Math.max(0.06, frac).toFixed(3)}` })),
         el('span', { class: 'bar-value num' }, text),
       );
-    const facts: [string, string][] = [
-      ['Max takeoff', `${fmt(d.mass.maxTakeoff)} kg`],
-      ['Engines', `${d.engine.count} × ${fmt(d.engine.powerKW / d.engine.count)} kW`],
-      ['Rotor', `${fmt(d.rotor.diameter, 1)} m, ${d.rotor.blades} blades`],
-      ['Fuel', `${fmt(d.fuel.capacity)} kg`],
-      ['Gear', d.gear.type === 'skids' ? 'Skids' : 'Wheels'],
-    ];
+    const facts: [string, string][] = isHeli(d)
+      ? [
+        ['Max takeoff', `${fmt(d.mass.maxTakeoff)} kg`],
+        ['Engines', `${d.engine.count} × ${fmt(d.engine.powerKW / d.engine.count)} kW`],
+        ['Rotor', `${fmt(d.rotor.diameter, 1)} m, ${d.rotor.blades} blades`],
+        ['Fuel', `${fmt(d.fuel.capacity)} kg`],
+        ['Gear', d.gear.type === 'skids' ? 'Skids' : 'Wheels'],
+      ]
+      : isJet(d)
+        ? [
+          ['Empty weight', `${fmt(d.mass.empty)} kg`],
+          ['Thrust', `${fmt(d.engine.dryKN)} kN, ${fmt(d.engine.abKN)} kN reheat`],
+          ['Wing', `${fmt(d.wing.area, 1)} m², ${fmt(d.wing.span, 1)} m span`],
+          ['Limits', `${d.handling.gLimit} g, ${d.wing.aoaLimit}° alpha${d.handling.vectoring ? ', thrust vectoring' : ''}`],
+          ['Start', 'In the air (singleplayer), runway (multiplayer)'],
+        ]
+        : isGround(d)
+          ? [
+            ['Weight', `${fmt(d.mass.empty / 1000, 1)} t`],
+            ['Engine', `${fmt(d.engine.powerKW)} kW`],
+            ['Armour', `${d.armor.front} / ${d.armor.side} / ${d.armor.rear} mm`],
+            ['Drive', d.tracked ? 'Tracks' : 'Wheels'],
+            ['Crew', `${Math.round(d.mass.crew / 90)}`],
+          ]
+          : [];
+    const main = l?.cannon ? `${l.cannon.name}` : l?.gun ? l.gun.name : 'None';
+    const mainSub = l?.cannon ? l.cannon.shells.map((q) => `${q.ammo} ${q.short}`).join(' · ') : l?.gun ? `${fmt(l.gun.ammo)} rounds` : 'Unarmed';
+    const missileSub = l?.missile ? (l.missile.guidance === 'saclos' ? 'Wire-guided' : l.missile.guidance === 'air' ? 'Air targets' : 'Lock-on') : 'Unarmed';
     const selected = id === this.aircraft;
     this.details.replaceChildren(
       el('div', { class: 'det-scroll' },
@@ -500,13 +543,13 @@ export class Menu {
         el('p', { class: 'det-blurb' }, d.blurb),
         el('div', { class: 'arms' },
           tile('health', 'Health', `${hp}`, 'HP'),
-          tile('gun', 'Gun', l?.gun ? l.gun.name : 'None', l?.gun ? `${fmt(l.gun.ammo)} rounds` : 'Unarmed', !l?.gun),
-          tile('missile', 'Missiles', l?.missile ? String(l.missile.rails.length) : 'None', l?.missile ? 'Lock-on' : 'Unarmed', !l?.missile),
-          tile('flare', 'Flares', String(l?.flares ?? 0), `${l?.salvo ?? 0} per release`),
+          tile('gun', l?.cannon ? 'Main gun' : 'Gun', main, mainSub, !l?.gun && !l?.cannon),
+          tile('missile', 'Missiles', l?.missile ? String(l.missile.rails.length) : 'None', missileSub, !l?.missile),
+          l?.bombs ? tile('missile', 'Bombs', String(l.bombs.count), l.bombs.name) : tile('flare', 'Flares', String(l?.flares ?? 0), l?.flares ? `${l.salvo} per release` : 'None', !l?.flares),
         ),
         el('div', { class: 'bars' },
           bar('Health', hp / HEALTH_MAX, `${hp} HP`),
-          ...STATS.map((s, i) => bar(s.label, s.get(id) / statMax(i), s.show(s.get(id)))),
+          ...statsOf(kind).map((s, i) => bar(s.label, s.get(id) / statMax(kind, i), s.show(s.get(id)))),
         ),
         el('dl', { class: 'facts' }, ...facts.flatMap(([k, v]) => [el('dt', {}, k), el('dd', { class: 'num' }, v)])),
       ),
@@ -524,7 +567,7 @@ export class Menu {
 
   /** The aircraft card on the Deploy page. */
   private renderChosen(): void {
-    const d = AIRCRAFT[this.aircraft];
+    const d = VEHICLES[this.aircraft];
     this.chosen.replaceChildren(
       this.thumb(this.aircraft, 'thumb'),
       el('span', { class: 'card-text' }, el('span', { class: 'card-name' }, d.name), el('span', { class: 'card-role' }, d.role)),
@@ -533,11 +576,13 @@ export class Menu {
   }
 
   private renderSummary(): void {
-    const d = AIRCRAFT[this.aircraft];
+    const d = VEHICLES[this.aircraft];
+    // Payload is a helicopter thing (cargo and passengers).
+    if (this.payloadNode) this.payloadNode.style.display = isHeli(d) ? '' : 'none';
     this.summary.replaceChildren(
       el('span', { class: 'summary-label' }, 'Ready'),
       el('span', { class: 'summary-name' }, d.name),
-      el('span', { class: 'summary-pad' }, this.pad ? this.pad.name : 'Free flight'),
+      el('span', { class: 'summary-pad' }, isJet(d) ? 'Air start, 700 m' : isGround(d) ? `Road near ${this.pad?.name ?? 'the start'}` : this.pad ? this.pad.name : 'Free flight'),
     );
   }
 

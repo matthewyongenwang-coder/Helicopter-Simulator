@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { AIRCRAFT } from '../data/aircraft';
-import { buildHeliModel } from './heliModel';
+import { VEHICLES } from '../data/vehicles';
+import { buildVehicleModel } from './vehicleModels';
 
 /**
  * Still pictures of each aircraft for the menu cards, rendered once with a small
@@ -35,9 +35,9 @@ export function renderThumbnails(ids: readonly string[], width = 360, height = 2
   const box = new THREE.Box3(), centre = new THREE.Vector3(), size = new THREE.Vector3();
 
   for (const id of ids) {
-    const d = AIRCRAFT[id];
+    const d = VEHICLES[id];
     if (!d) continue;
-    const m = buildHeliModel(d);
+    const m = buildVehicleModel(d);
     m.rotorBlur.visible = false;
     m.tailBlur.visible = false;
     m.cockpit.visible = false;
