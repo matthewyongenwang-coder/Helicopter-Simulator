@@ -232,6 +232,10 @@ export class Menu {
       b.tabIndex = on ? 0 : -1;
     }
     for (const [pid, s] of this.pageEls) s.hidden = pid !== id;
+    if (id === 'settings') {
+      // Rebuilt each time, so changes made from the title screen's Settings sheet show here too.
+      this.pageEls.get('settings')?.lastElementChild?.replaceWith(this.settingsPage());
+    }
     if (id === 'hangar') {
       this.shown = null;
       this.showDetails(this.aircraft);
@@ -301,6 +305,11 @@ export class Menu {
         el('div', { class: 'seed callsign' }, name),
       ),
     );
+  }
+
+  /** A fresh copy of the Settings page, for the title screen's own Settings sheet. */
+  settingsPanel(): HTMLElement {
+    return this.settingsPage();
   }
 
   private settingsPage(): HTMLElement {

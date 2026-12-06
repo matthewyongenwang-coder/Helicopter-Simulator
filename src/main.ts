@@ -10,7 +10,7 @@ import { keyLabel, loadSettings, saveSettings } from './game/settings';
 import { CombatHud } from './ui/combatHud';
 import { Hud } from './ui/hud';
 import { el, Menu } from './ui/menu';
-import { ControlsOverlay } from './ui/overlays';
+import { ControlsOverlay, SettingsOverlay } from './ui/overlays';
 import './ui/styles.css';
 import { randomSeed, seedFromString, seedToString } from './world/rng';
 import type { Helipad } from './world/structures';
@@ -220,6 +220,7 @@ function netStatusText(): string {
 // ---- Menu, HUD, controls ------------------------------------------------------------
 let menu: Menu;
 let controls: ControlsOverlay;
+let settingsSheet: SettingsOverlay;
 
 /** True from pressing Fly until the hangar door is open and the flight begins. */
 let launching = false;
@@ -346,10 +347,7 @@ const title = new TitleScreen(titleRoot, {
   saveSettings: () => saveSettings(settings),
   netAvailable: !!relayUrl,
   singleplayer: () => openMenu(),
-  openSettings: () => {
-    openMenu();
-    menu.show('settings');
-  },
+  openSettings: () => settingsSheet.open(),
   openControls: () => controls.open(),
   listLobbies,
   joinMatch,
@@ -405,6 +403,11 @@ function combatAudio(dt: number): void {
     const dist = 'x' in e ? Math.hypot(e.x - h.pos.x, e.y - h.pos.y, e.z - h.pos.z) : 0;
     switch (e.type) {
       case 'gunFire': audio.gunShot(heavy); break;
+      case 'cannonFire': audio.cannonShot(e.remote ? Math.max(12, dist) : 0); break;
+      case 'impact':
+        // Shells (armour-piercing especially, which make no blast of their own) strike with a crack and a thud.
+        if (e.shell) audio.shellImpact(dist, e.hit || !!e.wall);
+        break;
       case 'enemyFire': audio.enemyShot(e.dist, e.kind === Owner.Aaa); break;
       case 'missileLaunch': audio.missileLaunch(e.enemy, dist); break;
       case 'flare': if (!e.remote) audio.flarePop(); break;
@@ -495,9 +498,15 @@ controls = new ControlsOverlay(overlays, {
   },
 });
 
+settingsSheet = new SettingsOverlay(overlays, {
+  build: () => menu.settingsPanel(),
+  onOpenChange: () => game.sim.actions.releaseAll(),
+});
+
 game.onAction = (a) => {
   if (a === 'pause') {
     if (controls.isOpen) controls.close();
+    else if (settingsSheet.isOpen) settingsSheet.close();
     else if (title.isOpen) return;
     else if (menu.isOpen) {
       if (game.flightTime > 0 && !game.sim.body.destroyed) startFlying();

@@ -777,6 +777,13 @@ export class Game {
         f.scale.set(1, 1, 0.5 + on * (b.afterburner ? 1.1 : 0.5));
       }
       for (const r of m.rudders ?? []) r.rotation.y = THREE.MathUtils.clamp(-b.cmd.wy, -0.3, 0.3);
+      // Stabilators and flaperons follow the flight computer's pitch and roll demands.
+      const pitchCmd = THREE.MathUtils.clamp(b.cmd.wx * 1.2, -0.35, 0.35), rollCmd = THREE.MathUtils.clamp(b.cmd.wz * 0.25, -0.35, 0.35);
+      for (const e of m.elevons ?? []) {
+        const u = e.userData as { side: number; roll: number; pitch: number };
+        const want = -pitchCmd * u.pitch + rollCmd * u.side * u.roll;
+        e.rotation.x += (want - e.rotation.x) * Math.min(1, dt * 12);
+      }
       const mis = m.missiles, fired = mis.length - this.combat.missilesLeft;
       for (let i = 0; i < mis.length; i++) mis[i].visible = i >= fired;
       const bombs = m.bombs ?? [];
@@ -793,8 +800,9 @@ export class Game {
         w.obj.rotation.x = -s.spin;
         if (w.steers) w.obj.rotation.y = -b.steer * b.data.perf.turn * (Math.PI / 180) * 0.8;
       });
+      // Search radars turn while there is power.
+      if (b.engine === 'running' && !b.destroyed) for (const s of m.spinners ?? []) s.rotation.y += dt * 2.6;
     }
-    void dt;
     if (b.destroyed && !this.charred) {
       this.charred = true;
       for (const mat of m.materials) {

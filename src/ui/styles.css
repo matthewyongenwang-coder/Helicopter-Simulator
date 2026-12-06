@@ -2542,3 +2542,68 @@ kbd {
   height: 30vmin;
   transform: translate(-50%, 0);
 }
+
+/* ---- Settings sheet (title screen): the menu's Settings page in a sheet of its own ---- */
+
+.settings-sheet {
+  --m-gold: #f2c14e;
+  --m-gold-soft: rgba(242, 193, 78, 0.13);
+  --m-ink: #1f1604;
+  --m-text: #f6f0e4;
+  --m-dim: rgba(246, 240, 228, 0.64);
+  --m-line: rgba(255, 236, 200, 0.11);
+  --m-line-hi: rgba(255, 236, 200, 0.22);
+  --m-tile: rgba(255, 244, 222, 0.045);
+  --m-hover: rgba(255, 244, 222, 0.07);
+  --m-r: 6px;
+  accent-color: var(--m-gold);
+}
+.settings-sheet .settings {
+  width: 100%;
+  overflow: visible;
+}
+.settings-sheet .panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--m-line);
+  border-radius: var(--m-r);
+}
+.settings-sheet .field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 38px;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--m-line);
+  font-size: 0.9375rem;
+}
+.settings-sheet .panel-title + .field {
+  padding-top: 0;
+  border-top: 0;
+}
+.settings-sheet .field.stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.settings-sheet .field input[type='range'] {
+  flex: 1;
+  max-width: 220px;
+}
+.settings-sheet .field .val {
+  width: 5.5em;
+  text-align: right;
+  color: var(--m-dim);
+}
+.settings-sheet .field select {
+  border-radius: var(--m-r);
+  border-color: var(--m-line-hi);
+  background-color: var(--m-tile);
+  font-size: 0.875rem;
+  min-width: 9.5rem;
+}

@@ -633,6 +633,31 @@ export class CombatView {
         fx.glow(e.x, e.y, e.z, 0, 0, 0, 0.05, 1.1, 0.4, 1, 0.8, 0.4, 1, 0);
         if (r() < 0.4) fx.smoke(e.x, e.y, e.z, 0, 0.5, 0, 0.8, 0.3, 1.6, 0.8, 0.8, 0.78, 0.25, 1.5, 0.3);
         break;
+      case 'cannonFire': {
+        // A tank's main gun: a fireball out of the muzzle, gas thrown sideways off the brake,
+        // and smoke and kicked-up dust hanging round the vehicle.
+        const { dx, dy, dz } = e;
+        fx.glow(e.x, e.y, e.z, dx * 6, dy * 6, dz * 6, 0.09, 2.6, 4.2, 1, 0.78, 0.4, 1, 3);
+        for (let k = 0; k < 6; k++) {
+          const s = 4 + r() * 22;
+          fx.glow(e.x + dx * 1.5, e.y + dy * 1.5, e.z + dz * 1.5, dx * s + (r() - 0.5) * 6, dy * s + (r() - 0.5) * 6, dz * s + (r() - 0.5) * 6, 0.07 + r() * 0.06, 1.2, 2.4, 1, 0.7, 0.32, 1, 4);
+        }
+        const sx = -dz, sz = dx, sl = Math.hypot(sx, sz) || 1;
+        for (const side of [-1, 1]) fx.glow(e.x, e.y, e.z, (sx / sl) * 14 * side, 0.5, (sz / sl) * 14 * side, 0.06, 0.9, 1.8, 1, 0.75, 0.38, 1, 5);
+        for (let k = 0; k < 9; k++) {
+          const s = 2 + r() * 14;
+          fx.smoke(e.x + dx * 2, e.y + dy * 2, e.z + dz * 2, dx * s + (r() - 0.5) * 3, dy * s + r() * 1.5, dz * s + (r() - 0.5) * 3, 2.5 + r() * 2.5, 1.2, 6 + r() * 3, 0.62, 0.6, 0.57, 0.5, 1.4, 0.3);
+        }
+        const gy = this.ground(e.x, e.z);
+        if (e.y - gy < 4) {
+          for (let k = 0; k < 8; k++) {
+            const a = r() * Math.PI * 2, s = 5 + r() * 8;
+            fx.smoke(e.x + Math.cos(a), gy + 0.4, e.z + Math.sin(a), Math.cos(a) * s, 0.6 + r(), Math.sin(a) * s, 2 + r() * 2, 1, 4.5, 0.55, 0.48, 0.38, 0.45, 1.6, 0.15);
+          }
+        }
+        if (!e.remote) this.shake(e.x, e.y, e.z, 0.7);
+        break;
+      }
       case 'enemyFire': {
         const d = Math.hypot(e.x - this.cam.x, e.y - this.cam.y, e.z - this.cam.z);
         fx.glow(e.x, e.y, e.z, 0, 0, 0, 0.06, Math.max(0.9, d * 0.005), 0.3, 1, 0.7, 0.35, 1, 0);
@@ -640,6 +665,16 @@ export class CombatView {
         break;
       }
       case 'impact':
+        if (e.shell && !e.water) {
+          // A shell strike: a shower of sparks off steel, or a fountain of earth.
+          const n = e.hit ? 18 : 6;
+          for (let k = 0; k < n; k++) fx.glow(e.x, e.y + 0.3, e.z, (r() - 0.5) * 40, r() * 26, (r() - 0.5) * 40, 0.25 + r() * 0.35, 0.35, 0.08, 1, 0.8, 0.4, 1, 0.4, -9);
+          fx.glow(e.x, e.y + 0.3, e.z, 0, 0, 0, 0.08, 3, 1.2, 1, 0.75, 0.4, 1, 0);
+          for (let k = 0; k < (e.hit ? 4 : 10); k++) {
+            fx.smoke(e.x, e.y + 0.3, e.z, (r() - 0.5) * 6, 4 + r() * 12, (r() - 0.5) * 6, 1.5 + r() * 2, 1, 5, e.hit ? 0.3 : 0.45, e.hit ? 0.29 : 0.38, e.hit ? 0.28 : 0.3, 0.6, 1, -4);
+          }
+          this.shake(e.x, e.y, e.z, 0.3);
+        }
         if (e.wall) break; // the building view chips the wall
         if (e.water) {
           for (let k = 0; k < 3; k++) fx.smoke(e.x, e.y + 0.2, e.z, (r() - 0.5) * 2, 5 + r() * 6, (r() - 0.5) * 2, 0.9 + r() * 0.5, 0.4, 2.2, 0.9, 0.93, 0.96, 0.6, 0.6, -6);

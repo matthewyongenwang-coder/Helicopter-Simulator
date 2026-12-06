@@ -468,6 +468,64 @@ export class FlightAudio {
     this.layer(this.brown, heavy ? 0.35 : 0.2, 'lowpass', 900, 120, 0.002, heavy ? 0.16 : 0.1, 0, 0.7, this.outside, 0.12);
   }
 
+  /**
+   * A tank's main gun. Our own: a cracking muzzle blast, a deep chest punch, the
+   * breech slamming back and the report rolling off the land. Someone else's:
+   * the same, late by the distance and duller with it.
+   */
+  cannonShot(distance: number): void {
+    if (!this.ctx) return;
+    const near = Math.max(0, 1 - distance / 5000);
+    if (near <= 0.02) return;
+    const own = distance < 12;
+    const delay = own ? 0 : Math.min(8, distance / 343);
+    const k = own ? 1 : 0.25 + 0.75 * Math.pow(near, 1.4);
+    const dest = own ? this.boomBus : this.air(distance);
+    const close = own ? 1 : Math.max(0, 1 - distance / 600);
+    // Muzzle blast: a very short, dense crack.
+    if (close > 0) this.layer(this.pink, 1.1 * k * close, 'highpass', 900, 260, 0.001, 0.05, delay, 0.5, dest, 0.25);
+    // The punch: two falling sines.
+    this.thump(1.2 * k, 72, 26, 0.32, delay, dest);
+    this.thump(0.8 * k, 46, 20, 0.5, delay + 0.008, dest);
+    // Body: wide open brown noise closing down fast.
+    this.layer(this.brown, 1.15 * k, 'lowpass', 3200 * (0.4 + 0.6 * close), 120, 0.003, 0.45, delay, 0.6, dest, 0.5);
+    this.layer(this.pink, 0.6 * k, 'bandpass', 800, 220, 0.004, 0.22, delay, 0.5, dest, 0.4);
+    // Report rolling away over the ground.
+    this.layer(this.brown, 0.7 * k, 'lowpass', 300, 50, 0.08, 2.2, delay + 0.05, 0.7, dest, 0.9);
+    if (own) {
+      // Breech recoils and the empty stub case drops: a metallic clank a beat later.
+      this.layer(this.pink, 0.35, 'bandpass', 2200, 1400, 0.002, 0.08, 0.18, 3, this.master);
+      this.thump(0.35, 180, 90, 0.08, 0.2, this.master);
+      this.layer(this.pink, 0.2, 'bandpass', 3200, 2600, 0.001, 0.12, 0.75, 6, this.master);
+    }
+  }
+
+  /**
+   * A shell striking: armour-piercing rounds ring off steel with a hard crack and
+   * clang, or slam into earth with a heavy thud and falling dirt.
+   */
+  shellImpact(distance: number, hitSomething: boolean): void {
+    if (!this.ctx) return;
+    const near = Math.max(0, 1 - distance / 3000);
+    if (near <= 0.02) return;
+    const delay = Math.min(6, distance / 343);
+    const k = Math.pow(near, 1.2);
+    const air = this.air(distance);
+    const close = Math.max(0, 1 - distance / 500);
+    this.thump(0.9 * k, 95, 35, 0.22, delay, air);
+    this.layer(this.brown, 0.9 * k, 'lowpass', 1800 + 1800 * close, 90, 0.002, 0.35, delay, 0.6, air, 0.4);
+    if (hitSomething) {
+      // Steel: a sharp crack and a short, damped clang.
+      this.layer(this.pink, 0.8 * k, 'highpass', 2400, 900, 0.001, 0.04, delay, 0.6, air, 0.3);
+      this.layer(this.pink, 0.45 * k, 'bandpass', 1300, 900, 0.002, 0.18, delay + 0.005, 4, air, 0.3);
+      this.crackle(10, 0.5, 0.25 * k, 900, 3200, delay + 0.02, air, 0.2);
+    } else {
+      // Earth: a deep thud, then dirt and stones falling back.
+      this.layer(this.pink, 0.4 * k, 'bandpass', 600, 180, 0.004, 0.2, delay, 0.5, air, 0.3);
+      if (close > 0.05) this.crackle(18, 1.0, 0.25 * k * close, 200, 1800, delay + 0.12, air, 0.2);
+    }
+  }
+
   /** Enemy fire heard from a distance (arrives late, sounds duller further off). */
   enemyShot(distance: number, flak: boolean): void {
     const k = Math.max(0, 1 - distance / 2200);

@@ -255,12 +255,12 @@ export interface Flare {
 
 export type CombatEvent =
   | { type: 'gunFire'; x: number; y: number; z: number }
-  | { type: 'cannonFire'; x: number; y: number; z: number; dx: number; dy: number; dz: number }
+  | { type: 'cannonFire'; x: number; y: number; z: number; dx: number; dy: number; dz: number; remote?: boolean }
   | { type: 'bombRelease'; x: number; y: number; z: number }
   | { type: 'enemyFire'; x: number; y: number; z: number; kind: Owner; dist: number; remote?: boolean }
   // `cal`: the round's damage, which sizes the dent it leaves in the ground. `wall`: it struck a
   // building or other structure, facing along this normal.
-  | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean; cal?: number; wall?: [number, number, number] }
+  | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean; cal?: number; wall?: [number, number, number]; shell?: boolean }
   | { type: 'flak'; x: number; y: number; z: number }
   // `remote`: it happened in another pilot's world and was passed on by the relay.
   /** `show`: for the eye only (another pilot's wreck going up); it damages nothing. */
@@ -1376,11 +1376,11 @@ export class Combat {
         const pilot = meD < p.radius ? null : this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0);
         const hit = meD < p.radius || pilot ? null : this.segmentPart(ax, ay, az, b.x, b.y, b.z);
         if (meD < p.radius || pilot) {
-          this.events.push({ type: 'impact', x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true });
+          this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true });
           gone = true;
         } else if (hit) {
           const t = hit.t;
-          this.events.push({ type: 'impact', x: ax + (b.x - ax) * t, y: ay + (b.y - ay) * t, z: az + (b.z - az) * t, water: false, hit: true, player: true });
+          this.events.push({ type: 'impact', shell: b.shell, x: ax + (b.x - ax) * t, y: ay + (b.y - ay) * t, z: az + (b.z - az) * t, water: false, hit: true, player: true });
           gone = true;
         } else if (meD < 22 && !b.nearMissed) {
           b.nearMissed = true;
@@ -1398,7 +1398,7 @@ export class Combat {
         if (pilot) {
           this.pvpHits.push({ id: pilot.id, amount: b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: b.pen ?? 12, fx: ax, fy: ay, fz: az });
           this.events.push({ type: 'hitConfirm', kill: false });
-          this.events.push({ type: 'impact', x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true, cal: b.damage });
+          this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true, cal: b.damage });
           if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, b.y, b.z);
           gone = true;
         } else if (hit) {
@@ -1407,18 +1407,18 @@ export class Combat {
           this.damagePart(hit.c, hit.q, b.damage, true);
           if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, hx, hy, hz);
           else if (b.splash > 0) this.blast(hx, hy, hz, b.damage * 0.35, b.splash, true);
-          this.events.push({ type: 'impact', x: hx, y: hy, z: hz, water: false, hit: true, player: true, cal: b.damage });
+          this.events.push({ type: 'impact', shell: b.shell, x: hx, y: hy, z: hz, water: false, hit: true, player: true, cal: b.damage });
           gone = true;
         }
       } else if (p.alive) {
         const d = segPointDist(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z);
         if (d < p.radius && (b.pen ?? 12) < (p.armor ?? 0)) {
           // Bounces off the armour.
-          this.events.push({ type: 'impact', x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false });
+          this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false });
           gone = true;
         } else if (d < p.radius) {
           this.hitPlayer(b.damage * p.fragility, b.owner === Owner.Aaa ? 'Shot down by anti-aircraft fire' : 'Shot down by machine-gun fire', 0.02, ax, az, false);
-          this.events.push({ type: 'impact', x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false });
+          this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false });
           gone = true;
         } else if (b.splash > 0 && d < b.splash && !this.burstBlocked(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z)) {
           // Flak bursts beside the aircraft.
@@ -1433,7 +1433,7 @@ export class Combat {
       if (!gone && wall && this.solids) {
         const h = this.solidHit;
         const cal = b.owner === Owner.Player ? b.damage || 8 : 8;
-        if (Math.hypot(h.x - p.x, h.z - p.z) < 3000) this.events.push({ type: 'impact', x: h.x, y: h.y, z: h.z, water: false, hit: false, player: b.owner === Owner.Player, cal, wall: [h.nx, h.ny, h.nz] });
+        if (Math.hypot(h.x - p.x, h.z - p.z) < 3000) this.events.push({ type: 'impact', shell: b.shell, x: h.x, y: h.y, z: h.z, water: false, hit: false, player: b.owner === Owner.Player, cal, wall: [h.nx, h.ny, h.nz] });
         // Another pilot's rounds replayed here are for show: the pilot who fired them damages the building.
         if (!b.remote) this.solids.hit(h, b.bomb || b.shell ? Math.max(cal, b.damage * 0.5) : cal);
         if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, h.x + h.nx * 0.3, h.y + h.ny * 0.3, h.z + h.nz * 0.3);
@@ -1444,7 +1444,7 @@ export class Combat {
         const s = this.surface(b.x, b.z);
         if (b.y < s) {
           if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, s + 0.3, b.z);
-          else if (Math.hypot(b.x - p.x, b.z - p.z) < 3000) this.events.push({ type: 'impact', x: b.x, y: s, z: b.z, water: s <= 0.01, hit: false, player: b.owner === Owner.Player, cal: b.shell ? b.damage * 0.08 : b.damage || 8 });
+          else if (Math.hypot(b.x - p.x, b.z - p.z) < 3000) this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: s, z: b.z, water: s <= 0.01, hit: false, player: b.owner === Owner.Player, cal: b.shell ? Math.max(40, b.damage * 0.08) : b.damage || 8 });
           if (b.owner === Owner.Player && !b.remote && b.splash > 0 && !b.bomb && !b.shell) this.blast(b.x, s, b.z, b.damage * 0.35, b.splash, true);
           gone = true;
         }
@@ -1481,7 +1481,7 @@ export class Combat {
   /** What one of this aircraft's missiles does to another pilot (the target's game scales it for armour and warhead). */
   private missileHit(m: Missile): number {
     void m;
-    return PVP.missileDamage;
+    return PVP.missileDamage * (this.loadout.missile?.pvpScale ?? 1);
   }
 
   private hitPilot(q: PilotTarget, amount: number, crit: number, missile: boolean, m?: Missile): void {
@@ -1659,13 +1659,13 @@ export class Combat {
    * their aircraft, drawn a little in the past, is seen firing it), already
    * `advance` seconds into its flight.
    */
-  addRemoteRound(from: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, tracer: boolean, delay: number, advance: number): void {
+  addRemoteRound(from: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, tracer: boolean, delay: number, advance: number, shell = false): void {
     if (this.queuedRounds.length > 400) return;
     this.queuedRounds.push({
       at: this.time + Math.max(0, delay),
       advance: Math.max(0, Math.min(2, advance)),
       from,
-      b: { x, y, z, vx, vy, vz, life: 4, owner: Owner.Player, damage: 0, splash: 0, tracer, nearMissed: false, remote: true },
+      b: { x, y, z, vx, vy, vz, life: shell ? 6 : 4, owner: Owner.Player, damage: 0, splash: 0, tracer, nearMissed: false, remote: true, shell },
     });
   }
 
@@ -1680,7 +1680,10 @@ export class Combat {
       }
       const b = r.b, a = r.advance;
       const me = this.lastP;
-      this.events.push({ type: 'enemyFire', x: b.x, y: b.y, z: b.z, kind: Owner.Mg, dist: me ? Math.hypot(b.x - me.x, b.y - me.y, b.z - me.z) : 1000, remote: true });
+      if (b.shell) {
+        const sl = Math.hypot(b.vx, b.vy, b.vz) || 1;
+        this.events.push({ type: 'cannonFire', x: b.x, y: b.y, z: b.z, dx: b.vx / sl, dy: b.vy / sl, dz: b.vz / sl, remote: true });
+      } else this.events.push({ type: 'enemyFire', x: b.x, y: b.y, z: b.z, kind: Owner.Mg, dist: me ? Math.hypot(b.x - me.x, b.y - me.y, b.z - me.z) : 1000, remote: true });
       if (a > 0) {
         b.x += b.vx * a;
         b.y += b.vy * a - 0.5 * G * a * a;

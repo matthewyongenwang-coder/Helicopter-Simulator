@@ -521,7 +521,7 @@ export class Multiplayer {
     const c = this.game.combat;
     for (let i = 0; i + SHOT_STRIDE <= b.length; i += SHOT_STRIDE) {
       const age = Math.max(0, b[i + 6]);
-      c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], b[i + 7] > 0, INTERP_DELAY - age, age - INTERP_DELAY);
+      c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], b[i + 7] > 0, INTERP_DELAY - age, age - INTERP_DELAY, b[i + 7] === 2);
     }
   }
 

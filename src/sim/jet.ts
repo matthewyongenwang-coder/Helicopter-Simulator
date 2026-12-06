@@ -42,6 +42,14 @@ export class Jet extends RigidBody {
   private readonly r = new Vec3();
   private readonly ld = new Vec3();
   private startClock = 0;
+  /**
+   * The stick as the flight computer sees it. Keys are all-or-nothing, so roll eases in
+   * over about a third of a second (and out a little faster) instead of snapping to full
+   * rate; pitch and yaw ease in quickly so they stay crisp.
+   */
+  private stickRoll = 0;
+  private stickPitch = 0;
+  private stickYaw = 0;
 
   constructor(readonly data: JetData, env: Environment) {
     super(env, data.fuel.capacity, data.mass.empty + data.mass.crew + data.mass.payloadStd);
@@ -81,6 +89,7 @@ export class Jet extends RigidBody {
   override spawn(o: SpawnOptions): void {
     super.spawn(o);
     this.airbrakeOut = 0;
+    this.stickRoll = this.stickPitch = this.stickYaw = 0;
     if (o.airborne) {
       this.pos.set(o.x, o.y, o.z);
       this.gearDown = false;
@@ -174,17 +183,25 @@ export class Jet extends RigidBody {
     // Flight control system: rate commands, held inside the g and alpha limits.
     const auth = h.vectoring ? clamp(0.55 + V / (h.controlSpeed * 2), 0.55, 1) : clamp((V - 15) / h.controlSpeed, 0.04, 1);
     const air = !this.tel.onGround || V > 40;
-    let qc = -input.pitch * h.pitchRate * DEG;
-    const gMax = (h.gLimit * G) / Math.max(V, 30);
+    this.stickRoll = ease(this.stickRoll, input.roll, dt, 2.8, 4.5);
+    this.stickPitch = ease(this.stickPitch, input.pitch, dt, 7, 9);
+    this.stickYaw = ease(this.stickYaw, input.yaw, dt, 6, 8);
+    let qc = -this.stickPitch * h.pitchRate * DEG;
+    // The command may ask past the g limit; the wing's lift (and the alpha limiter) caps what it gets.
+    const gMax = (h.gLimit * 1.5 * G) / Math.max(V, 30);
     qc = clamp(qc, -gMax * 0.5, gMax);
     // The limiter eases the pull off as alpha nears its limit.
     const lim = w.aoaLimit * DEG;
     if (qc > 0) qc *= clamp((lim - a) / (6 * DEG), 0, 1);
     if (qc < 0) qc *= clamp((lim + a + 10 * DEG) / (6 * DEG), 0, 1);
-    const pc = -input.roll * h.rollRate * DEG * clamp(V / (h.controlSpeed * 1.6), 0.08, 1);
-    const yc = -input.yaw * h.yawRate * DEG;
+    // On the wheels the computer rotates gently, so a full pull at rotate speed lifts the nose
+    // rather than slamming the tail into the runway.
+    if (this.tel.onGround) qc = clamp(qc, -8 * DEG, 8 * DEG);
+    const pc = -this.stickRoll * h.rollRate * DEG * clamp(V / (h.controlSpeed * 1.6), 0.08, 1);
+    const yc = -this.stickYaw * h.yawRate * DEG;
     const om = this.omega;
-    const kq = 9 * auth, kr = 12 * auth, ky = 5 * auth;
+    // Roll is held softer than pitch, so the wings come round smoothly rather than snapping.
+    const kq = 11 * auth, kr = 7 * auth, ky = 6 * auth;
     if (air) {
       this.M.x += this.Ixx * kq * (qc - om.x);
       this.M.z += this.Izz * kr * (pc - om.z);
@@ -283,6 +300,12 @@ export class Jet extends RigidBody {
     this.tel.gearLoad = load / (m * G);
     return n + hullTouch;
   }
+}
+
+/** Move a smoothed stick toward the key input, faster when centring than when deflecting. */
+function ease(cur: number, want: number, dt: number, up: number, back: number): number {
+  const rate = Math.abs(want) > Math.abs(cur) && Math.sign(want) === Math.sign(cur || want) ? up : back;
+  return cur + clamp(want - cur, -rate * dt, rate * dt);
 }
 
 /** Ground contact, and whether the jet is resting on something. */

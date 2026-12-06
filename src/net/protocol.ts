@@ -49,7 +49,7 @@ export const Flag = {
 
 /** Numbers in a weather blend (`fr`, `to` in a `wx` event), in WeatherSystem's order. */
 export const WX_MIX = 11;
-/** Numbers per round in a `shot` event: x, y, z, vx, vy, vz, age (s), tracer (0/1). */
+/** Numbers per round in a `shot` event: x, y, z, vx, vy, vz, age (s), tracer (0 none, 1 tracer, 2 tank shell). */
 export const SHOT_STRIDE = 8;
 /** Numbers per missile in a `msl` event: id, x, y, z, dx, dy, dz, speed, age (s), target pilot (0 none). */
 export const MSL_STRIDE = 10;

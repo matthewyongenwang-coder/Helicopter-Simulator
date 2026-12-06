@@ -18,6 +18,56 @@ export interface ControlsHost {
   onOpenChange(open: boolean): void;
 }
 
+export interface SettingsSheetHost {
+  /** A fresh settings panel (world, picture and sound, keys). */
+  build(): HTMLElement;
+  onOpenChange(open: boolean): void;
+}
+
+/**
+ * Settings opened from the title screen: a sheet of its own over the title, like
+ * Controls, instead of jumping into the singleplayer deploy menu.
+ */
+export class SettingsOverlay {
+  isOpen = false;
+  private scrim: HTMLElement;
+  private body = el('div', { class: 'scroll settings-sheet' });
+
+  constructor(root: HTMLElement, private host: SettingsSheetHost) {
+    const sheet = el('div', { class: 'sheet glass', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings' },
+      el('h2', {}, 'Settings'),
+      el('p', { class: 'lede' }, 'World, picture and sound. Changes are saved as you make them.'),
+      this.body,
+      el('div', { class: 'foot' },
+        el('span', { class: 'tip' }, 'Graphics and seed changes reload the world.'),
+        el('button', { class: 'btn primary', onclick: () => this.close() }, 'Done'),
+      ),
+    );
+    this.scrim = el('div', { class: 'scrim' }, sheet);
+    this.scrim.addEventListener('pointerdown', (e) => {
+      if (e.target === this.scrim) this.close();
+    });
+    // Below any Controls sheet opened from it ("Edit keys").
+    root.prepend(this.scrim);
+  }
+
+  open(): void {
+    if (this.isOpen) return;
+    this.isOpen = true;
+    this.body.replaceChildren(this.host.build());
+    this.scrim.classList.add('open');
+    this.host.onOpenChange(true);
+    (this.scrim.querySelector('.btn.primary') as HTMLElement | null)?.focus({ preventScroll: true });
+  }
+
+  close(): void {
+    if (!this.isOpen) return;
+    this.isOpen = false;
+    this.scrim.classList.remove('open');
+    this.host.onOpenChange(false);
+  }
+}
+
 /**
  * The controls overlay: every binding, grouped, with click-to-rebind.
  * A rebound key is taken away from any other action that used it.

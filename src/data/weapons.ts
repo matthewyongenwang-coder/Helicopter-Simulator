@@ -87,6 +87,8 @@ export interface MissileSpec {
    */
   guidance?: 'lock' | 'air' | 'saclos';
   pen?: number;
+  /** Damage to other players, as a multiple of PVP.missileDamage (default 1). */
+  pvpScale?: number;
 }
 
 export interface Loadout {
@@ -168,9 +170,14 @@ export const LOADOUTS: Record<string, Loadout> = {
   },
 };
 
+/**
+ * The jets' missiles lock the way the helicopters' do: whatever sits under the sight, an
+ * aircraft, a vehicle or a compound, with the same lock tone and diamond. Three times the
+ * warhead of the old air-to-air round, against compounds and other players alike.
+ */
 const aam = (rails: V3[], range: number): MissileSpec => ({
-  name: 'Air-to-air missile', rails, speed: 900, accel: 520, burn: 3, turn: 420, life: 18, damage: 700, radius: 14,
-  reload: 0.6, lockTime: 1.1, lockRange: range, lockCone: 14, guidance: 'air', pen: 30,
+  name: 'Missile', rails, speed: 900, accel: 520, burn: 3, turn: 420, life: 18, damage: 2100, radius: 24,
+  reload: 0.6, lockTime: 1.0, lockRange: range, lockCone: 14, guidance: 'lock', pen: 300, pvpScale: 3,
 });
 const jetGun = (name: string, rate: number, ammo: number, damage: number, mz: V3): GunSpec => ({
   name, rate, ammo, speed: 1050, damage, splash: 1.2, spread: 0.0022, muzzles: [mz],

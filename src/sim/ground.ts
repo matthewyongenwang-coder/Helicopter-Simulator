@@ -4,6 +4,9 @@ import { clamp, DEG, G, Vec3 } from './math';
 import { RigidBody } from './rigid';
 import { SurfaceKind, type ControlInput, type Environment } from './types';
 
+/** Engine power multiplier over the real figures in data/vehicles.ts, for pace across the map. */
+const POWER_GAIN = 2.4;
+
 interface Wheel {
   x: number;
   z: number;
@@ -142,7 +145,8 @@ export class GroundVehicle extends RigidBody {
     const vFwd = this.vel.dot(fwd);
     const top = (d.perf.topSpeedKmh / 3.6), rev = d.perf.reverseKmh / 3.6;
     // Power to the ground, as force: P / v, capped by what the engine can push at walking pace.
-    const P = d.engine.powerKW * 1000 * 0.8;
+    // Tuned up from the real engines (POWER_GAIN) so a drive across the map takes a minute, not five.
+    const P = d.engine.powerKW * 1000 * 0.8 * POWER_GAIN;
     const sp = Math.max(2.5, Math.abs(vFwd));
     // Governor: no more push past the top speed either way.
     const gov = vFwd > top && this.throttle > 0 ? Math.max(0, 1 - (vFwd - top) / 2) : vFwd < -rev && this.throttle < 0 ? Math.max(0, 1 - (-rev - vFwd) / 1.5) : 1;
@@ -155,7 +159,7 @@ export class GroundVehicle extends RigidBody {
     const nSide = this.wheels.length / 2;
     let touching = 0, load = 0;
     const tracked = d.tracked;
-    const steerAngle = tracked ? 0 : this.steer * d.perf.turn * DEG * clamp(1 - Math.abs(vFwd) / (top * 1.4), 0.25, 1);
+    const steerAngle = tracked ? 0 : this.steer * d.perf.turn * DEG * clamp(1 - Math.abs(vFwd) / (top * 1.15), 0.14, 1);
     const kLat = tracked ? 0.85 : 0.95;
     for (const w of this.wheels) {
       const r = this.toWorld(w.x, run.y, w.z, this.r).sub(this.pos);
@@ -198,7 +202,7 @@ export class GroundVehicle extends RigidBody {
       let push = 0;
       push = drive / this.wheels.length;
       // Brakes and rolling resistance oppose rolling.
-      const resist = (braking || (Math.abs(this.throttle) < 0.05 && tracked) ? 0.7 : tracked ? 0.06 : 0.02) * fn;
+      const resist = (braking || (Math.abs(this.throttle) < 0.05 && tracked) ? 0.7 : tracked ? 0.035 : 0.015) * fn;
       const roll = -Math.tanh(vl / 0.4) * resist;
       // Grip: what the tyre or track can hold, shared between along and across.
       const lat = -Math.tanh(vs / 0.25) * kLat * mu * fn;
