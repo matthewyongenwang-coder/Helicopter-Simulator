@@ -95,30 +95,30 @@ export class NetClient {
     // On a slow link, skip rather than queue stale poses.
     if (msg.t === 'p' && ws.bufferedAmount > 32768) return;
     if (msg.t === 'ev') {
-      this.windowEvents();
-      this.evCount++;
+      this.pruneSent();
+      this.evSent.push(performance.now());
     }
     ws.send(JSON.stringify(msg));
   }
 
-  /** Events sent in the relay's current one-second window. */
-  private evAt = 0;
-  private evCount = 0;
-  private windowEvents(): void {
-    const now = performance.now();
-    if (now - this.evAt >= 1000) {
-      this.evAt = now;
-      this.evCount = 0;
-    }
-  }
+  /** When each event of the last second went out (ms, performance clock). */
+  private evSent: number[] = [];
 
   /**
-   * Events that can still go out this second, with room kept for the game's own (the relay
-   * allows 120 a second and drops the rest). For traffic that can wait, like a replay.
+   * Events that can go out now, for traffic that can wait (a replay). The relay counts 120 a
+   * second in windows of its own, so this keeps every rolling second of sends, whatever the
+   * game's own events, at 80 or fewer: no window of the relay's can then hold more.
    */
   get spareEvents(): number {
-    this.windowEvents();
-    return Math.max(0, 80 - this.evCount);
+    this.pruneSent();
+    return Math.max(0, 80 - this.evSent.length);
+  }
+
+  private pruneSent(): void {
+    const cut = performance.now() - 1000;
+    let k = 0;
+    while (k < this.evSent.length && this.evSent[k] <= cut) k++;
+    if (k) this.evSent.splice(0, k);
   }
 
   /** Everything received since the last call. */

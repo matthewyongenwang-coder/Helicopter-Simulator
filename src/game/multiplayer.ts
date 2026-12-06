@@ -10,6 +10,7 @@ import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
 import type { TrailState } from '../render/effects';
 import { RemoteAircraft, type RemotePose } from '../render/remoteView';
 import type { PilotTarget } from './combat';
+import { armourFace } from './armour';
 import { sizeOf, type Game } from './game';
 
 /**
@@ -66,6 +67,18 @@ export interface Peer {
   vehicle: string;
 }
 
+/**
+ * The message a hit goes out in. Hits share one only when the target would judge them alike:
+ * the same target, penetration and missile, and (on a ground vehicle) the same armour face,
+ * worked out as the target does, from where the shot came and the way the vehicle faces.
+ */
+export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?: number; fz?: number }, target?: { x: number; z: number; heading: number; vehicle: string }): string {
+  const pen = Math.round(hit.pen ?? 12);
+  const ground = !!target && Object.hasOwn(VEHICLES, target.vehicle) && isGround(VEHICLES[target.vehicle]);
+  const face = ground && hit.fx !== undefined ? armourFace(hit.fx, hit.fz!, target.x, target.z, target.heading) : '-';
+  return `${hit.id}|${hit.missile ? 1 : 0}|${pen}|${face}`;
+}
+
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
 const DRAW_RANGE = 6000;
 /** Seconds without a pose before a player counts as away (a hidden tab), for who runs the match. */
@@ -84,8 +97,8 @@ export class Multiplayer {
   private gunRecent = 0;
   /** Hits scored on each pilot, summed until the next send. */
   /**
-   * Hits waiting to go out, grouped by target, penetration, missile and where they came from
-   * (to 20 m): the target judges armour once per message, so unlike hits never share one.
+   * Hits waiting to go out, grouped by target, penetration, missile and the armour face they
+   * meet: the target judges armour once per message, so unlike hits never share one.
    */
   private hitAcc = new Map<string, { to: number; a: number; c: number; m: boolean; p: number; fx?: number; fz?: number }>();
   private hitTimer = 0;
@@ -466,9 +479,7 @@ export class Multiplayer {
       // Armour: which face the shot met, from where it came. Too little penetration does nothing.
       const fx = e.fx ?? peer?.x ?? h.pos.x, fz = e.fz ?? peer?.z ?? h.pos.z;
       const dx = fx - h.pos.x, dz = fz - h.pos.z;
-      const ang = Math.atan2(dx, -dz) - h.att.heading;
-      const off = Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang)));
-      const armor = off < Math.PI / 4 ? spec.armor.front : off > (3 * Math.PI) / 4 ? spec.armor.rear : spec.armor.side;
+      const armor = spec.armor[armourFace(fx, fz, h.pos.x, h.pos.z, h.att.heading)];
       const pen = e.p ?? 12;
       if (pen < armor) {
         g.injected.push({ type: 'impact', x: h.pos.x + dx * 0.02, y: h.pos.y + 1, z: h.pos.z + dz * 0.02, water: false, hit: true, player: false });
@@ -508,8 +519,7 @@ export class Multiplayer {
     let urgent = false;
     for (const hit of c.pvpHits) {
       const pen = Math.round(hit.pen ?? 12);
-      const from = hit.fx !== undefined ? `${Math.round(hit.fx / 20)},${Math.round(hit.fz! / 20)}` : '-';
-      const key = `${hit.id}|${hit.missile ? 1 : 0}|${pen}|${from}`;
+      const key = hitGroup(hit, this.peers.get(hit.id));
       const acc = this.hitAcc.get(key) ?? { to: hit.id, a: 0, c: 0, m: hit.missile, p: pen };
       acc.a += hit.amount;
       acc.c = Math.max(acc.c, hit.crit);

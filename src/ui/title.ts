@@ -34,6 +34,8 @@ export class TitleScreen {
   private lobbies: LobbyInfo[] | null = null;
   private lobbyError = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped whenever polling stops or restarts: an answer from an older poll is ignored. */
+  private pollRun = 0;
   private mode: GameModeId = 'tdm';
   private mpBtn: HTMLButtonElement;
 
@@ -143,15 +145,22 @@ export class TitleScreen {
   private stopPoll(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.pollRun++;
   }
 
   private poll(): void {
     this.stopPoll();
     if (!this.isOpen || this.panel.hidden || !this.host.netAvailable) return;
+    const run = this.pollRun;
     this.host.listLobbies().then((l) => {
+      if (run !== this.pollRun) return;
       this.lobbies = l;
       this.lobbyError = false;
-    }, () => (this.lobbyError = true)).finally(() => {
+    }, () => {
+      if (run === this.pollRun) this.lobbyError = true;
+    }).finally(() => {
+      // A poll overtaken by a newer one (the panel closed and opened again) changes nothing.
+      if (run !== this.pollRun) return;
       this.renderLobbies();
       if (this.isOpen && !this.panel.hidden) this.timer = setTimeout(() => this.poll(), LOBBY_POLL * 1000);
     });
