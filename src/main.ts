@@ -34,7 +34,8 @@ const settings = loadSettings();
 // The old `?online=1` link joins team deathmatch on its seed.
 const mpParam = params.get('mp');
 const legacyOnline = params.get('online') === '1' && params.get('seed');
-const match = mpParam ? parseMatchRoom(cleanRoom(mpParam)) : legacyOnline ? parseMatchRoom(`TDM-${cleanRoom(params.get('seed')!)}`) : null;
+// An old link's seed can be any text: turned into the code it stands for, it names a match room.
+const match = mpParam ? parseMatchRoom(cleanRoom(mpParam)) : legacyOnline ? parseMatchRoom(`TDM-${seedToString(seedFromString(params.get('seed')!))}`) : null;
 const session: 'single' | 'multi' = match ? 'multi' : 'single';
 const seedParam = match ? match.seed : params.get('seed');
 const seed = seedParam ? seedFromString(seedParam) : randomSeed();
@@ -135,6 +136,13 @@ function goOnline(): void {
   if (!relayUrl || mp || session !== 'multi') return;
   mp = new Multiplayer(game, new NetClient(relayUrl, roomCode, cleanName(settings.callsign)));
   mp.onNotice = (text, kind) => combatHud.say(text, kind);
+  // Auto-balance chose a side: start from that team's base.
+  mp.onTeam = (changed) => {
+    game.lastPad = game.findSpawn();
+    menu.refreshPads();
+    // Already out (before the room answered) at the other side's base: move to this team's.
+    if (changed && game.mode === 'fly' && game.flightTime < 20) game.deploy(game.aircraft, game.findSpawn());
+  };
   game.onNet = (dt) => mp?.update(dt);
 }
 
@@ -279,8 +287,10 @@ menu = new Menu(menuRoot, {
   },
   fly: (id, pad) => {
     game.lastLoad = loadOf(id);
+    // In a match the team decides the base: settle it before the first spawn.
+    mp?.ensureTeam();
     game.deploy(VEHICLES[id], pad ? padPoint(pad) : home, !pad);
-    game.setSupplyHome(pad ? padPoint(pad) : home);
+    if (!game.match) game.setSupplyHome(pad ? padPoint(pad) : home);
     launch();
   },
   resume: () => startFlying(),
@@ -309,6 +319,7 @@ menu = new Menu(menuRoot, {
       else game.team = t;
       // The next start is at the new team's base.
       game.lastPad = game.findSpawn();
+      menu.refreshPads();
     },
   } : undefined,
   setCallsign: () => {

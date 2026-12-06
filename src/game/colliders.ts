@@ -128,6 +128,11 @@ export class ColliderSet {
     return this.cells.get(key)?.data ?? null;
   }
 
+  /** A loaded cell's boxes and its corner, or null while it is not loaded. */
+  loadedCell(key: string): { data: Float32Array; x0: number; z0: number } | null {
+    return this.cells.get(key) ?? null;
+  }
+
   /**
    * First box the segment a → b enters (boxes it starts inside are ignored).
    * Fills `out` and returns true on a hit.

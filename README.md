@@ -201,13 +201,15 @@ missiles and flares. The card at the top of the screen shows their progress.
 
 ## Multiplayer
 
-Pilots on the same world seed fly together. Open the menu, set a callsign under
-**Multiplayer** and press **Play online**; **Copy invite link** gives a link that opens the
-same world, online. **Open lobbies** under it lists every room with pilots in it, from
-anywhere; **Join** loads that world and connects. You see the others' aircraft, callsigns and minimap arrows, their
-gunfire, missiles, flares and explosions, and any compound part one pilot destroys is
-destroyed for everyone (a pilot who joins later finds the same wrecks). Up to 16 pilots
-share a room. Your own compounds shoot only at you.
+Multiplayer is played as matches on the battlefield. On the title screen choose
+**Multiplayer**, set your callsign, then either pick a mode under **New match** and press
+**Create match**, join one from **Open matches**, or type a match code (for example
+`TDM-37M2-QX9`) under **Join by code**. The code carries the mode and the map, so everyone
+who uses it lands in the same match. **Copy invite link** in the menu gives a link that
+opens the match directly. In the menu's Match page you can see both teams and switch sides.
+You see the other players' vehicles, callsigns and minimap arrows, their gunfire, missiles,
+flares and explosions, and a building one player brings down falls for everyone (a player
+who joins later finds it in ruins too). Up to 16 players share a match.
 
 Pilots can fight each other. Guns hit other aircraft, and the missile seeker locks on to a
 pilot inside its cone before any compound (the box frames them and turns red). A pilot with

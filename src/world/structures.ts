@@ -312,6 +312,8 @@ export function buildStructureCell(world: World, cx: number, cz: number): Struct
             if (g < 1.2) continue;
             const road = world.roadAt(x, z);
             if (road && road.d < road.road!.halfWidth + Math.max(lot.su, lot.sv) * 0.6 + 2) continue;
+            // The depots stay clear: nothing stands where vehicles pull in to resupply.
+            if (world.arena?.supplies.some((d) => Math.hypot(x - d.x, z - d.z) < d.r + Math.max(lot.su, lot.sv) * 0.6 + 4)) continue;
             // The ruined quarter: shells of buildings, some gone to heaps of rubble.
             const ru = world.arena?.ruins;
             if (ru && Math.hypot(x - ru.x, z - ru.z) < ru.r) {

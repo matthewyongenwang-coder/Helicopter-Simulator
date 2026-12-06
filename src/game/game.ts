@@ -654,7 +654,9 @@ export class Game {
       this.combatEvents.push(...this.injected);
       this.injected.length = 0;
     }
-    if (!this.paused) this.dig(this.combatEvents);
+    // Paused, only other pilots' blasts still change the ground and buildings, so this client
+    // keeps the same world as everyone else.
+    this.dig(this.paused ? this.combatEvents.filter((e) => 'remote' in e && e.remote) : this.combatEvents);
     const bev = this.buildings.takeEvents();
     for (const e of bev) if (e.type === 'collapsed' && !e.remote) this.collapsedHere.push(e.b.id);
     if (this.collapsedHere.length > 50) this.collapsedHere.splice(0, this.collapsedHere.length - 50);
@@ -681,6 +683,7 @@ export class Game {
         this.craters.dent(e.x, e.z, 0.2 + cal * 0.016, 0.02 + cal * 0.003);
         if (cal >= 10 || Math.random() < 0.5) this.combatView.groundHit(e.x, e.y, e.z, this.earthAt(e.x, e.z));
       } else if (e.type === 'explosion') {
+        if (e.show) continue;
         this.buildings.blast(e.x, e.y, e.z, 750 * e.size, 4 + 3.5 * e.size);
         const g = this.combat.surface(e.x, e.z, 0);
         if (g <= 0.05 || e.y - g > 1.5 + 2.5 * e.size) continue;

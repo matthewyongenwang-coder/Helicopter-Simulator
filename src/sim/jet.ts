@@ -105,7 +105,8 @@ export class Jet extends RigidBody {
     const d = this.data, w = d.wing, h = d.handling;
     const m = this.mass();
     if (input.brakeToggle) this.brake = !this.brake;
-    if (input.gearToggle && !this.destroyed && !(this.tel.onGround && this.gearDown)) this.gearDown = !this.gearDown;
+    // Never up with weight on the wheels: checked now, not from the last tick (a fresh jet has had none).
+    if (input.gearToggle && !this.destroyed && !(this.gearDown && (this.tel.onGround || this.wheelsTouching()))) this.gearDown = !this.gearDown;
     this.gearPos = clamp(this.gearPos + (this.gearDown ? dt : -dt) / 4, 0, 1);
     this.airbrakeOut = clamp(this.airbrakeOut + (input.airbrake ? dt : -dt) * 1.5, 0, 1);
 
@@ -212,6 +213,17 @@ export class Jet extends RigidBody {
     this.fuel = Math.max(0, this.fuel - t.fuelFlow * dt);
     if (this.fuel <= 0 && running) this.engine = 'off';
     t.warnings = 0;
+  }
+
+  /** Any wheel on (or within a hand's breadth of) the ground at this moment. */
+  private wheelsTouching(): boolean {
+    const d = this.data;
+    return d.gear.points.some((p) => {
+      const r = this.toWorld(p[0], p[1], p[2], this.r).sub(this.pos);
+      const wy = this.pos.y + r.y;
+      this.env.surface(this.pos.x + r.x, this.pos.z + r.z, wy + 0.5, this.hit);
+      return this.hit.height - (wy - d.gear.stroke * 0.5) > -0.3;
+    });
   }
 
   /** Landing gear and hull against the ground. */

@@ -26,7 +26,7 @@ export class NetClient {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
 
-  constructor(readonly url: string, readonly room: string, private name: string) {
+  constructor(readonly url: string, readonly room: string, readonly name: string) {
     this.open();
   }
 

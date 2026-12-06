@@ -612,6 +612,17 @@ export class Menu {
     );
   }
 
+  /** The start list again, after the team (and so the base) changed. */
+  refreshPads(): void {
+    if (!this.isOpen) return;
+    this.pads = this.host.helipads().slice(0, 14);
+    this.pad = this.pads.find((p) => p.kind === 'ground' && p.rank === 3) ?? this.pads[0] ?? null;
+    this.renderPads();
+    this.renderSummary();
+    this.lastTeams = '';
+    this.renderTeams();
+  }
+
   private renderPads(): void {
     const row = (pad: Helipad | null, name: string, meta: string) =>
       el('button', {

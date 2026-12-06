@@ -89,6 +89,8 @@ export class Multiplayer {
   private weatherRev: number;
   /** Wall-clock time of the last update, to catch the weather up after a hidden tab. */
   private lastWall = performance.now();
+  /** Seconds this tab drew no frames before this one. */
+  private matchGap = 0;
   private wasDown = false;
   private readonly tmp = new Array<number>(10).fill(0);
   private readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
@@ -97,6 +99,12 @@ export class Multiplayer {
   /** A team has been picked for this player (automatically, or from the menu). */
   teamPicked = false;
   private matchTimer = 0;
+  /** Buildings down in this match, by anyone: a player who joins later is told about them. */
+  private collapsed = new Set<string>();
+  /** Collapses waiting to go out, a few a frame. */
+  private collapseOut: string[] = [];
+  /** Auto-balance put this player on a team. */
+  onTeam: ((changed: boolean) => void) | null = null;
 
   constructor(private game: Game, readonly client: NetClient) {
     game.combat.recordShots = true;
@@ -107,6 +115,13 @@ export class Multiplayer {
   get keepsWeather(): boolean {
     for (const id of this.peers.keys()) if (id < this.client.id) return false;
     return true;
+  }
+
+  /** The player who runs the match: the one longest in the room. */
+  private get hostId(): number {
+    let id = this.client.id;
+    for (const k of this.peers.keys()) if (k < id) id = k;
+    return id;
   }
 
   /** This game runs the match (the same player who keeps the weather). */
@@ -139,6 +154,7 @@ export class Multiplayer {
     const wall = performance.now(), gap = (wall - this.lastWall) / 1000 - dt;
     this.lastWall = wall;
     if (gap > 1) this.game.weather.skip(gap);
+    this.matchGap = gap > 1 ? gap : 0;
     for (const m of this.client.take()) this.receive(m);
     this.forwardLocalEvents(dt);
     this.sendHits(dt);
@@ -160,11 +176,22 @@ export class Multiplayer {
     if (this.teamClock < 0) this.teamClock = 0;
     this.teamClock += dt;
     if (this.teamClock < 1.5) return;
+    this.chooseTeam();
+  }
+
+  /** Settle the team now, before a first spawn, if auto-balance has not yet. */
+  ensureTeam(): void {
+    if (!this.teamPicked && this.client.status === 'online') this.chooseTeam();
+  }
+
+  private chooseTeam(): void {
+    const was = this.game.team;
     const n: [number, number] = [0, 0];
     for (const p of this.peers.values()) n[p.team]++;
     this.game.team = n[0] < n[1] ? 0 : n[1] < n[0] ? 1 : ((this.client.id & 1) as Team);
     this.teamPicked = true;
     this.onNotice?.(`You are on the ${TEAM_NAMES[this.game.team]} team`, 'info');
+    this.onTeam?.(this.game.team !== was);
   }
 
   /** The host runs the match and sends it out; everyone else follows. */
@@ -183,6 +210,8 @@ export class Multiplayer {
       players.push({ id: p.id, team: p.team, x: p.x, y: p.y, z: p.z, agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, alive: !p.destroyed });
     }
     m.hostUpdate(dt, players);
+    // A hidden tab draws no frames: the match clock, captures and restart run on through the gap.
+    for (let left = Math.min(this.matchGap, 1800); left > 0; left -= 1) m.hostUpdate(Math.min(1, left), players);
     this.matchTimer -= dt;
     if ((m.dirty || this.matchTimer <= 0) && this.client.status === 'online') {
       m.dirty = false;
@@ -194,7 +223,13 @@ export class Multiplayer {
   /** Buildings this game brought down: everyone else's comes down too. */
   private sendCollapses(): void {
     const g = this.game;
-    for (const id of g.collapsedHere.splice(0)) if (this.peers.size) this.client.send({ t: 'ev', e: { k: 'bld', id } });
+    for (const id of g.collapsedHere.splice(0)) {
+      this.collapsed.add(id);
+      if (this.peers.size) this.collapseOut.push(id);
+    }
+    if (!this.peers.size || this.client.status !== 'online') return;
+    // A few a frame keeps well inside the relay's event rate.
+    for (const id of this.collapseOut.splice(0, 4)) this.client.send({ t: 'ev', e: { k: 'bld', id } });
   }
 
   /** Pilots shown, for combat to aim at and hit: in a match, only the other team. */
@@ -306,9 +341,11 @@ export class Multiplayer {
         break;
       }
       case 'match':
-        if (!this.hosting) this.game.match?.unpack(e.m);
+        // Only from the player running the match.
+        if (!this.hosting && from === this.hostId) this.game.match?.unpack(e.m);
         break;
       case 'bld':
+        this.collapsed.add(e.id);
         g.buildings.collapse(e.id);
         break;
     }
@@ -391,7 +428,11 @@ export class Multiplayer {
     g.combat.extraIncoming = this.threats.length;
     if (down && !this.wasDown) {
       const hit = this.lastHit;
-      if (hit && now - hit.at < PVP.killCredit && this.peers.has(hit.id)) this.client.send({ t: 'ev', e: { k: 'kill', by: hit.id } });
+      if (hit && now - hit.at < PVP.killCredit && this.peers.has(hit.id)) {
+        this.client.send({ t: 'ev', e: { k: 'kill', by: hit.id } });
+        // The relay does not echo the event back, so the player running the match scores its own loss here.
+        if (this.hosting) this.game.match?.kill(this.teamOf(hit.id), this.game.team, this.peers.get(hit.id)?.name ?? 'Pilot', this.client.name);
+      }
     }
     if (!down && this.wasDown) this.lastHit = null;
     this.wasDown = down;
@@ -475,6 +516,8 @@ export class Multiplayer {
       team: 0, vehicle: 'medium',
     };
     this.peers.set(p.id, peer);
+    // Someone new: the player running the match tells them which buildings are already down.
+    if (this.hosting) for (const id of this.collapsed) this.collapseOut.push(id);
     return peer;
   }
 
@@ -620,6 +663,8 @@ export class Multiplayer {
     const time = g.engine.timeUniform.value;
     for (const peer of this.peers.values()) {
       const sample = peer.buf.sample(t, s);
+      // Team first: a player still in the hangar counts for their side.
+      if (sample) peer.team = sample.f & Flag.TeamEast ? 1 : 0;
       if (!sample || sample.f & Flag.InMenu) {
         // Still in the menu: not in the world yet, so nothing to draw, aim at or collide with.
         if (sample) peer.wasDestroyed = null;
@@ -658,7 +703,7 @@ export class Multiplayer {
       }
       if (blewUp) {
         g.effects.blowUp(s[0], s[1] + 0.5, s[2], s[7], s[9]);
-        g.injected.push({ type: 'explosion', x: s[0], y: s[1] + 0.5, z: s[2], size: 1.3, remote: true });
+        g.injected.push({ type: 'explosion', x: s[0], y: s[1] + 0.5, z: s[2], size: 1.3, remote: true, show: true });
       }
       g.effects.trail(peer.trail, s[0], s[1] + 0.6, s[2], s[7], s[8], s[9], peer.health, peer.destroyed, dt);
       peer.swapTimer -= dt;

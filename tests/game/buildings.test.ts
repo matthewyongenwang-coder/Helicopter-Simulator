@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BuildingDamage } from '../../src/game/buildings';
+import { BuildingDamage, buildingId } from '../../src/game/buildings';
 import { ColliderSet, newSolidHit } from '../../src/game/colliders';
 
 /** One 20 × 20 × 30 m building at (100, 100). */
@@ -26,6 +26,14 @@ describe('buildings', () => {
     for (let i = 0; i < 20; i++) b.blast(100, 10, 88, 1500, 12);
     expect(b.takeEvents().some((e) => e.type === 'collapsed')).toBe(true);
     expect(data[1] + data[4]).toBeLessThan(8);
+    expect(c.topAt(100, 100, 1000)).toBeLessThan(8);
+  });
+
+  it('falls at once when another player brings it down, untouched here and already loaded', () => {
+    const { c, b } = setup();
+    b.collapse(buildingId('0,0', 100, 100));
+    const ev = b.takeEvents();
+    expect(ev.some((e) => e.type === 'collapsed' && e.remote)).toBe(true);
     expect(c.topAt(100, 100, 1000)).toBeLessThan(8);
   });
 

@@ -263,7 +263,8 @@ export type CombatEvent =
   | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean; cal?: number; wall?: [number, number, number] }
   | { type: 'flak'; x: number; y: number; z: number }
   // `remote`: it happened in another pilot's world and was passed on by the relay.
-  | { type: 'explosion'; x: number; y: number; z: number; size: number; remote?: boolean }
+  /** `show`: for the eye only (another pilot's wreck going up); it damages nothing. */
+  | { type: 'explosion'; x: number; y: number; z: number; size: number; remote?: boolean; show?: boolean }
   | { type: 'partDestroyed'; x: number; y: number; z: number; size: number; part: PartState; compound: CompoundState; remote?: boolean }
   | { type: 'compoundDestroyed'; compound: CompoundState; remote?: boolean }
   | { type: 'compoundRespawned'; compound: CompoundState }
@@ -1048,7 +1049,7 @@ export class Combat {
     this.bullets.push({
       x: ox, y: oy, z: oz,
       vx: (gx / gl) * gun.speed + p.vx, vy: (gy / gl) * gun.speed + p.vy, vz: (gz / gl) * gun.speed + p.vz,
-      life: 4, owner: Owner.Player, damage: gun.damage, splash: gun.splash,
+      life: 4, owner: Owner.Player, damage: gun.damage, splash: gun.splash, pen: gun.pen ?? 12,
       tracer: this.gunAmmo % gun.tracerEvery === 0, nearMissed: true,
     });
     if (this.recordShots) {
@@ -1341,6 +1342,13 @@ export class Combat {
       b.z += b.vz * dt;
       b.life -= dt;
       let gone = false;
+      // A wall on this step stops the round there: anything beyond it is out of reach.
+      const wall = !!this.solids && this.solids.test(ax, ay, az, b.x, b.y, b.z, this.solidHit);
+      if (wall) {
+        b.x = this.solidHit.x;
+        b.y = this.solidHit.y;
+        b.z = this.solidHit.z;
+      }
       if (b.remote) {
         // Stopped by an aircraft or a compound, with sparks; the pilot who fired it scores the hit.
         const meD = p.alive ? segPointDist(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z) : Infinity;
@@ -1396,11 +1404,12 @@ export class Combat {
           this.events.push({ type: 'nearMiss' });
         }
       }
-      if (!gone && this.solids && this.solids.test(ax, ay, az, b.x, b.y, b.z, this.solidHit)) {
+      if (!gone && wall && this.solids) {
         const h = this.solidHit;
         const cal = b.owner === Owner.Player ? b.damage || 8 : 8;
         if (Math.hypot(h.x - p.x, h.z - p.z) < 3000) this.events.push({ type: 'impact', x: h.x, y: h.y, z: h.z, water: false, hit: false, player: b.owner === Owner.Player, cal, wall: [h.nx, h.ny, h.nz] });
-        this.solids.hit(h, b.bomb || b.shell ? Math.max(cal, b.damage * 0.5) : cal);
+        // Another pilot's rounds replayed here are for show: the pilot who fired them damages the building.
+        if (!b.remote) this.solids.hit(h, b.bomb || b.shell ? Math.max(cal, b.damage * 0.5) : cal);
         if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, h.x + h.nx * 0.3, h.y + h.ny * 0.3, h.z + h.nz * 0.3);
         else if (b.owner === Owner.Player && !b.remote && b.splash > 0) this.blast(h.x, h.y, h.z, b.damage * 0.35, b.splash, true);
         gone = true;
@@ -1747,6 +1756,15 @@ export class Combat {
       m.z += m.dz * m.speed * dt;
     }
 
+    // A wall on this step ends the flight there; the fuzes only see what lies before it.
+    const wall = !!this.solids && m.age > m.delay && this.solids.test(ax, ay, az, m.x, m.y, m.z, this.solidHit);
+    if (wall) {
+      // Burst just outside the wall it struck.
+      const h = this.solidHit;
+      m.x = h.x + h.nx * 0.4;
+      m.y = h.y + h.ny * 0.4;
+      m.z = h.z + h.nz * 0.4;
+    }
     // Fuzes.
     if (m.enemy) {
       if (m.target.kind === 'player' && p.alive) {
@@ -1805,12 +1823,7 @@ export class Combat {
         return;
       }
     }
-    if (this.solids && m.age > m.delay && this.solids.test(ax, ay, az, m.x, m.y, m.z, this.solidHit)) {
-      const h = this.solidHit;
-      // Burst just outside the wall it struck.
-      m.x = h.x + h.nx * 0.4;
-      m.y = h.y + h.ny * 0.4;
-      m.z = h.z + h.nz * 0.4;
+    if (wall) {
       this.detonate(m, m.enemy ? 0.9 : 1.2, !m.enemy);
       return;
     }

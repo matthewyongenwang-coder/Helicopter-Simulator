@@ -132,7 +132,13 @@ export class BuildingDamage {
       b.down = true;
       this.flatten(b);
       this.events.push({ type: 'collapsed', b, remote: true });
-    } else if (!b) this.pendingRemote.add(id);
+    } else if (!b) {
+      this.pendingRemote.add(id);
+      // Its cell may already be loaded with the building untouched here: bring it down now.
+      const end = id.lastIndexOf('|'), cell = id.slice(0, id.lastIndexOf('|', end - 1));
+      const loaded = this.colliders.loadedCell(cell);
+      if (loaded) this.restore(cell, loaded.data, loaded.x0, loaded.z0);
+    }
   }
 
   /** Fallen elsewhere before this game had seen the building: it falls as soon as it is known. */
