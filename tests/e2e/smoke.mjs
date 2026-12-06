@@ -49,9 +49,12 @@ try {
 
   // Spawn menu: pages for deploy and the hangar, hover details, selecting an aircraft shows its model, Fly starts the flight.
   if (args.menu !== '0') {
+    // The title screen comes first: Singleplayer opens the deploy menu.
+    await page.waitForSelector('#title.open');
+    await page.click('#title .title-item.sp');
     await page.waitForSelector('#menu.open');
-    const cards = await page.$$eval('#menu [aria-label="Aircraft"] .card', (r) => r.map((n) => n.textContent));
-    check(cards.length === 7, 'hangar lists all seven aircraft', cards.join(' | '));
+    const cards = await page.$$eval('#menu [aria-label="Vehicles"] .card', (r) => r.map((n) => n.textContent));
+    check(cards.length === 15, 'hangar lists all fifteen vehicles', cards.join(' | '));
     const pads = await page.$$eval('#menu [aria-label="Start location"] .row', (r) => r.map((n) => n.textContent));
     check(pads.length >= 3 && pads.some((p) => p.includes('Free flight')), 'deploy page offers helipads and free flight', `${pads.length} choices`);
     const seedShown = await page.$eval('#menu input[aria-label="World seed"]',(i) => i.value);
@@ -60,13 +63,13 @@ try {
     await page.screenshot({ path: join(out, 'menu.png') });
     await page.click('#menu #tab-hangar');
     // Pointing at an aircraft shows its details (armament included) beside the cards.
-    const card = (i) => page.$$('#menu [aria-label="Aircraft"] .card').then((c) => c[i]);
+    const card = (i) => page.$$('#menu [aria-label="Vehicles"] .card').then((c) => c[i]);
     await (await card(4)).hover();
     const det = await page.$eval('#menu .details', (d) => ({ name: d.querySelector('h3')?.textContent, tiles: d.querySelectorAll('.arm').length, bars: d.querySelectorAll('.bar').length }));
     check(det.name === 'Shrike' && det.tiles === 4 && det.bars >= 5, 'hovering an aircraft shows its details', JSON.stringify(det));
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(out, 'hangar.png') });
-    const count = (await page.$$('#menu [aria-label="Aircraft"] .card')).length;
+    const count = (await page.$$('#menu [aria-label="Vehicles"] .card')).length;
     for (let i = 0; i < count; i++) {
       await (await card(i)).click();
       await page.waitForFunction(() => window.__game.ready, null, { timeout: 60000 });
