@@ -22,8 +22,17 @@ describe('supply points', () => {
     expect(again.map((s) => `${s.id}@${s.x.toFixed(2)},${s.z.toFixed(2)}:${s.name}`)).toEqual(sites.map((s) => `${s.id}@${s.x.toFixed(2)},${s.z.toFixed(2)}:${s.name}`));
   });
 
-  it('stand on level, dry, open ground well away from every compound', () => {
+  it('serve every kind of vehicle: helicopter fields, runway arming pads, motor pools and fuel points', () => {
+    const styles = new Set(sites.map((s) => s.style));
+    for (const st of ['field', 'runway', 'garage', 'fuel']) expect(styles.has(st as never)).toBe(true);
     for (const s of sites) {
+      expect(s.serves).toBe(s.style === 'field' ? 'heli' : s.style === 'runway' ? 'jet' : 'ground');
+      expect(s.r).toBeGreaterThan(15);
+    }
+  });
+
+  it('helicopter fields stand on level, dry, open ground well away from every compound', () => {
+    for (const s of sites.filter((q) => q.style === 'field')) {
       expect(world.height(s.x, s.z)).toBeGreaterThan(2);
       expect(world.density(s.x, s.z)).toBeLessThan(0.01);
       let lo = Infinity, hi = -Infinity;

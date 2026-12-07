@@ -43,6 +43,8 @@ export interface TeamBase {
   /** Helipads (x, z, heading) and the runway (threshold x, z, heading, length, half-width). */
   pads: [number, number, number][];
   runway: { x: number; z: number; heading: number; length: number; halfWidth: number };
+  /** The motor pool: centre of its apron, and the heading out of its doors (toward the enemy). */
+  garage: { x: number; z: number; heading: number };
   /** The flag (capture the flag). */
   flag: { x: number; z: number };
 }
@@ -69,8 +71,10 @@ export class Arena {
   readonly settlements: Settlement[] = [];
   readonly bases: [TeamBase, TeamBase];
   readonly roads: ArenaRoad[] = [];
-  /** Neutral resupply zones. */
+  /** Neutral resupply fields for helicopters. */
   readonly supplies: Zone[] = [];
+  /** Neutral fuel depots for ground vehicles. */
+  readonly depots: Zone[] = [];
   /** Capture points: Domination uses all three, King of the Hill the middle one. */
   readonly points: Zone[] = [];
   /** The ruined district: a centre and radius inside the city. */
@@ -117,6 +121,8 @@ export class Arena {
         heading: team === 0 ? Math.PI / 2 : -Math.PI / 2,
         pads: [[x - sx * 120, z - 140, 0], [x - sx * 120, z, 0], [x - sx * 120, z + 140, 0]],
         runway: { x: rwx, z: rwz + 900, heading: 0, length: 1800, halfWidth: 24 },
+        // In front of the base's south-west (or north-east) corner, its doors toward the enemy.
+        garage: { x: x - sx * 22, z: z - 180, heading: team === 0 ? Math.PI / 2 : -Math.PI / 2 },
         flag: { x: x + sx * 60, z },
       };
     };
@@ -133,11 +139,12 @@ export class Arena {
     for (const v of [villageA, villageB, townN, townS]) this.roads.push({ highway: false, points: [[v.x, v.z], [v.x * 0.6 + city.x * 0.4, v.z * 0.6 + city.z * 0.4], [city.x + Math.sign(v.x - city.x) * 500, city.z + Math.sign(v.z - city.z) * 300]] });
     for (const b of this.bases) this.roads.push({ highway: false, points: [[b.x, b.z], [(b.x + b.runway.x) / 2, (b.z + b.runway.z - 900) / 2], [b.runway.x - Math.sign(b.runway.x) * 140, b.runway.z - 900]] });
 
-    // Neutral ground: resupply north and south on the river, and in the fields between.
-    for (const [i, zz] of [[0, -2700], [1, 2700]] as const) this.supplies.push({ id: `sup${i}`, name: zz < 0 ? 'North depot' : 'South depot', x: rx(zz) + 260, z: zz, r: 55 });
-    this.supplies.push({ id: 'sup2', name: 'Mill depot', x: -900, z: 300 * flip, r: 55 });
-    this.supplies.push({ id: 'sup3', name: 'Farm depot', x: 900, z: -300 * flip, r: 55 });
-    for (const s of this.supplies) this.flats.push({ x0: s.x - 60, z0: s.z - 60, x1: s.x + 60, z1: s.z + 60, y: 0, blend: 60 });
+    // Neutral ground: helicopter resupply north and south on the river, and fuel depots for
+    // the ground vehicles in the fields between.
+    for (const [i, zz] of [[0, -2700], [1, 2700]] as const) this.supplies.push({ id: `sup${i}`, name: zz < 0 ? 'North field' : 'South field', x: rx(zz) + 260, z: zz, r: 55 });
+    this.depots.push({ id: 'sup2', name: 'Mill fuel depot', x: -900, z: 300 * flip, r: 55 });
+    this.depots.push({ id: 'sup3', name: 'Farm fuel depot', x: 900, z: -300 * flip, r: 55 });
+    for (const s of [...this.supplies, ...this.depots]) this.flats.push({ x0: s.x - 60, z0: s.z - 60, x1: s.x + 60, z1: s.z + 60, y: 0, blend: 60 });
 
     this.points.push({ id: 'A', name: 'Alpha', x: rx(-1700) + 320, z: -1700, r: 70 });
     this.points.push({ id: 'B', name: 'Bravo', x: city.x, z: city.z, r: 80 });

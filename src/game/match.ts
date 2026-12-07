@@ -1,6 +1,7 @@
 import { GAME_MODES, type GameModeId } from '../data/modes';
-import { isGround, isJet, type VehicleSpec } from '../data/vehicles';
+import { kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import type { Arena, Zone } from '../world/arena';
+import { along } from '../world/bases';
 import type { SpawnPoint } from './game';
 
 export type Team = 0 | 1;
@@ -118,23 +119,30 @@ export class Match {
   // ---- Spawning -------------------------------------------------------------------
 
   /**
-   * Where a vehicle of this kind starts for a team: tanks and trucks in the base's vehicle
-   * park (spread out by slot), helicopters on its pads, jets at the end of its runway.
+   * Where a vehicle of this kind starts for a team: tanks and trucks in front of the base's
+   * motor pool (spread out by slot), helicopters on its pads, jets on the arming pad at the
+   * end of its runway. Each is also that kind's resupply point at the base.
    * Nobody can start at the other team's base.
    */
   spawnFor(team: Team, v: VehicleSpec, slot: number): SpawnPoint {
+    return this.spawnForKind(team, kindOf(v), slot);
+  }
+
+  spawnForKind(team: Team, kind: VehicleKind, slot: number): SpawnPoint {
     const b = this.arena.bases[team];
-    const sx = team === 0 ? -1 : 1;
-    if (isJet(v)) {
-      const r = b.runway;
-      return { x: r.x + ((slot % 2) - 0.5) * 14, z: r.z - 30 - Math.floor(slot / 2) * 40, heading: r.heading, name: `${b.name} runway` };
+    if (kind === 'jet') {
+      // Three abreast, four deep, all on the arming pad at the runway's first threshold.
+      const r = b.runway, col = (slot % 3) - 1, row = Math.floor(slot / 3) % 4;
+      return { x: r.x + col * 14, z: r.z - 70 - row * 22, heading: r.heading, name: `${b.name} runway`, kind: 'runway' };
     }
-    if (isGround(v)) {
-      const row = slot % 5, col = Math.floor(slot / 5) % 3;
-      return { x: b.x - sx * (20 + col * 22), z: b.z - 100 + row * 50, heading: b.heading, name: `${b.name} vehicle park` };
+    if (kind === 'ground') {
+      // Five bays in front of the motor pool's doors, three deep.
+      const g = b.garage, bay = slot % 5, row = Math.floor(slot / 5) % 3;
+      const [x, z] = along(g.x, g.z, g.heading, -10 + row * 12, (bay - 2) * 11);
+      return { x, z, heading: g.heading, name: `${b.name} motor pool`, kind: 'garage' };
     }
     const p = b.pads[slot % b.pads.length];
-    return { x: p[0], z: p[1], heading: p[2], name: `${b.name} pad ${(slot % b.pads.length) + 1}` };
+    return { x: p[0], z: p[1], heading: p[2], name: `${b.name} pad ${(slot % b.pads.length) + 1}`, kind: 'pad' };
   }
 
   // ---- Running the match (the host only) ------------------------------------------

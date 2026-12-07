@@ -1,4 +1,6 @@
+import { AIRFIELD, GARAGE } from '../data/weapons';
 import { PROPS, ROADS as R, SETTLEMENTS as S } from '../data/world';
+import { airfieldOutside, along } from './bases';
 import { scatterTrees } from './forest';
 import { RoadKind, type Road } from './roads';
 import { hash2, rand2 } from './rng';
@@ -313,7 +315,7 @@ export function buildStructureCell(world: World, cx: number, cz: number): Struct
             const road = world.roadAt(x, z);
             if (road && road.d < road.road!.halfWidth + Math.max(lot.su, lot.sv) * 0.6 + 2) continue;
             // The depots stay clear: nothing stands where vehicles pull in to resupply.
-            if (world.arena?.supplies.some((d) => Math.hypot(x - d.x, z - d.z) < d.r + Math.max(lot.su, lot.sv) * 0.6 + 4)) continue;
+            if (world.arena && [...world.arena.supplies, ...world.arena.depots].some((d) => Math.hypot(x - d.x, z - d.z) < d.r + Math.max(lot.su, lot.sv) * 0.6 + 4)) continue;
             // The ruined quarter: shells of buildings, some gone to heaps of rubble.
             const ru = world.arena?.ruins;
             if (ru && Math.hypot(x - ru.x, z - ru.z) < ru.r) {
@@ -509,15 +511,8 @@ export function buildStructureCell(world: World, cx: number, cz: number): Struct
       boxes.push(hx - x0, g - 0.5, hz - z0, w, h + 0.5, d, 0, 2, hash2(k, b.team, world.seed));
       collider(hx, g + h / 2, hz, w / 2, h / 2, d / 2, 1, 0, ColliderKind.Building);
     }
-    // The runway: a strip of concrete with the highway markings.
+    // The runway itself is drawn by AirfieldView, like the open world's.
     const R = b.runway;
-    const pieces = Math.ceil(R.length / 60);
-    for (let k = 0; k < pieces; k++) {
-      const z0r = R.z - (k / pieces) * R.length, z1r = R.z - ((k + 1) / pieces) * R.length;
-      if (!inside(R.x, (z0r + z1r) / 2)) continue;
-      const y0 = world.height(R.x, z0r) + 0.22, y1 = world.height(R.x, z1r) + 0.22;
-      quad(R.x - R.halfWidth, y0, z0r, R.x + R.halfWidth, y0, z0r, R.x - R.halfWidth, y1, z1r, R.x + R.halfWidth, y1, z1r, (k / pieces) * R.length, ((k + 1) / pieces) * R.length, 2);
-    }
     // A control tower beside it.
     const tx = R.x + sx * 90, tz = R.z - R.length * 0.4;
     if (inside(tx, tz)) {
@@ -525,6 +520,36 @@ export function buildStructureCell(world: World, cx: number, cz: number): Struct
       boxes.push(tx - x0, g - 0.5, tz - z0, 8, 22, 8, 0, 3, hash2(9, b.team, world.seed));
       collider(tx, g + 11, tz, 4, 11, 4, 1, 0, ColliderKind.Building);
     }
+  }
+
+  // --- Air bases: hangars along the apron and a tower ----------------------------
+  if (!world.arena) {
+    for (const a of world.airfieldsNear(x0 + C / 2, z0 + C / 2, C * 0.71 + AIRFIELD.baseLength / 2 + 300)) {
+      if (!a.base) continue;
+      const c = Math.cos(a.heading), sn = Math.sin(a.heading);
+      for (let k = 0; k < 3; k++) {
+        const [hx, hz] = along(a.x, a.z, a.heading, -380 + k * 110, a.halfWidth + 95);
+        if (!inside(hx, hz)) continue;
+        const w = 30, d = 40, h = 12, g = world.height(hx, hz);
+        boxes.push(hx - x0, g - 0.5, hz - z0, w, h + 0.5, d, -a.heading, 2, hash2(k, hash2(Math.round(a.x), Math.round(a.z), 7), world.seed));
+        collider(hx, g + h / 2, hz, w / 2, h / 2, d / 2, c, sn, ColliderKind.Building);
+      }
+      const [tx, tz] = along(a.x, a.z, a.heading, 120, a.halfWidth + 95);
+      if (inside(tx, tz)) {
+        const g = world.height(tx, tz);
+        boxes.push(tx - x0, g - 0.5, tz - z0, 8, 22, 8, -a.heading, 3, hash2(9, Math.round(a.x), world.seed));
+        collider(tx, g + 11, tz, 4, 11, 4, c, sn, ColliderKind.Building);
+      }
+    }
+  }
+
+  // --- Motor pools: the garage behind the apron (drawn by SupplyView) --------------
+  for (const g of world.garagesNear(x0 + C / 2, z0 + C / 2, C * 0.71 + 60)) {
+    if (!g.pool || !inside(g.x, g.z)) continue;
+    const G = GARAGE;
+    const [bx, bz] = along(g.x, g.z, g.heading, -G.apronHalfD - G.buildingDepth / 2, 0);
+    // A deck rather than a building: it is not one that can be shot down.
+    collider(bx, g.y - 0.5 + (G.buildingHeight + 0.5) / 2, bz, G.apronHalfW, (G.buildingHeight + 0.5) / 2, G.buildingDepth / 2, Math.cos(g.heading), Math.sin(g.heading), ColliderKind.Deck);
   }
 
   // --- Wind farm ----------------------------------------------------------------
@@ -539,6 +564,7 @@ export function buildStructureCell(world: World, cx: number, cz: number): Struct
       const x = ox + u * Math.cos(ang) - v * Math.sin(ang), z = oz + u * Math.sin(ang) + v * Math.cos(ang);
       const y = world.height(x, z);
       if (y < 20 || y > 380 || world.density(x, z) > 0) continue;
+      if (world.airfieldAt(x, z) && airfieldOutside(world.airfieldAt(x, z)!, x, z) < AIRFIELD.blend + 300) continue;
       if (Math.abs(world.height(x + 20, z) - y) > 9 || Math.abs(world.height(x, z + 20) - y) > 9) continue;
       const H = PROPS.turbineHeight * (0.9 + 0.2 * rand2(cx * 16 + k, cz, world.seed));
       turbines.push(x - x0, y - 1, z - z0, ang + 0.4, H);

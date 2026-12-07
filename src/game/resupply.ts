@@ -1,3 +1,4 @@
+import type { VehicleKind } from '../data/vehicles';
 import { SUPPLY } from '../data/weapons';
 import type { Body } from '../sim/body';
 import { suppliesNear, type SupplySite } from '../world/supply';
@@ -26,15 +27,21 @@ export type SupplyEvent = { type: 'started'; site: SupplySite } | { type: 'compl
 const SEARCH = 30000;
 
 /**
- * Supply points near the aircraft, and the ground crew: land inside a zone,
- * settle, and the airframe is patched, the tanks filled and the weapons
- * reloaded, a little each second, for as long as the aircraft stays put.
+ * Supply points near the vehicle, and the ground crew: get inside a zone that serves
+ * this kind of vehicle (a helicopter field or pad, a runway's arming pad, a motor pool
+ * or fuel point), come to a stop, and the vehicle is patched, the tanks filled and
+ * the weapons reloaded, a little each second, for as long as it stays put.
  */
 export class Resupply {
-  /** Supply points near the aircraft, nearest first (the home pad included). */
+  /** Every supply point near the vehicle, whatever it serves (for drawing them). */
+  all: SupplySite[] = [];
+  /** The ones that serve this vehicle, nearest first (the home pad included). */
   sites: SupplySite[] = [];
-  /** The start helipad doubles as a supply point. */
+  /** The helipad a helicopter flight started from doubles as a supply point. */
   home: SupplySite | null = null;
+  /** Who is being served: the kind of vehicle, and in a match its team. */
+  kind: VehicleKind = 'heli';
+  team: 0 | 1 | null = null;
   readonly status: SupplyStatus = { site: null, dist: Infinity, inZone: false, serving: false, repairing: false, refuelling: false, rearming: false, progress: 0 };
   events: SupplyEvent[] = [];
 
@@ -50,11 +57,24 @@ export class Resupply {
   constructor(private world: World) {}
 
   setHome(x: number, y: number, z: number, heading: number): void {
-    this.home = { id: 'home', name: 'Home heliport', x, y, z, yaw: heading, field: false };
+    this.home = { id: 'home', name: 'Home heliport', x, y, z, yaw: -heading, heading, serves: 'heli', style: 'heliport', spawn: true, r: SUPPLY.radius };
     this.refreshedAt.x = Infinity;
   }
 
-  /** Every supply point within `range`, nearest first. */
+  /** Serve this kind of vehicle (and, in a match, only this team's points and the neutral ones). */
+  serve(kind: VehicleKind, team: 0 | 1 | null): void {
+    if (kind === this.kind && team === this.team) return;
+    this.kind = kind;
+    this.team = team;
+    this.sites = this.all.filter((s) => this.serves(s));
+  }
+
+  /** Does this point serve the current vehicle? */
+  serves(s: SupplySite): boolean {
+    return s.serves === this.kind && (s.team === undefined || s.team === this.team);
+  }
+
+  /** Every supply point within `range`, of every kind, nearest first. */
   near(x: number, z: number, range: number): SupplySite[] {
     if (this.cache.size > 800) this.cache.clear();
     const out = suppliesNear(this.world, x, z, range, this.cache);
@@ -64,6 +84,9 @@ export class Resupply {
 
   /** Forget the visit in progress (a fresh spawn). */
   reset(): void {
+    // A fresh vehicle may be a different kind: list again straight away.
+    this.refreshedAt.x = Infinity;
+    this.refreshTimer = 0;
     this.settled = 0;
     this.wasServing = false;
     this.done = false;
@@ -85,7 +108,8 @@ export class Resupply {
       this.refreshTimer = 1;
       this.refreshedAt.x = x;
       this.refreshedAt.z = z;
-      this.sites = this.near(x, z, SEARCH);
+      this.all = this.near(x, z, SEARCH);
+      this.sites = this.all.filter((s) => this.serves(s));
     }
     let best: SupplySite | null = null, bestD = Infinity;
     for (const s of this.sites) {
@@ -97,7 +121,7 @@ export class Resupply {
     }
     S.site = best;
     S.dist = bestD;
-    S.inZone = !!best && bestD < SUPPLY.radius && Math.abs(heli.pos.y - best.y) < 40;
+    S.inZone = !!best && bestD < best.r && Math.abs(heli.pos.y - best.y) < 40;
 
     const t = heli.tel;
     const landed = S.inZone && !heli.destroyed && t.onGround && t.gearLoad > 0.4 && heli.vel.len() < SUPPLY.maxSpeed;

@@ -135,7 +135,8 @@ describe('combat', () => {
     let fired = false;
     let decoyed = 0;
     run(combat, p, 20, () => {
-      const launch = !fired && combat.missiles.some((m) => m.enemy && m.age > 0.8);
+      // Keep releasing while a missile is still chasing the aircraft (each salvo only shifts the odds).
+      const launch = combat.missiles.some((m) => m.enemy && m.target.kind === 'player' && m.age > 0.8);
       if (launch) fired = true;
       return { gun: false, missile: false, flares: launch, ray: null };
     }, () => {

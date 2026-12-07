@@ -504,3 +504,65 @@ export const SUPPLY = {
   flareTime: 6,
   missileEvery: 1.2,
 };
+
+/**
+ * Airfields: a runway on levelled ground for the jets. Air bases (hangars, a tower)
+ * are where jets start; bare strips are only for landing and rearming. Each runway
+ * end has an arming pad: roll to a stop on it to be resupplied.
+ */
+export const AIRFIELD = {
+  /** One candidate site per cell of this size. */
+  cell: 10000,
+  chance: 0.92,
+  /** Share of airfields that are full air bases rather than strips. */
+  baseShare: 0.6,
+  /** Runway length (base, strip) and half-width, m. */
+  baseLength: 1700,
+  stripLength: 1300,
+  halfWidth: 22,
+  /** Ground graded beside the centre line (base, strip), beyond each end, and the blend outside that. */
+  flatHalf: [150, 70] as const,
+  flatEnd: 120,
+  blend: 220,
+  /** The runway may slope this much end to end (rise over run); the natural ground may stray this far from that slope. */
+  maxGrade: 0.02,
+  maxRelief: 30,
+  minHeight: 4,
+  maxHeight: 700,
+  /** Sites tried per cell. */
+  tries: 40,
+  /** Away from towns and roads. */
+  settlementClear: 150,
+  roadClear: 60,
+  /** Arming pad at each end: its centre this far in from the threshold, and its radius. */
+  zoneIn: 110,
+  zoneRadius: 55,
+  /** Draw runways within this range. */
+  viewRange: 18000,
+};
+
+/**
+ * Garages beside the roads for ground vehicles: motor pools (vehicles start here)
+ * and smaller fuel points. Drive onto the apron and stop to be resupplied.
+ */
+export const GARAGE = {
+  cell: 4200,
+  chance: 0.9,
+  /** Share that are motor pools rather than fuel points. */
+  poolShare: 0.55,
+  /** Apron half-width (along the road) and half-depth, building depth and height, m. */
+  apronHalfW: 30,
+  apronHalfD: 17,
+  buildingDepth: 16,
+  buildingHeight: 8,
+  /** Gap between the road's edge and the apron. */
+  roadGap: 10,
+  maxRelief: 4,
+  /** Tries per cell, and how far from a compound. */
+  tries: 24,
+  compoundClear: 1500,
+  /** Resupply radius: motor pool, fuel point. */
+  poolRadius: 28,
+  fuelRadius: 22,
+  viewRange: 5000,
+};

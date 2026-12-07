@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
-import { isGround, isHeli, isJet, kindOf, VEHICLES, type VehicleSpec } from '../data/vehicles';
+import { isGround, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
 import { GroundVehicle } from '../sim/ground';
 import { Jet } from '../sim/jet';
@@ -9,6 +9,7 @@ import type { QualityName } from '../data/graphics';
 import { AIRCRAFT_VISUAL } from '../data/aircraftVisual';
 import { CameraRig } from '../render/cameras';
 import { CombatView } from '../render/combatView';
+import { AirfieldView } from '../render/airfieldView';
 import { SupplyView } from '../render/supplyView';
 import { Clouds } from '../render/clouds';
 import { Effects } from '../render/effects';
@@ -23,6 +24,7 @@ import { KTS, Quat, RAD, Vec3 } from '../sim/math';
 import { FIXED_DT, Simulation } from '../sim/simulation';
 import { seedToString } from '../world/rng';
 import { helipadsNear, type Helipad } from '../world/structures';
+import { suppliesNear } from '../world/supply';
 import { WorkerPool } from '../world/workerPool';
 import { World, type MapKind } from '../world/world';
 import type { Match, Team } from './match';
@@ -49,6 +51,9 @@ export interface GameOptions {
   map?: MapKind;
 }
 
+/** What sort of place a start is: it decides how each kind of vehicle starts there. */
+export type StartKind = 'pad' | 'roof' | 'runway' | 'garage' | 'road' | 'air';
+
 export interface SpawnPoint {
   x: number;
   z: number;
@@ -56,7 +61,23 @@ export interface SpawnPoint {
   /** Surface height to stand on (a helipad or roof). Defaults to the ground. */
   y?: number;
   name?: string;
+  kind?: StartKind;
+  /** Start in the air this high above the point. */
+  air?: number;
 }
+
+/** A start offered on the Deploy page. */
+export interface StartPoint extends SpawnPoint {
+  name: string;
+  kind: StartKind;
+  /** What to show beside the name: the kind of place and how far it is. */
+  meta: string;
+  /** The default choice for its kind. */
+  preferred?: boolean;
+}
+
+/** How far to look for runways and motor pools to offer as starts. */
+const START_RANGE = { heli: 30000, jet: 40000, ground: 25000 } as const;
 
 export interface SpawnLoad {
   fuelFraction?: number;
@@ -104,6 +125,7 @@ export class Game {
   /** Supply points and the ground crew; events from this frame. */
   readonly supply: Resupply;
   readonly supplyView: SupplyView;
+  readonly airfieldView: AirfieldView;
   supplyEvents: SupplyEvent[] = [];
   /** Mouse trigger (left button held), and one-shot missile and flare requests. */
   gunHeld = false;
@@ -223,12 +245,12 @@ export class Game {
     this.buildingView = new BuildingView(this.engine, this.effects, this.combatView, this.props);
     this.supply = new Resupply(this.world);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
+    this.airfieldView = new AirfieldView(this.engine, this.world);
     this.weather = new WeatherSystem(opts.seed, opts.weather ?? 'auto', opts.hour ?? -1);
     this.setupLighting();
     this.aircraft = opts.aircraft && Object.hasOwn(VEHICLES, opts.aircraft) ? VEHICLES[opts.aircraft] : AIRCRAFT.medium;
     this.lastPad = this.findSpawn();
     this.combat.home = { x: this.lastPad.x, z: this.lastPad.z };
-    this.setSupplyHome(this.lastPad);
     this.deploy(this.aircraft, this.lastPad);
     window.addEventListener('resize', () => this.engine.resize());
   }
@@ -254,16 +276,28 @@ export class Game {
     return false;
   }
 
-  /** Default start: the nearest city heliport to the world origin, else the nearest helipad, else open ground. */
-  findSpawn(): SpawnPoint {
+  /** Default start for a kind of vehicle (the current one's by default). */
+  findSpawn(kind: VehicleKind = this.kind): SpawnPoint {
     const A = this.world.arena;
     if (A) {
       const b = A.bases[this.team], p = b.pads[1];
-      return { x: p[0], z: p[1], heading: p[2], name: `${b.name} pad 2` };
+      return { x: p[0], z: p[1], heading: p[2], name: `${b.name} pad 2`, kind: 'pad' };
     }
+    if (kind === 'heli') return this.anchor;
+    const list = this.starts(kind);
+    return list.find((s) => s.preferred) ?? list[0];
+  }
+
+  private anchorPoint: SpawnPoint | null = null;
+  /**
+   * The middle of the singleplayer map: the nearest city heliport to the world origin, else
+   * the nearest helipad, else open ground. Starts for every kind are offered around it.
+   */
+  get anchor(): SpawnPoint {
+    if (this.anchorPoint) return this.anchorPoint;
     const pads = this.helipads(0, 0);
     const pad = pads.find((p) => p.kind === 'ground' && p.rank === 3) ?? pads.find((p) => p.kind === 'ground') ?? pads[0];
-    if (pad) return { x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name };
+    if (pad) return (this.anchorPoint = { x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name, kind: 'pad' });
     for (let ring = 0; ring < 400; ring++) {
       const r = ring * 180;
       const n = Math.max(1, Math.floor(ring * 1.5));
@@ -271,10 +305,52 @@ export class Game {
         const a = (k / n) * Math.PI * 2 + ring * 0.7;
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
         const h = this.world.height(x, z);
-        if (h > 4 && h < 300 && Math.abs(this.world.height(x + 12, z) - h) < 0.5 && Math.abs(this.world.height(x, z + 12) - h) < 0.5) return { x, z, heading: 0 };
+        if (h > 4 && h < 300 && Math.abs(this.world.height(x + 12, z) - h) < 0.5 && Math.abs(this.world.height(x, z + 12) - h) < 0.5) return (this.anchorPoint = { x, z, heading: 0, name: 'Open ground', kind: 'road' });
       }
     }
-    return { x: 0, z: 0, heading: 0 };
+    return (this.anchorPoint = { x: 0, z: 0, heading: 0, name: 'Open ground', kind: 'road' });
+  }
+
+  /**
+   * The places a kind of vehicle can start, nearest the middle of the map first:
+   * helicopters on helipads (or in the air), jets on an air base's runway (or in the air),
+   * ground vehicles at a motor pool (or on the nearest road). In a match, the team's base.
+   */
+  starts(kind: VehicleKind): StartPoint[] {
+    const km = (d: number) => `${(d / 1000).toFixed(1)} km`;
+    const A = this.world.arena;
+    if (A) {
+      const b = A.bases[this.team];
+      if (kind === 'heli') return b.pads.map(([x, z, heading], k) => ({ x, z, heading, name: `${b.name} pad ${k + 1}`, kind: 'pad', meta: 'Team base', preferred: k === 1 }));
+      const spot = this.match?.spawnForKind(this.team, kind, 0);
+      const name = kind === 'jet' ? `${b.name} runway` : `${b.name} motor pool`;
+      return spot ? [{ ...spot, name, kind: kind === 'jet' ? 'runway' : 'garage', meta: 'Team base', preferred: true }] : [];
+    }
+    const o = this.anchor;
+    const dist = (p: { x: number; z: number }) => Math.hypot(p.x - o.x, p.z - o.z);
+    if (kind === 'heli') {
+      const found = this.helipads(o.x, o.z, START_RANGE.heli).slice(0, 13);
+      const pads: StartPoint[] = found.map((p) => ({
+        x: p.x, z: p.z, y: p.y, heading: p.heading, name: p.name, kind: p.kind === 'roof' ? 'roof' : 'pad',
+        meta: p.kind === 'roof' ? `Roof · ${km(dist(p))}` : km(dist(p)),
+        // A city heliport by default.
+        preferred: p.kind === 'ground' && p.rank === 3,
+      }));
+      const best = pads.findIndex((p) => p.preferred);
+      pads.forEach((p, i) => (p.preferred = i === (best >= 0 ? best : 0)));
+      return [...pads, { x: o.x, z: o.z, heading: o.heading, name: 'Free flight', kind: 'air', air: 300, meta: 'Airborne, 300 m' }];
+    }
+    const sites = suppliesNear(this.world, o.x, o.z, START_RANGE[kind]).filter((s) => s.serves === kind && s.spawn);
+    sites.sort((a, b) => dist(a) - dist(b));
+    const list: StartPoint[] = sites.slice(0, 12).map((s) => ({
+      x: s.x, z: s.z, y: s.y, heading: s.heading, name: s.name, kind: kind === 'jet' ? 'runway' : 'garage',
+      meta: `${kind === 'jet' ? 'Runway' : 'Motor pool'} · ${km(dist(s))}`,
+    }));
+    if (list[0]) list[0].preferred = true;
+    if (kind === 'jet') list.push({ x: o.x, z: o.z, heading: o.heading, name: 'Air start', kind: 'air', air: 700, meta: 'Airborne, 700 m' });
+    else list.push({ x: o.x, z: o.z, heading: o.heading, name: `Road near ${o.name ?? 'the start'}`, kind: 'road', meta: 'Nearest clear road' });
+    if (!list.some((s) => s.preferred)) list[0].preferred = true;
+    return list;
   }
 
   /**
@@ -338,6 +414,8 @@ export class Game {
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
+    // The crew serve this kind of vehicle only (and, in a match, this team).
+    this.supply.serve(kindOf(data), this.match ? this.team : null);
     this.gunHeld = this.missileHeld = this.missileQueued = this.flaresQueued = this.bombQueued = this.switchQueued = false;
     this.rig.reset();
     this.rig.freeAim = isGround(data);
@@ -351,39 +429,48 @@ export class Game {
     this.onSpawn?.();
   }
 
-  /** The helipad a flight starts from doubles as a supply point. */
+  /** The helipad a helicopter flight starts from doubles as a supply point. */
   setSupplyHome(at: SpawnPoint): void {
     this.supply.setHome(at.x, at.y ?? Math.max(0, this.env.ground(at.x, at.z)), at.z, at.heading);
   }
 
-  /** Back to the last helipad the aircraft stood on, in a fresh aircraft. */
+  /** Back to where the vehicle last started (or, for a helicopter, the last helipad it stood on). */
   respawn(): void {
     // The last pad was on a roof that has since come down: the nearest pad still there.
     const p = this.lastPad;
-    if (this.fallenUnder(p.x, p.z, p.y)) {
+    if (this.kind === 'heli' && !p.air && this.fallenUnder(p.x, p.z, p.y)) {
       const pad = this.helipads(p.x, p.z)[0];
-      this.lastPad = pad ? { x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name } : this.findSpawn();
+      this.lastPad = pad ? { x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name, kind: 'pad' } : this.findSpawn();
     }
     this.deploy(this.aircraft, this.lastPad);
   }
 
   /**
-   * Start a vehicle at a place the way its kind starts: helicopters on the pad, jets in the
-   * air (there are no runways in the open world), ground vehicles on the nearest clear road.
+   * Start a vehicle at a place the way its kind starts there: helicopters on the pad, jets on
+   * the runway (or in the air, from anywhere else), ground vehicles in a motor pool's bay or
+   * on the nearest clear road. A start with `air` set is in the air, whatever the vehicle.
    */
-  deploy(data: VehicleSpec, at: SpawnPoint, airborne = false): void {
+  deploy(data: VehicleSpec, at: SpawnPoint): void {
     if (this.match) {
       // A match: always from this team's base (never the other team's).
       const spot = this.match.spawnFor(this.team, data, Math.floor(Math.random() * 12));
+      // The team's own pads, runway and motor pool are its supply points; no other home.
+      this.supply.home = null;
       this.spawn(data, spot, 0, 0);
-      const b = this.match.arena.bases[this.team], pad = b.pads[1];
-      this.setSupplyHome({ x: pad[0], z: pad[1], heading: pad[2] });
       this.lastPad = spot;
       return;
     }
-    if (isJet(data)) this.spawn(data, at, 700, 230);
-    else if (isGround(data)) this.spawn(data, this.groundSpawn(at));
-    else this.spawn(data, at, airborne ? 300 : 0, 0);
+    const kind = kindOf(data);
+    if (at.air) this.spawn(data, at, at.air, kind === 'jet' ? 230 : 0);
+    else if (kind === 'jet') {
+      if (at.kind === 'runway') this.spawn(data, at);
+      else this.spawn(data, at, 700, 230);
+    } else if (kind === 'ground') this.spawn(data, at.kind === 'garage' ? at : this.groundSpawn(at));
+    else {
+      this.spawn(data, at);
+      this.setSupplyHome(at);
+    }
+    this.lastPad = at;
   }
 
   setBindings(b: Bindings): void {
@@ -700,6 +787,7 @@ export class Game {
     this.buildingView.update(bev);
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
+    this.airfieldView.update(dt, w.x, w.z);
     this.combatView.update(this.paused ? 0 : dt, this.combatEvents, w.x, w.y, w.z);
     if (this.combatView.kick > 0) {
       this.rig.kick(this.combatView.kick);
@@ -961,10 +1049,11 @@ export class Game {
   /** Remember the helipad the aircraft is resting on, for respawning. */
   private trackPad(dt: number): void {
     const h = this.sim.body;
+    if (this.kind !== 'heli') return;
     if (h.tel.onGround && h.tel.surfaceKind === 3 && h.vel.len() < 0.3 && !h.destroyed) {
       this.padTimer += dt;
       if (this.padTimer > 1.5) {
-        this.lastPad = { x: h.pos.x, z: h.pos.z, y: h.pos.y - h.restHeight, heading: h.att.heading, name: 'Last helipad' };
+        this.lastPad = { x: h.pos.x, z: h.pos.z, y: h.pos.y - h.restHeight, heading: h.att.heading, name: 'Last helipad', kind: 'pad' };
         this.padTimer = -1e9; // once per landing
       }
     } else if (!h.tel.onGround) this.padTimer = 0;

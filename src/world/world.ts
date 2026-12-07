@@ -1,7 +1,8 @@
-import { COMPOUNDS, SUPPLY } from '../data/weapons';
+import { AIRFIELD, COMPOUNDS, GARAGE, SUPPLY } from '../data/weapons';
 import { Biome, ROADS } from '../data/world';
+import { airfieldGrade, airfieldInCell, airfieldOutside, garageInCell, toLocal, type Airfield, type Garage } from './bases';
 import { compoundInCell, type CompoundSite } from './compounds';
-import { supplyInCell, type SupplySite } from './supply';
+import { garageSite, runwaySites, supplyInCell, type SupplySite } from './supply';
 import { FixedRoads, newRoadHit, Roads, type RoadHit } from './roads';
 import { FixedSettlements, Settlements } from './settlements';
 import { Arena } from './arena';
@@ -38,6 +39,12 @@ export class World {
   private supplyCells = new Map<number, SupplySite | null>();
   private lastSupplyCell = NaN;
   private lastSupply: SupplySite | null = null;
+  private airCells = new Map<number, Airfield | null>();
+  private lastAirCell = NaN;
+  private lastAir: Airfield | null = null;
+  private garageCells = new Map<number, Garage | null>();
+  private lastGarageCell = NaN;
+  private lastGarage: Garage | null = null;
 
   constructor(seed: number, map: MapKind = 'open') {
     this.seed = seed >>> 0;
@@ -73,7 +80,14 @@ export class World {
    * finer than that; road beds are skipped once they are too narrow to resolve.
    */
   sample(x: number, z: number, minWavelength: number, out: TerrainSample): number {
+    // Look the airfield up first: placing one samples the ground itself.
+    const air = this.arena ? null : this.airfieldAt(x, z);
     let h = this.settlements.flatten(x, z, this.natural(x, z, minWavelength, out));
+    if (air) {
+      // Cut and filled to the runway's grade, blending back into the land around it.
+      const g = airfieldGrade(air, x, z);
+      if (g.d < AIRFIELD.blend) h += (g.y - h) * (1 - smoothstep(0, AIRFIELD.blend, g.d));
+    }
     if (minWavelength < 44 && h > -1) {
       const hit = this.hit;
       // On a bridge the ground is left alone, except where a bank stands higher than the deck:
@@ -114,7 +128,7 @@ export class World {
   /** The supply point whose generation cell holds this point, if any. */
   supplyAt(x: number, z: number): SupplySite | null {
     if (this.arena) {
-      for (const s of this.arenaSupplies()) if (Math.hypot(s.x - x, s.z - z) < 400) return s;
+      for (const s of this.arenaSupplies()) if (s.style === 'field' && Math.hypot(s.x - x, s.z - z) < 400) return s;
       return null;
     }
     const C = SUPPLY.cell;
@@ -131,12 +145,135 @@ export class World {
     return site;
   }
 
+  /** The airfield of generation cell (i, j), cached. */
+  airfieldCell(i: number, j: number): Airfield | null {
+    const key = (i + 32768) * 65536 + (j + 32768);
+    let a = this.airCells.get(key);
+    if (a === undefined) {
+      if (this.airCells.size > 4000) this.airCells.clear();
+      a = airfieldInCell(this, i, j);
+      this.airCells.set(key, a);
+    }
+    return a;
+  }
+
+  /** The airfield whose generation cell holds this point, if any (its levelled ground stays inside the cell). */
+  airfieldAt(x: number, z: number): Airfield | null {
+    const C = AIRFIELD.cell, i = Math.floor(x / C), j = Math.floor(z / C);
+    const key = (i + 32768) * 65536 + (j + 32768);
+    if (key === this.lastAirCell) return this.lastAir;
+    const a = this.airfieldCell(i, j);
+    this.lastAirCell = key;
+    this.lastAir = a;
+    return a;
+  }
+
+  /** Every airfield whose centre is within `range`, the battlefield's included. */
+  airfieldsNear(x: number, z: number, range: number): Airfield[] {
+    if (this.arena) return this.arenaAirfields().filter((a) => Math.hypot(a.x - x, a.z - z) <= range);
+    const C = AIRFIELD.cell, out: Airfield[] = [];
+    for (let j = Math.floor((z - range) / C); j <= Math.floor((z + range) / C); j++) {
+      for (let i = Math.floor((x - range) / C); i <= Math.floor((x + range) / C); i++) {
+        const a = this.airfieldCell(i, j);
+        if (a && Math.hypot(a.x - x, a.z - z) <= range) out.push(a);
+      }
+    }
+    return out;
+  }
+
+  /** The garage of generation cell (i, j), cached. */
+  garageCell(i: number, j: number): Garage | null {
+    const key = (i + 32768) * 65536 + (j + 32768);
+    let g = this.garageCells.get(key);
+    if (g === undefined) {
+      if (this.garageCells.size > 4000) this.garageCells.clear();
+      g = garageInCell(this, i, j);
+      this.garageCells.set(key, g);
+    }
+    return g;
+  }
+
+  /** The garage whose generation cell holds this point, if any. */
+  garageAt(x: number, z: number): Garage | null {
+    if (this.arena) {
+      for (const g of this.arenaGarages()) if (Math.hypot(g.x - x, g.z - z) < 200) return g;
+      return null;
+    }
+    const C = GARAGE.cell, i = Math.floor(x / C), j = Math.floor(z / C);
+    const key = (i + 32768) * 65536 + (j + 32768);
+    if (key === this.lastGarageCell) return this.lastGarage;
+    const g = this.garageCell(i, j);
+    this.lastGarageCell = key;
+    this.lastGarage = g;
+    return g;
+  }
+
+  /** Every garage and fuel point within `range`, the battlefield's included. */
+  garagesNear(x: number, z: number, range: number): Garage[] {
+    if (this.arena) return this.arenaGarages().filter((g) => Math.hypot(g.x - x, g.z - z) <= range);
+    const C = GARAGE.cell, out: Garage[] = [];
+    for (let j = Math.floor((z - range) / C); j <= Math.floor((z + range) / C); j++) {
+      for (let i = Math.floor((x - range) / C); i <= Math.floor((x + range) / C); i++) {
+        const g = this.garageCell(i, j);
+        if (g && Math.hypot(g.x - x, g.z - z) <= range) out.push(g);
+      }
+    }
+    return out;
+  }
+
+  private arenaRunways: Airfield[] | null = null;
+  /** The two team bases' runways. */
+  arenaAirfields(): Airfield[] {
+    if (!this.arena) return [];
+    if (!this.arenaRunways) {
+      this.arenaRunways = this.arena.bases.map((b) => {
+        const R = b.runway;
+        // R is the first threshold; the runway runs from it along R.heading.
+        const x = R.x + Math.sin(R.heading) * R.length / 2, z = R.z - Math.cos(R.heading) * R.length / 2;
+        return { id: `rw${b.team}`, name: `${b.name} airfield`, x, z, y: this.height(x, z), heading: R.heading, grade: 0, length: R.length, halfWidth: R.halfWidth, base: true, flatHalf: 120, team: b.team };
+      });
+    }
+    return this.arenaRunways;
+  }
+
+  /** The battlefield runway whose graded ground is near this point, if any. */
+  private arenaAirfieldAt(x: number, z: number): Airfield | null {
+    for (const a of this.arenaAirfields()) if (Math.abs(a.x - x) < 600 && Math.abs(a.z - z) < a.length) return a;
+    return null;
+  }
+
+  private arenaGarageList: Garage[] | null = null;
+  /** Each team's motor pool, and the neutral fuel depots. */
+  arenaGarages(): Garage[] {
+    if (!this.arena) return [];
+    if (!this.arenaGarageList) {
+      const A = this.arena;
+      this.arenaGarageList = [
+        ...A.bases.map((b): Garage => ({ id: `mp${b.team}`, name: `${b.name} motor pool`, x: b.garage.x, z: b.garage.z, y: Math.max(0, this.height(b.garage.x, b.garage.z)), heading: b.garage.heading, pool: true, team: b.team })),
+        ...A.depots.map((d): Garage => ({ id: d.id, name: d.name, x: d.x, z: d.z, y: Math.max(0, this.height(d.x, d.z)), heading: 0, pool: false })),
+      ];
+    }
+    return this.arenaGarageList;
+  }
+
   private arenaSites: SupplySite[] | null = null;
-  /** The battlefield's neutral resupply depots, as supply points. */
+  /**
+   * The battlefield's supply points: each team's helipads, runway ends and motor pool
+   * (that team's only), and the neutral depots in between.
+   */
   arenaSupplies(): SupplySite[] {
     if (!this.arena) return [];
     if (!this.arenaSites) {
-      this.arenaSites = this.arena.supplies.map((z) => ({ id: z.id, name: z.name, x: z.x, z: z.z, y: Math.max(0, this.height(z.x, z.z)), yaw: 0, field: true }));
+      const A = this.arena;
+      this.arenaSites = [
+        ...A.supplies.map((z): SupplySite => ({ id: z.id, name: z.name, x: z.x, z: z.z, y: Math.max(0, this.height(z.x, z.z)), yaw: 0, heading: 0, serves: 'heli', style: 'field', spawn: false, r: SUPPLY.radius })),
+        ...A.bases.flatMap((b) => b.pads.map(([x, z, heading], k): SupplySite => ({
+          id: `pad${b.team}:${k}`, name: `${b.name} pad ${k + 1}`, x, z, y: Math.max(0, this.height(x, z)), yaw: -heading, heading,
+          serves: 'heli', style: 'heliport', spawn: true, r: SUPPLY.radius, team: b.team,
+        }))),
+        ...this.arenaAirfields().flatMap((a) => runwaySites(a)),
+        ...this.arenaGarages().map((g) => garageSite(g)),
+      ];
     }
     return this.arenaSites;
   }
@@ -207,6 +344,34 @@ export class World {
         out.r += (0.42 - out.r) * k;
         out.g += (0.47 - out.g) * k;
         out.b += (0.27 - out.b) * k;
+      }
+    }
+    // Airfields: mown grass, no trees, anywhere near the graded ground.
+    const air = this.arena ? this.arenaAirfieldAt(x, z) : this.airfieldAt(x, z);
+    if (air) {
+      const d = airfieldOutside(air, x, z);
+      if (d < 60) {
+        out.trees *= smoothstep(20, 60, d);
+        const k = (1 - smoothstep(0, 40, d)) * 0.5;
+        out.r += (0.4 - out.r) * k;
+        out.g += (0.47 - out.g) * k;
+        out.b += (0.26 - out.b) * k;
+        out.rock *= 1 - k;
+        out.snow *= 1 - k;
+      }
+    }
+    // Garages and fuel points: cleared ground round the apron and the building.
+    const gar = this.garageAt(x, z);
+    if (gar) {
+      const [u, v] = toLocal(gar.x, gar.z, gar.heading, x, z);
+      const du = Math.max(0, Math.abs(u + GARAGE.buildingDepth / 2) - (GARAGE.apronHalfD + GARAGE.buildingDepth / 2)), dv = Math.max(0, Math.abs(v) - GARAGE.apronHalfW);
+      const d = Math.hypot(du, dv);
+      if (d < 30) {
+        out.trees *= smoothstep(12, 30, d);
+        const k = (1 - smoothstep(0, 14, d)) * 0.6;
+        out.r += (0.44 - out.r) * k;
+        out.g += (0.42 - out.g) * k;
+        out.b += (0.36 - out.b) * k;
       }
     }
     const hit = this.hit;

@@ -1958,6 +1958,17 @@ kbd {
 .marker.pilot.dead b {
   border-top-color: var(--dim);
 }
+/* Where the chosen vehicle is resupplied, under the start list. */
+#menu .supply-note {
+  flex: none;
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair, rgba(255, 255, 255, 0.08));
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--dim);
+  text-wrap: pretty;
+}
 .net-status {
   margin: 2px 0 8px;
   font-size: 0.75rem;

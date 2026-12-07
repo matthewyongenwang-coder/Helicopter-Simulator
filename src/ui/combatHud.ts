@@ -1,3 +1,4 @@
+import type { VehicleKind } from '../data/vehicles';
 import { chasesPlayer, compoundHealth, type Combat, type CombatEvent, type CompoundState } from '../game/combat';
 import type { SupplyEvent, SupplyStatus } from '../game/resupply';
 import { el } from './menu';
@@ -23,7 +24,16 @@ export interface CombatHudFrame {
   keys: Record<string, string>;
   supply: SupplyStatus;
   supplyEvents: SupplyEvent[];
+  /** The kind of vehicle, for how to reach a supply point. */
+  kind: VehicleKind;
 }
+
+/** How each kind of vehicle gets itself served: far off, in the zone but moving, done, and the out-of-ammo hint. */
+const SUPPLY_TEXT: Record<VehicleKind, { reach: string; hold: string; ready: string; hint: string }> = {
+  heli: { reach: 'Land on the green cross to resupply', hold: 'Set down and hold to resupply', ready: 'Fully supplied · ready to fly', hint: 'land at a green supply point to rearm' },
+  jet: { reach: 'Land and stop on the green arming pad', hold: 'Brake to a stop to resupply', ready: 'Fully supplied · ready for take-off', hint: 'land on a runway and stop on its arming pad' },
+  ground: { reach: 'Drive onto the green apron to resupply', hold: 'Stop on the apron to resupply', ready: 'Fully supplied · ready to roll', hint: 'drive to a motor pool or fuel point to rearm' },
+};
 
 const SVG = 'http://www.w3.org/2000/svg';
 const MARKERS = 8;
@@ -143,11 +153,11 @@ export class CombatHud {
         if (e.compound.dist < 9000) this.say(`${e.compound.site.name} reoccupied`, 'warn');
       }
       else if (e.type === 'empty') {
-        const msg = e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'missile' ? (c.loadout.missile ? 'No missiles left' : 'No missiles on this aircraft') : 'No flares left';
+        const msg = e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'missile' ? (c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
         // Point the way to a reload, once in a while.
         const hint = this.emptyHint <= 0 && (e.weapon !== 'missile' || !!c.loadout.missile);
         if (hint) this.emptyHint = 20;
-        this.say(hint ? `${msg} · land at a green supply point to rearm` : msg, 'warn');
+        this.say(hint ? `${msg} · ${SUPPLY_TEXT[f.kind].hint}` : msg, 'warn');
       }
     }
     this.emptyHint -= dt;
@@ -222,7 +232,8 @@ export class CombatHud {
       return;
     }
     const busy = [S.repairing && 'Repairing', S.refuelling && 'Refuelling', S.rearming && 'Rearming'].filter(Boolean).join(' · ');
-    const meta = S.serving ? busy || 'Fully supplied · ready to fly' : S.inZone ? 'Set down and hold to resupply' : 'Land on the green cross to resupply';
+    const T = SUPPLY_TEXT[f.kind];
+    const meta = S.serving ? busy || T.ready : S.inZone ? T.hold : T.reach;
     const pct = S.serving ? S.progress : 0;
     this.shown(this.supplyCard, true);
     const key = `${site.id}|${meta}|${Math.round(pct * 100)}`;

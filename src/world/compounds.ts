@@ -1,4 +1,5 @@
-import { COMPOUNDS } from '../data/weapons';
+import { AIRFIELD, COMPOUNDS } from '../data/weapons';
+import { airfieldOutside } from './bases';
 import { hash2, rng } from './rng';
 import type { World } from './world';
 
@@ -121,6 +122,8 @@ function siteOk(world: World, x: number, z: number, half: number): boolean {
   }
   const road = world.roadAt(x, z);
   if (road && road.d < COMPOUNDS.roadClear + half) return false;
+  // Never on an airfield's graded ground (the runway's own arming pads are judged by the airfield).
+  for (const a of world.airfieldsNear(x, z, 3000)) if (airfieldOutside(a, x, z) < AIRFIELD.blend + half + 150) return false;
   return true;
 }
 

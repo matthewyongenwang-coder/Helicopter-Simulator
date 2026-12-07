@@ -110,6 +110,8 @@ export class Minimap {
   compounds: { x: number; z: number; dead: boolean; hot: boolean }[] = [];
   /** Supply points to mark. */
   supplies: { x: number; z: number }[] = [];
+  /** Runways to draw (every airfield, whatever is being flown or driven). */
+  runways: { x: number; z: number; heading: number; length: number }[] = [];
   /** Other pilots in a multiplayer room: position, heading (rad, clockwise from north) and whether shot down. */
   pilots: { x: number; z: number; heading: number; dead: boolean; color?: string }[] = [];
   /** The battlefield's edge (half side, m), objectives and bases, on the multiplayer map. */
@@ -239,7 +241,25 @@ export class Minimap {
       c.restore();
     }
 
-    // Supply points: a green tile with a white cross.
+    // Runways: a pale bar along each.
+    c.lineCap = 'round';
+    for (const r of this.runways) {
+      const dx = Math.sin(r.heading) * r.length / 2, dz = -Math.cos(r.heading) * r.length / 2;
+      const ax = mx(r.x - dx), ay = my(r.z - dz), bx = mx(r.x + dx), by = my(r.z + dz);
+      if (Math.max(ax, bx) < -8 || Math.min(ax, bx) > S + 8 || Math.max(ay, by) < -8 || Math.min(ay, by) > S + 8) continue;
+      c.strokeStyle = 'rgba(0,0,0,0.7)';
+      c.lineWidth = 6;
+      c.beginPath();
+      c.moveTo(ax, ay);
+      c.lineTo(bx, by);
+      c.stroke();
+      c.strokeStyle = '#d8d6ce';
+      c.lineWidth = 3;
+      c.stroke();
+    }
+    c.lineCap = 'butt';
+
+    // Supply points for this vehicle: a green tile with a white cross.
     for (const k of this.supplies) {
       const px = mx(k.x), py = my(k.z);
       if (px < -8 || py < -8 || px > S + 8 || py > S + 8) continue;

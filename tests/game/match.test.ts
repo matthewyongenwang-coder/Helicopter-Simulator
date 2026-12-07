@@ -3,6 +3,7 @@ import { GROUND, JETS } from '../../src/data/vehicles';
 import { AIRCRAFT } from '../../src/data/aircraft';
 import { FlagState, Match, type MatchPlayer } from '../../src/game/match';
 import { Arena } from '../../src/world/arena';
+import { World } from '../../src/world/world';
 
 const arena = new Arena(0x1234567);
 const at = (id: number, team: 0 | 1, x: number, z: number, alive = true): MatchPlayer => ({ id, team, x, y: 30, z, agl: 2, alive });
@@ -74,6 +75,22 @@ describe('match', () => {
     b.unpack(a.pack());
     expect(b.state.scores).toEqual([12.5, 30]);
     expect(b.state.owners).toEqual([-1, 1, -1]);
+  });
+
+  it('each kind starts on its own supply point at the team base: pad, runway arming pad, motor pool', () => {
+    const world = new World(0x1234567, 'arena');
+    const m = new Match('tdm', world.arena!);
+    const sites = world.arenaSupplies();
+    for (const team of [0, 1] as const) {
+      for (const v of [GROUND.mbt, JETS.f16, AIRCRAFT.medium]) {
+        const kind = v === GROUND.mbt ? 'ground' : v === JETS.f16 ? 'jet' : 'heli';
+        for (let slot = 0; slot < 12; slot++) {
+          const s = m.spawnFor(team, v, slot);
+          const own = sites.filter((q) => q.team === team && q.serves === kind);
+          expect(own.some((q) => Math.hypot(q.x - s.x, q.z - s.z) < q.r)).toBe(true);
+        }
+      }
+    }
   });
 
   it('every team spawns only at its own base', () => {

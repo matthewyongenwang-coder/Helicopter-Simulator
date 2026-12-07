@@ -1,11 +1,11 @@
 import { FlightAudio } from './audio/audio';
-import { VEHICLES } from './data/vehicles';
+import { kindOf, VEHICLES } from './data/vehicles';
 import type { Action } from './data/controls';
 import type { QualityName } from './data/graphics';
 import { DAY_CYCLE, WEATHER } from './data/weather';
 import * as THREE from 'three';
 import { Owner } from './game/combat';
-import { Game, type SpawnLoad, type SpawnPoint } from './game/game';
+import { Game, type SpawnLoad } from './game/game';
 import { keyLabel, loadSettings, saveSettings } from './game/settings';
 import { CombatHud } from './ui/combatHud';
 import { Hud } from './ui/hud';
@@ -15,7 +15,6 @@ import { FireMap } from './ui/fireMap';
 import { Minimap } from './ui/minimap';
 import './ui/styles.css';
 import { randomSeed, seedFromString, seedToString } from './world/rng';
-import type { Helipad } from './world/structures';
 import { Multiplayer } from './game/multiplayer';
 import { NetClient } from './net/netClient';
 import { cleanName, cleanRoom, isLobbyInfo, ROOM_LIMIT, type LobbyInfo } from './net/protocol';
@@ -78,7 +77,6 @@ if (match && game.world.arena) {
   // Start again now the match exists: at this team's base, the way this vehicle starts there.
   game.deploy(game.aircraft, game.findSpawn());
 }
-const home: SpawnPoint = game.lastPad;
 const seedText = seedToString(seed);
 /** This match's room code. */
 const roomCode = match ? matchRoom(match.mode, seedText) : '';
@@ -118,8 +116,6 @@ function reload(seedStr: string, sameMatch = false): void {
   p.delete('autostart');
   location.search = p.toString();
 }
-
-const padPoint = (pad: Helipad): SpawnPoint => ({ x: pad.x, z: pad.z, y: pad.y, heading: pad.heading, name: pad.name });
 
 const loadOf = (id: string): SpawnLoad => {
   const d = VEHICLES[id];
@@ -290,19 +286,18 @@ menu = new Menu(menuRoot, {
   matchName: match ? `${GAME_MODES[match.mode].name} · ${roomCode}` : undefined,
   mainMenu,
   settings,
-  helipads: () => (game.world.arena ? game.helipads(game.findSpawn().x, game.findSpawn().z, 400) : game.helipads(home.x, home.z, 30000)),
-  preview: (id, pad) => {
+  starts: (kind) => game.starts(kind),
+  preview: (id, start) => {
     game.lastLoad = loadOf(id);
     // Behind the menu every vehicle sits in the hangar; only the choice matters here.
-    game.spawn(VEHICLES[id], pad ? padPoint(pad) : home, 0, 0, loadOf(id));
+    game.spawn(VEHICLES[id], start ?? game.findSpawn(kindOf(VEHICLES[id])), 0, 0, loadOf(id));
     game.setMode('menu');
   },
-  fly: (id, pad) => {
+  fly: (id, start) => {
     game.lastLoad = loadOf(id);
     // In a match the team decides the base: settle it before the first spawn.
     mp?.ensureTeam();
-    game.deploy(VEHICLES[id], pad ? padPoint(pad) : home, !pad);
-    if (!game.match) game.setSupplyHome(pad ? padPoint(pad) : home);
+    game.deploy(VEHICLES[id], start ?? game.findSpawn(kindOf(VEHICLES[id])));
     launch();
   },
   resume: () => startFlying(),
@@ -599,6 +594,7 @@ game.onFrame = (dt) => {
       keys: keyLabels(),
       supply: game.supply.status,
       supplyEvents: game.supplyEvents,
+      kind: game.kind,
     }, dt);
     {
       const bm = game.barrelMark;
@@ -634,6 +630,7 @@ game.onFrame = (dt) => {
       }
       hud.minimap.compounds = [...game.combat.compounds.values()].map((c) => ({ x: c.site.x, z: c.site.z, dead: c.destroyed, hot: c.engaged }));
       hud.minimap.supplies = game.supply.sites;
+      hud.minimap.runways = game.world.airfieldsNear(h.pos.x, h.pos.z, 40000);
       hud.minimap.pilots = mp ? [...mp.peers.values()].filter((p) => p.shown).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: game.match ? TEAM_COLORS[p.team] : undefined })) : [];
     }
     if (mp) {

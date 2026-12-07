@@ -3,11 +3,11 @@ import { isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLE
 import { LOADOUTS } from '../data/weapons';
 import { GRAPHICS, type QualityName } from '../data/graphics';
 import { WEATHER, WEATHER_ORDER } from '../data/weather';
+import type { StartPoint } from '../game/game';
 import type { Settings } from '../game/settings';
 import { renderThumbnails } from '../render/thumbnails';
 import { deriveAircraft } from '../sim/derive';
 import { seedToString } from '../world/rng';
-import type { Helipad } from '../world/structures';
 
 /** Tiny DOM builder: el('div', { class: 'x' }, child, 'text'). */
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -34,12 +34,12 @@ export interface MenuHost {
   /** Back to the title screen (leaves the match in multiplayer). */
   mainMenu(): void;
   settings: Settings;
-  /** Helipads near the start area, nearest first. */
-  helipads(): Helipad[];
-  /** Park the chosen aircraft at the chosen place so it shows behind the menu. */
-  preview(aircraft: string, pad: Helipad | null): void;
-  fly(aircraft: string, pad: Helipad | null): void;
-  /** Close the menu and carry on with the flight in progress. */
+  /** Where this kind of vehicle can start (helipads, runways, motor pools…), the default marked. */
+  starts(kind: VehicleKind): StartPoint[];
+  /** Park the chosen vehicle at the chosen place so it shows behind the menu. */
+  preview(vehicle: string, start: StartPoint | null): void;
+  fly(vehicle: string, start: StartPoint | null): void;
+  /** Close the menu and carry on with the run in progress. */
   resume(): void;
   /** Reload with a new seed; null picks a random one. */
   reseed(seed: string | null): void;
@@ -132,6 +132,13 @@ const groupOf = (kind: VehicleKind) => VEHICLE_GROUPS.find((g) => g.kind === kin
 const statMax = (kind: VehicleKind, i: number) => Math.max(...groupOf(kind).map((id) => statsOf(kind)[i].get(id)));
 const HEALTH_MAX = Math.max(...VEHICLE_ORDER.map(health));
 
+/** Per kind of vehicle: where it starts and where it is resupplied, for the details and the Deploy page. */
+const KIND_COPY: Record<VehicleKind, { start: string; supply: string; team: string }> = {
+  heli: { start: 'Helipad, or in the air', supply: 'Green-cross supply fields and the helipad you started from. Land and hold still.', team: 'Team helipad' },
+  jet: { start: 'Air base runway, or in the air', supply: 'The green arming pad at either end of any runway. Land and stop on it.', team: 'Team runway' },
+  ground: { start: 'Motor pool, or the nearest road', supply: 'Motor pools and roadside fuel points. Drive onto the apron and stop.', team: 'Team motor pool' },
+};
+
 // ---- Pages ---------------------------------------------------------------------------
 
 type PageId = 'deploy' | 'hangar' | 'online' | 'settings';
@@ -148,25 +155,28 @@ let PAGES = ALL_PAGES;
 export class Menu {
   isOpen = false;
   private aircraft: string;
-  private pad: Helipad | null = null;
-  private pads: Helipad[] = [];
+  private start: StartPoint | null = null;
+  private starts: StartPoint[] = [];
+  /** The kind of vehicle the start list was made for. */
+  private startsFor: VehicleKind | null = null;
+  private supplyNote = el('p', { class: 'supply-note' });
   private page: PageId = 'deploy';
   private navButtons = new Map<PageId, HTMLButtonElement>();
   private pageEls = new Map<PageId, HTMLElement>();
   private cards = el('div', { class: 'cards', role: 'listbox', 'aria-label': 'Vehicles' });
   private payloadNode: HTMLElement | null = null;
-  private details = el('aside', { class: 'details', 'aria-live': 'polite', 'aria-label': 'Aircraft details' });
-  /** Aircraft whose details are on show (the last one pointed at). */
+  private details = el('aside', { class: 'details', 'aria-live': 'polite', 'aria-label': 'Vehicle details' });
+  /** Vehicle whose details are on show (the last one pointed at). */
   private shown: string | null = null;
-  private chosen = el('button', { class: 'chosen', 'aria-label': 'Change aircraft', onclick: () => this.setPage('hangar') });
+  private chosen = el('button', { class: 'chosen', 'aria-label': 'Change vehicle', onclick: () => this.setPage('hangar') });
   private listPads = el('div', { class: 'rows', role: 'listbox', 'aria-label': 'Start location' });
   private summary = el('div', { class: 'summary' });
   private thumbs: Record<string, string> = {};
   private thumbsQueued = false;
   private payloadVal: (() => void) | null = null;
-  private flyBtn = el('button', { class: 'btn primary wide fly', onclick: () => this.host.fly(this.aircraft, this.pad) }, 'Fly');
-  private resumeBtn = el('button', { class: 'btn wide', onclick: () => this.host.resume() }, 'Resume flight');
-  /** A flight is in progress behind the menu; picking anything else replaces it. */
+  private flyBtn = el('button', { class: 'btn primary wide fly', onclick: () => this.host.fly(this.aircraft, this.start) }, 'Deploy');
+  private resumeBtn = el('button', { class: 'btn wide', onclick: () => this.host.resume() }, 'Resume');
+  /** A run is in progress behind the menu; picking anything else replaces it. */
   private resumable = false;
   private netStatus = el('p', { class: 'net-status', 'aria-live': 'polite' });
   private inviteBtn = el('button', { class: 'btn', onclick: () => this.host.copyInvite() }, 'Copy invite link');
@@ -266,7 +276,7 @@ export class Menu {
     this.payloadNode = payload.node;
     return el('div', { class: 'deploy' },
       el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Vehicle'), this.chosen),
-      el('div', { class: 'panel grow' }, el('div', { class: 'panel-title' }, 'Start location'), this.listPads),
+      el('div', { class: 'panel grow' }, el('div', { class: 'panel-title' }, 'Start location'), this.listPads, this.supplyNote),
       el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Load'), fuel.node, payload.node),
     );
   }
@@ -422,17 +432,15 @@ export class Menu {
     return Math.max(0, Math.round((room * fraction) / 10) * 10);
   }
 
-  /** Open the menu. With `resumable`, the flight in progress stays until something else is picked. */
+  /** Open the menu. With `resumable`, the run in progress stays until something else is picked. */
   open(resumable = false): void {
     this.isOpen = true;
-    this.pads = this.host.helipads().slice(0, 14);
-    if (!this.pad || !this.pads.includes(this.pad)) this.pad = this.pads.find((p) => p.kind === 'ground' && p.rank === 3) ?? this.pads[0] ?? null;
-    this.renderPads();
+    this.loadStarts();
     this.renderSummary();
     this.setPage('deploy');
     this.root.classList.add('open');
     this.setResumable(resumable);
-    if (!resumable) this.host.preview(this.aircraft, this.pad);
+    if (!resumable) this.host.preview(this.aircraft, this.start);
     (resumable ? this.resumeBtn : this.flyBtn).focus({ preventScroll: true });
     this.queueThumbs();
   }
@@ -467,8 +475,7 @@ export class Menu {
     this.resumeBtn.style.display = r ? '' : 'none';
     this.resumeBtn.className = r ? 'btn primary wide' : 'btn wide';
     this.flyBtn.className = r ? 'btn wide fly' : 'btn primary wide fly';
-    const ground = isGround(VEHICLES[this.aircraft]);
-    this.flyBtn.textContent = r ? (ground ? 'New start' : 'New flight') : ground ? 'Deploy' : 'Fly';
+    this.flyBtn.textContent = r ? 'Redeploy' : 'Deploy';
   }
 
   /** Jump to a page (the title screen's Settings opens the menu here). */
@@ -479,7 +486,7 @@ export class Menu {
   /** Show the current choice behind the menu (this ends any flight in progress). */
   private showPreview(): void {
     if (this.resumable) this.setResumable(false);
-    this.host.preview(this.aircraft, this.pad);
+    this.host.preview(this.aircraft, this.start);
   }
 
   close(): void {
@@ -493,6 +500,8 @@ export class Menu {
     this.aircraft = aircraft;
     this.host.settings.aircraft = aircraft;
     this.host.saveSettings();
+    // Another kind of vehicle starts somewhere else: a helicopter on a pad, a jet on a runway…
+    if (kindOf(VEHICLES[aircraft]) !== this.startsFor) this.loadStarts();
     for (const c of this.cards.children) c.setAttribute('aria-selected', String((c as HTMLElement).dataset.id === aircraft));
     this.renderChosen();
     this.renderSummary();
@@ -553,7 +562,6 @@ export class Menu {
           ['Thrust', `${fmt(d.engine.dryKN)} kN, ${fmt(d.engine.abKN)} kN reheat`],
           ['Wing', `${fmt(d.wing.area, 1)} m², ${fmt(d.wing.span, 1)} m span`],
           ['Limits', `${d.handling.gLimit} g, ${d.wing.aoaLimit}° alpha${d.handling.vectoring ? ', thrust vectoring' : ''}`],
-          ['Start', 'In the air (singleplayer), runway (multiplayer)'],
         ]
         : isGround(d)
           ? [
@@ -586,7 +594,7 @@ export class Menu {
           bar('Health', hp / HEALTH_MAX, `${hp} HP`),
           ...statsOf(kind).map((s, i) => bar(s.label, s.get(id) / statMax(kind, i), s.show(s.get(id)))),
         ),
-        el('dl', { class: 'facts' }, ...facts.flatMap(([k, v]) => [el('dt', {}, k), el('dd', { class: 'num' }, v)])),
+        el('dl', { class: 'facts' }, ...[...facts, ['Starts', KIND_COPY[kind].start] as [string, string]].flatMap(([k, v]) => [el('dt', {}, k), el('dd', { class: 'num' }, v)])),
       ),
       el('div', { class: 'det-foot' },
         selected
@@ -619,9 +627,20 @@ export class Menu {
       el('span', { class: 'summary-name' }, d.name),
       el('span', { class: 'summary-pad' }, this.host.session === 'multi'
         // A match starts every vehicle at the team's base.
-        ? isJet(d) ? 'Team runway' : isGround(d) ? 'Team vehicle park' : 'Team helipad'
-        : isJet(d) ? 'Air start, 700 m' : isGround(d) ? `Road near ${this.pad?.name ?? 'the start'}` : this.pad ? this.pad.name : 'Free flight'),
+        ? KIND_COPY[kindOf(d)].team
+        : this.start?.name ?? 'No start found'),
     );
+  }
+
+  /** The start list for the chosen vehicle's kind, keeping the choice if it is still offered. */
+  private loadStarts(): void {
+    const kind = kindOf(VEHICLES[this.aircraft]);
+    const keep = this.startsFor === kind ? this.start : null;
+    this.startsFor = kind;
+    this.starts = this.host.starts(kind).slice(0, 15);
+    this.start = (keep && this.starts.find((s) => s.name === keep.name && s.x === keep.x && s.z === keep.z)) ?? this.starts.find((s) => s.preferred) ?? this.starts[0] ?? null;
+    this.supplyNote.textContent = `Resupply: ${KIND_COPY[kind].supply}`;
+    this.renderPads();
   }
 
   /** The start list again, after the team (and so the base) changed. */
@@ -632,9 +651,8 @@ export class Menu {
     const active = document.activeElement;
     const hadFocus = !!active && this.listPads.contains(active);
     const focusedName = hadFocus ? active.querySelector('.name')?.textContent ?? null : null;
-    this.pads = this.host.helipads().slice(0, 14);
-    this.pad = this.pads.find((p) => p.kind === 'ground' && p.rank === 3) ?? this.pads[0] ?? null;
-    this.renderPads();
+    this.startsFor = null;
+    this.loadStarts();
     this.renderSummary();
     this.lastTeams = '';
     this.renderTeams();
@@ -646,23 +664,16 @@ export class Menu {
   }
 
   private renderPads(): void {
-    const row = (pad: Helipad | null, name: string, meta: string) =>
+    this.listPads.replaceChildren(...this.starts.map((p) =>
       el('button', {
-        class: 'row', role: 'option', 'aria-selected': String(pad === this.pad),
+        class: 'row', role: 'option', 'aria-selected': String(p === this.start),
         onclick: () => {
-          this.pad = pad;
+          this.start = p;
           this.renderPads();
           this.renderSummary();
           this.showPreview();
         },
-      }, el('span', { class: 'name' }, name), el('span', { class: 'meta num' }, meta));
-    const first = this.pads[0];
-    this.listPads.replaceChildren(
-      ...this.pads.map((p) => {
-        const km = first ? Math.hypot(p.x - first.x, p.z - first.z) / 1000 : 0;
-        return row(p, p.name, p.kind === 'roof' ? `Roof · ${fmt(km, 1)} km` : `${fmt(km, 1)} km`);
-      }),
-      row(null, 'Free flight', 'Airborne, 300 m'),
-    );
+      }, el('span', { class: 'name' }, p.name), el('span', { class: 'meta num' }, p.meta)),
+    ));
   }
 }
