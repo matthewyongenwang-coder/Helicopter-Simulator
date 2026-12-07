@@ -1095,6 +1095,33 @@ export function buildGroundModel(d: GroundData): VehicleModel {
         }
         kit.cyl(gun, dark, 0.06, 0.06, 2.5, 0, 0, 0.4, 'x', 10);
         muzzleZ = -t.barrel + 0.2;
+      } else if (d.class === 'mlrs') {
+        // Rocket artillery: a low turntable at the back, lift arms, and a six-cell pod that
+        // swings round and up to fire. Stowed, the pod lies flat along the truck over the cab.
+        kit.cyl(turret, dark, 0.85, 0.95, 0.3, 0, 0.05, 0, 'y', 24);
+        kit.box(turret, bodyDark, 1.9, 0.25, 1.4, 0, 0.25, 0.2);
+        for (const sx of [-1, 1]) {
+          kit.box(turret, steel, 0.12, 0.5, 0.5, sx * 0.62, 0.55, 0.05);
+          kit.rod(turret, bare, 0.06, [sx * 0.5, 0.25, -0.6], [sx * 0.5, 0.5, -1.4]);
+        }
+        const pl = t.barrel, pw = 1.08, ph = 0.98;
+        // The pod: a box with stiffening bands, lifting eyes, and the cells' frangible caps at the mouth.
+        kit.box(gun, body, pw, ph, pl, 0, 0, -pl / 2 + 0.35);
+        for (let k = 0; k < 4; k++) kit.box(gun, bodyDark, pw + 0.04, ph + 0.04, 0.08, 0, 0, 0.2 - k * (pl - 0.4) / 3);
+        for (const sx of [-1, 1]) {
+          kit.geo(gun, steel, new THREE.TorusGeometry(0.07, 0.02, 6, 10), sx * 0.35, ph / 2 + 0.06, -0.3, 0, Math.PI / 2);
+          kit.geo(gun, steel, new THREE.TorusGeometry(0.07, 0.02, 6, 10), sx * 0.35, ph / 2 + 0.06, -pl + 0.6, 0, Math.PI / 2);
+          kit.box(gun, dark, 0.04, ph * 0.6, pl * 0.5, sx * (pw / 2 + 0.02), 0, -pl / 2);
+        }
+        const mouth = -pl + 0.35;
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
+          const cx = (i - 1) * 0.32, cy = (j - 0.5) * 0.4;
+          kit.cyl(gun, dark, 0.13, 0.13, 0.03, cx, cy, mouth - 0.01, 'z', 14);
+          kit.cyl(gun, steel, 0.145, 0.145, 0.015, cx, cy, mouth - 0.005, 'z', 14);
+        }
+        // Lift rams from the turntable to the underside of the pod.
+        for (const sx of [-1, 1]) kit.cyl(gun, bare, 0.05, 0.05, 1.2, sx * 0.4, -ph / 2 - 0.1, -0.9, 'z', 8, 0.25);
+        muzzleZ = mouth;
       } else {
         // SAM: base with an equipment cabinet, a phased-array panel that sweeps, two four-cell launchers.
         kit.cyl(turret, dark, 0.75, 0.85, 0.5, 0, 0.2, 0, 'y', 20);

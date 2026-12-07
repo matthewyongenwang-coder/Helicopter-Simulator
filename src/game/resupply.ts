@@ -155,7 +155,7 @@ export class Resupply {
       Math.max(0, 1 - heli.health),
       fuel > 0.01 ? fuel / cap : 0,
       gunMax ? (gunMax - combat.gunAmmo) / gunMax : 0,
-      railMax ? (railMax - combat.missilesLeft) / railMax : 0,
+      railMax ? (railMax - combat.missilesLeft) / railMax : 0 + (L.artillery ? (L.artillery.rocket.count - combat.rocketsLeft + L.artillery.heavy.count - combat.heavyLeft) / (L.artillery.rocket.count + L.artillery.heavy.count) : 0),
       L.flares ? (L.flares - combat.flaresLeft) / L.flares : 0,
     ];
   }

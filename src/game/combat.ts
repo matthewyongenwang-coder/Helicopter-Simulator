@@ -1,4 +1,4 @@
-import { COMPOUNDS, ENEMY, FLARES, LOADOUTS, PVP, SEEKER, type EnemyGun, type Loadout } from '../data/weapons';
+import { COMPOUNDS, ENEMY, FLARES, LOADOUTS, PVP, SEEKER, type ArtilleryRound, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
@@ -54,6 +54,8 @@ export interface CombatInput {
   switchAmmo?: boolean;
   /** A ground vehicle's gun: the muzzle and the way the barrel points (world). */
   barrel?: { x: number; y: number; z: number; dx: number; dy: number; dz: number } | null;
+  /** Artillery: the launcher is laid on the target's bearing and raised, so a round may leave. */
+  artyLaid?: boolean;
 }
 
 /** Another pilot's aircraft as this game sees it (where it is drawn), for aiming and hits. */
@@ -225,6 +227,12 @@ export interface Missile {
   id?: number;
   /** Another pilot's missile (see RemoteTrack). */
   remote?: RemoteTrack;
+  /** Artillery: the round it is (otherwise the loadout's missile), flown high toward a map point. */
+  spec?: MissileSpec;
+  loft?: number;
+  arty?: boolean;
+  /** Top speed for this flight (short artillery shots fly slower, so they can bend into the arc). */
+  vmax?: number;
 }
 
 /** A missile coming for this aircraft: a SAM, or another pilot's missile locked on to it. */
@@ -256,6 +264,8 @@ export interface Flare {
 export type CombatEvent =
   | { type: 'gunFire'; x: number; y: number; z: number }
   | { type: 'cannonFire'; x: number; y: number; z: number; dx: number; dy: number; dz: number; remote?: boolean }
+  | { type: 'artyLaunch'; x: number; y: number; z: number; heavy: boolean }
+  | { type: 'artyImpact'; x: number; y: number; z: number; heavy: boolean }
   | { type: 'bombRelease'; x: number; y: number; z: number }
   | { type: 'enemyFire'; x: number; y: number; z: number; kind: Owner; dist: number; remote?: boolean }
   // `cal`: the round's damage, which sizes the dent it leaves in the ground. `wall`: it struck a
@@ -327,6 +337,16 @@ export class Combat {
   loadout: Loadout = LOADOUTS.medium;
   gunAmmo = 0;
   missilesLeft = 0;
+  /** Artillery: rounds left, the point picked on the map, rounds still to leave in this fire mission, and splashes to show. */
+  rocketsLeft = 0;
+  heavyLeft = 0;
+  artyTarget: { x: number; z: number } | null = null;
+  artyQueue: { kind: 'rocket' | 'heavy'; n: number; x: number; z: number } | null = null;
+  private artyTimer = 0;
+  /** The launcher is laid but a building or high ground sits in the first part of the climb. */
+  artyMasked = false;
+  /** Recent impacts (combat time), for the fire map. */
+  readonly artySplashes: { x: number; z: number; t: number; heavy: boolean }[] = [];
   flaresLeft = 0;
   /** Main gun: rounds left of each shell type, the one loaded, and seconds until it is ready. */
   shellsLeft: number[] = [];
@@ -402,6 +422,13 @@ export class Combat {
     this.reloading = 0;
     this.bombsLeft = this.loadout.bombs?.count ?? 0;
     this.missilesLeft = this.loadout.missile?.rails.length ?? 0;
+    this.rocketsLeft = this.loadout.artillery?.rocket.count ?? 0;
+    this.heavyLeft = this.loadout.artillery?.heavy.count ?? 0;
+    this.artyTarget = null;
+    this.artyQueue = null;
+    this.artyTimer = 0;
+    this.artyMasked = false;
+    this.artySplashes.length = 0;
     this.flaresLeft = this.loadout.flares;
     this.bullets.length = 0;
     this.missiles.length = 0;
@@ -433,7 +460,8 @@ export class Combat {
   get fullyArmed(): boolean {
     const L = this.loadout;
     return this.gunAmmo >= (L.gun?.ammo ?? 0) && this.missilesLeft >= (L.missile?.rails.length ?? 0) && this.flaresLeft >= L.flares &&
-      this.bombsLeft >= (L.bombs?.count ?? 0) && (L.cannon?.shells ?? []).every((q, i) => this.shellsLeft[i] >= q.ammo);
+      this.bombsLeft >= (L.bombs?.count ?? 0) && (L.cannon?.shells ?? []).every((q, i) => this.shellsLeft[i] >= q.ammo) &&
+      this.rocketsLeft >= (L.artillery?.rocket.count ?? 0) && this.heavyLeft >= (L.artillery?.heavy.count ?? 0);
   }
 
   /**
@@ -458,12 +486,17 @@ export class Combat {
     const shells = L.cannon?.shells ?? [];
     const short = shells.findIndex((q, i) => this.shellsLeft[i] < q.ammo);
     const bombShort = this.bombsLeft < (L.bombs?.count ?? 0);
-    if (short >= 0 || bombShort) {
+    // A rocket pod is swapped round by round here; the heavy missile goes in last.
+    const rocketShort = this.rocketsLeft < (L.artillery?.rocket.count ?? 0);
+    const heavyShort = this.heavyLeft < (L.artillery?.heavy.count ?? 0);
+    if (short >= 0 || bombShort || rocketShort || heavyShort) {
       this.shellAcc += dt;
-      if (this.shellAcc >= missileEvery * (short >= 0 ? 0.12 : 1)) {
+      if (this.shellAcc >= missileEvery * (short >= 0 ? 0.12 : rocketShort ? 2 : heavyShort ? 4 : 1)) {
         this.shellAcc = 0;
         if (short >= 0) this.shellsLeft[short]++;
-        else this.bombsLeft++;
+        else if (bombShort) this.bombsLeft++;
+        else if (rocketShort) this.rocketsLeft++;
+        else this.heavyLeft++;
       }
     }
     const rails = L.missile?.rails.length ?? 0;
@@ -1015,6 +1048,8 @@ export class Combat {
       else this.dropBomb(p);
     }
 
+    if (L.artillery) this.updateArtillery(dt, p, input, L.artillery.rocket, L.artillery.heavy);
+
     this.missileTimer -= dt;
     if ((input.missile || input.missileHeld) && p.alive) {
       // Only a fresh press reports an empty rack, so holding the button does not drone.
@@ -1043,6 +1078,111 @@ export class Combat {
       this.flareTimer -= dt;
       if (this.flareTimer <= 0) this.releaseFlares(p);
     }
+  }
+
+  // ---- Artillery ----------------------------------------------------------------------
+
+  /** Ground distance from the vehicle to a map point, and whether a round of this kind can reach it. */
+  artyCheck(kind: 'rocket' | 'heavy', x: number, z: number): { dist: number; ok: boolean; why: string } {
+    const A = this.loadout.artillery, p = this.lastP;
+    if (!A || !p) return { dist: 0, ok: false, why: 'No launcher' };
+    const r = A[kind];
+    const dist = Math.hypot(x - p.x, z - p.z);
+    if (dist < r.minRange) return { dist, ok: false, why: `Too close: ${(r.minRange / 1000).toFixed(1)} km minimum` };
+    if (dist > r.maxRange) return { dist, ok: false, why: `Out of range: ${(r.maxRange / 1000).toFixed(1)} km maximum` };
+    if ((kind === 'rocket' ? this.rocketsLeft : this.heavyLeft) <= 0) return { dist, ok: false, why: 'None left: resupply' };
+    return { dist, ok: true, why: 'In range' };
+  }
+
+  /** Seconds a round takes to get there (roughly: climb, cruise and dive). */
+  artyFlightTime(kind: 'rocket' | 'heavy', dist: number): number {
+    const r = this.loadout.artillery?.[kind];
+    return r ? 4 + (dist * (1 + r.loft * 0.6)) / (r.speed * 0.85) : 0;
+  }
+
+  /** Pick the point on the map the next fire mission goes to. */
+  setArtyTarget(x: number, z: number): void {
+    this.artyTarget = { x, z };
+  }
+
+  /** Start a fire mission on the picked point: `n` rockets, or the heavy missile. False if it cannot go. */
+  fireArty(kind: 'rocket' | 'heavy', n = 1): boolean {
+    const t = this.artyTarget;
+    if (!t || this.artyQueue) return false;
+    if (!this.artyCheck(kind, t.x, t.z).ok) {
+      this.events.push({ type: 'empty', weapon: 'missile' });
+      return false;
+    }
+    const left = kind === 'rocket' ? this.rocketsLeft : this.heavyLeft;
+    this.artyQueue = { kind, n: Math.max(1, Math.min(n, left)), x: t.x, z: t.z };
+    return true;
+  }
+
+  /** Stop a fire mission that has not finished leaving the launcher. */
+  cancelArty(): void {
+    this.artyQueue = null;
+  }
+
+  /** The bearing and elevation the launcher must be laid on for the current mission or the picked point (null: none). */
+  get artyAim(): { x: number; z: number; heavy: boolean } | null {
+    const q = this.artyQueue;
+    if (q) return { x: q.x, z: q.z, heavy: q.kind === 'heavy' };
+    return this.artyTarget ? { ...this.artyTarget, heavy: false } : null;
+  }
+
+  /**
+   * Whether the first stretch of the climb is clear of buildings and ground. Checked along the
+   * bearing the pod points, at a little under the angle the round actually climbs (it bends
+   * from the pod's elevation onto its arc), out to `L` metres.
+   */
+  private launchClear(b: { x: number; y: number; z: number; dx: number; dy: number; dz: number }, loft: number): boolean {
+    const L = 600;
+    const hl = Math.hypot(b.dx, b.dz) || 1;
+    const e = Math.atan(loft * 0.8), ce = Math.cos(e), se = Math.sin(e);
+    const dx = (b.dx / hl) * ce, dy = se, dz = (b.dz / hl) * ce;
+    if (this.solids && this.solids.test(b.x, b.y, b.z, b.x + dx * L, b.y + dy * L, b.z + dz * L, this.solidHit)) return false;
+    for (let k = 1; k <= 12; k++) {
+      const t = (k / 12) * L;
+      if (b.y + dy * t < this.surface(b.x + dx * t, b.z + dz * t) + 2) return false;
+    }
+    return true;
+  }
+
+  private updateArtillery(dt: number, p: PlayerState, input: CombatInput, rocket: ArtilleryRound, heavy: ArtilleryRound): void {
+    this.artyTimer -= dt;
+    const aim = this.artyAim;
+    this.artyMasked = !!input.artyLaid && !!input.barrel && !!aim && !this.launchClear(input.barrel, (aim.heavy ? heavy : rocket).loft);
+    const q = this.artyQueue;
+    if (!q || !p.alive) return;
+    if (!input.artyLaid || this.artyMasked || this.artyTimer > 0 || !input.barrel) return;
+    const r = q.kind === 'rocket' ? rocket : heavy;
+    if ((q.kind === 'rocket' ? this.rocketsLeft : this.heavyLeft) <= 0) {
+      this.artyQueue = null;
+      return;
+    }
+    if (q.kind === 'rocket') this.rocketsLeft--;
+    else this.heavyLeft--;
+    q.n--;
+    this.artyTimer = r.reload;
+    // Each round has its own scatter about the aim point.
+    const tx = q.x + this.gauss() * r.spread, tz = q.z + this.gauss() * r.spread;
+    const ty = this.surface(tx, tz);
+    const b = input.barrel;
+    const fired = (q.kind === 'rocket' ? rocket.count - this.rocketsLeft : 1) - 1;
+    const cell = r.rails[Math.max(0, fired) % r.rails.length];
+    // From its cell at the mouth of the pod, along the pod.
+    const sx = -b.dz, sz = b.dx, sl = Math.hypot(sx, sz) || 1;
+    const x = b.x + (sx / sl) * cell[0], y = b.y + cell[1], z = b.z + (sz / sl) * cell[0];
+    this.missiles.push({
+      enemy: false, x, y, z, dx: b.dx, dy: b.dy, dz: b.dz, speed: 60,
+      vx: p.vx + b.dx * 60, vy: p.vy + b.dy * 60, vz: p.vz + b.dz * 60,
+      age: 0, delay: 0, target: { kind: 'point', x: tx, y: ty, z: tz, part: null }, minDist: Infinity, alive: true, source: null,
+      id: this.nextMissileId++, spec: r, loft: r.loft, arty: true,
+      vmax: Math.min(r.speed, 220 + Math.hypot(tx - x, tz - z) * 0.07),
+    });
+    this.events.push({ type: 'missileLaunch', enemy: false, x, y, z });
+    this.events.push({ type: 'artyLaunch', x, y, z, heavy: q.kind === 'heavy' });
+    if (q.n <= 0) this.artyQueue = null;
   }
 
   private fireGun(p: PlayerState): void {
@@ -1480,12 +1620,11 @@ export class Combat {
 
   /** What one of this aircraft's missiles does to another pilot (the target's game scales it for armour and warhead). */
   private missileHit(m: Missile): number {
-    void m;
-    return PVP.missileDamage * (this.loadout.missile?.pvpScale ?? 1);
+    return PVP.missileDamage * ((m.spec ?? this.loadout.missile)?.pvpScale ?? 1);
   }
 
   private hitPilot(q: PilotTarget, amount: number, crit: number, missile: boolean, m?: Missile): void {
-    const pen = m ? this.loadout.missile?.pen ?? 100 : undefined;
+    const pen = m ? (m.spec ?? this.loadout.missile)?.pen ?? 100 : undefined;
     this.pvpHits.push({ id: q.id, amount, crit, missile, pen, fx: m ? m.x - m.dx * 20 : undefined, fy: m ? m.y - m.dy * 20 : undefined, fz: m ? m.z - m.dz * 20 : undefined });
     this.events.push({ type: 'hitConfirm', kill: false });
   }
@@ -1697,7 +1836,7 @@ export class Combat {
   }
 
   private stepMissile(m: Missile, dt: number, p: PlayerState): void {
-    const spec = m.enemy ? ENEMY.sam : (this.loadout.missile ?? LOADOUTS.attack.missile!);
+    const spec = m.enemy ? ENEMY.sam : (m.spec ?? this.loadout.missile ?? LOADOUTS.attack.missile!);
     const ax = m.x, ay = m.y, az = m.z;
     m.age += dt;
     if (m.prey) this.seekPrey(m, p);
@@ -1716,7 +1855,7 @@ export class Combat {
       m.speed = Math.max(0, m.vx * m.dx + m.vy * m.dy + m.vz * m.dz);
     } else {
       const burning = m.age < m.delay + spec.burn;
-      m.speed = burning ? Math.min(spec.speed, m.speed + spec.accel * dt) : Math.max(60, m.speed - 18 * dt);
+      m.speed = burning ? Math.min(m.vmax ?? spec.speed, m.speed + spec.accel * dt) : Math.max(60, m.speed - 18 * dt);
       // Where to go: a lead point on the target.
       let tx = 0, ty = 0, tz = 0, tvx = 0, tvy = 0, tvz = 0, tax = 0, tay = 0, taz = 0, has = true;
       const t = m.target;
@@ -1729,6 +1868,9 @@ export class Combat {
         tx = f.x; ty = f.y; tz = f.z; tvx = f.vx; tvy = f.vy; tvz = f.vz;
       } else if (t.kind === 'point') {
         tx = t.x; ty = t.y; tz = t.z;
+        // Artillery climbs first: aim above the target by a share of the ground still to cover,
+        // so the round arcs up, over everything in between, and comes down steeply.
+        if (m.loft) ty += Math.hypot(tx - m.x, tz - m.z) * m.loft;
       } else if (t.kind === 'pilot') {
         const q = this.pilots.find((o) => o.id === t.id && o.alive);
         if (q) {
@@ -1874,10 +2016,27 @@ export class Combat {
 
   private detonate(m: Missile, size: number, byPlayer: boolean): void {
     m.alive = false;
-    this.events.push({ type: 'explosion', x: m.x, y: m.y, z: m.z, size });
+    const heavy = !!m.arty && (m.spec?.damage ?? 0) > 4000;
+    this.events.push({ type: 'explosion', x: m.x, y: m.y, z: m.z, size: m.arty ? (heavy ? 4 : 2.2) : size });
+    if (m.arty) {
+      this.events.push({ type: 'artyImpact', x: m.x, y: m.y, z: m.z, heavy });
+      this.artySplashes.push({ x: m.x, z: m.z, t: this.time, heavy });
+      if (this.artySplashes.length > 24) this.artySplashes.shift();
+    }
     if (byPlayer) {
-      const spec = this.loadout.missile ?? LOADOUTS.attack.missile!;
+      const spec = m.spec ?? this.loadout.missile ?? LOADOUTS.attack.missile!;
       this.blast(m.x, m.y, m.z, spec.damage, spec.radius, true);
+      if (m.arty) {
+        // Everyone inside the burst is caught by it (from above: the roof takes it).
+        for (const q of this.pilots) {
+          if (!q.alive) continue;
+          const d = Math.hypot(q.x - m.x, q.y - m.y, q.z - m.z);
+          if (d >= spec.radius || this.occluded(m.x, m.y + 2, m.z, q.x, q.y, q.z)) continue;
+          const k = 1 - d / spec.radius;
+          this.pvpHits.push({ id: q.id, amount: PVP.missileDamage * (spec.pvpScale ?? 1) * k, crit: PVP.missileCrit * k, missile: true, pen: (spec.pen ?? 100) * (0.4 + 0.6 * k), fx: q.x + (q.x - m.x) * 0.01, fy: q.y + 5, fz: q.z + (q.z - m.z) * 0.01 });
+          this.events.push({ type: 'hitConfirm', kill: false });
+        }
+      }
     }
   }
 

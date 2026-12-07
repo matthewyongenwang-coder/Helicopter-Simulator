@@ -11,6 +11,8 @@ import { CombatHud } from './ui/combatHud';
 import { Hud } from './ui/hud';
 import { el, Menu } from './ui/menu';
 import { ControlsOverlay, SettingsOverlay } from './ui/overlays';
+import { FireMap } from './ui/fireMap';
+import { Minimap } from './ui/minimap';
 import './ui/styles.css';
 import { randomSeed, seedFromString, seedToString } from './world/rng';
 import type { Helipad } from './world/structures';
@@ -464,8 +466,8 @@ function vehicleInstruments() {
     return {
       throttle: b.throttle, turretYaw: b.turretYaw,
       reload: C ? c.reloading / C.reload : 0,
-      shell: C ? C.shells[c.shell].name : c.loadout.gun?.name,
-      shellsLeft: C ? `${c.shellsLeft[c.shell]} left` : c.loadout.gun ? `${c.gunAmmo}` : `${c.missilesLeft} msl`,
+      shell: C ? C.shells[c.shell].name : c.loadout.artillery ? 'Rockets' : c.loadout.gun?.name,
+      shellsLeft: C ? `${c.shellsLeft[c.shell]} left` : c.loadout.artillery ? `${c.rocketsLeft} + ${c.heavyLeft}` : c.loadout.gun ? `${c.gunAmmo}` : `${c.missilesLeft} msl`,
     };
   }
   return undefined;
@@ -503,21 +505,52 @@ settingsSheet = new SettingsOverlay(overlays, {
   onOpenChange: () => game.sim.actions.releaseAll(),
 });
 
+/** Rocket artillery: the whole map, to pick targets and call fire missions. */
+const fireMap = new FireMap(overlays, {
+  map: new Minimap(game.world, game.pool, (x, z, r) => game.helipads(x, z, r), 600),
+  combat: game.combat,
+  self: () => ({ x: game.sim.body.pos.x, z: game.sim.body.pos.z, heading: game.sim.body.att.heading }),
+  laid: () => game.artyLaid,
+  bounds: game.world.arena ? game.world.arena.half : 0,
+  markers: (m) => {
+    m.compounds = hud.minimap.compounds;
+    m.supplies = hud.minimap.supplies;
+    m.pilots = hud.minimap.pilots;
+    m.objectives = hud.minimap.objectives;
+  },
+  onOpenChange: (open) => {
+    if (open) releaseMouse();
+    else if (game.mode === 'fly') captureMouse();
+    game.gunHeld = game.missileHeld = false;
+  },
+});
+const hasArtillery = () => !!game.combat.loadout.artillery;
+// The fire buttons open the map; with it open they fire (rockets, or the heavy missile).
+game.onArtyMap = (kind) => (fireMap.isOpen ? fireMap.fire(kind) : fireMap.open());
+
 game.onAction = (a) => {
   if (a === 'pause') {
     if (controls.isOpen) controls.close();
+    else if (fireMap.isOpen) fireMap.close();
     else if (settingsSheet.isOpen) settingsSheet.close();
     else if (title.isOpen) return;
     else if (menu.isOpen) {
       if (game.flightTime > 0 && !game.sim.body.destroyed) startFlying();
     } else openMenu();
   } else if (a === 'toggleControls') controls.toggle();
-  else if (a === 'toggleMap') hud.minimap.cycleZoom();
+  else if (a === 'toggleMap') {
+    if (hasArtillery() && game.mode === 'fly') fireMap.toggle();
+    else hud.minimap.cycleZoom();
+  }
   else if (a === 'freeLook') game.rig.recenter();
 };
 
 game.onFrame = (dt) => {
   loading.classList.toggle('on', !game.ready);
+  if (fireMap.isOpen) {
+    if (game.mode !== 'fly' || !hasArtillery() || game.sim.body.destroyed) fireMap.close();
+    else fireMap.render();
+  }
   game.rig.looking = mouseLooking() || dragging;
   const h = game.sim.body, t = h.tel, W = game.weather;
   // Free the cursor for the crash banner's buttons.
@@ -654,7 +687,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 const mouseCaptured = () => document.pointerLockElement === canvas;
 /** The view follows the mouse without a button: captured, or hovering the view where capture is refused. */
-const mouseLooking = () => mouseCaptured() || (lockRefused && hovering && game.mode === 'fly' && !controls.isOpen && !game.sim.body.destroyed);
+const mouseLooking = () => mouseCaptured() || (lockRefused && hovering && game.mode === 'fly' && !controls.isOpen && !fireMap.isOpen && !game.sim.body.destroyed);
 let hovering = false;
 canvas.addEventListener('pointerleave', () => (hovering = false));
 function captureMouse(): void {
@@ -677,7 +710,7 @@ canvas.addEventListener('pointerdown', (e) => {
     skipLaunch();
     return;
   }
-  if (controls.isOpen) return;
+  if (controls.isOpen || fireMap.isOpen) return;
   // Once the view follows the mouse, the buttons are the triggers: left gun, right missile.
   if (mouseLooking() && game.mode === 'fly' && !game.paused) {
     if (e.button === 0) game.gunHeld = true;

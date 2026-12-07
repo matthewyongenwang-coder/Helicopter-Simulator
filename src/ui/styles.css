@@ -2607,3 +2607,133 @@ kbd {
   font-size: 0.875rem;
   min-width: 9.5rem;
 }
+
+/* ---- Fire map (rocket artillery) ---- */
+
+.fm-scrim {
+  --m-gold: #f2c14e;
+  --m-ink: #1f1604;
+  --m-dim: rgba(246, 240, 228, 0.64);
+  --m-line-hi: rgba(255, 236, 200, 0.22);
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  background: rgba(4, 6, 9, 0.62);
+  pointer-events: auto;
+  z-index: 5;
+}
+.fm-scrim.open {
+  display: flex;
+  animation: fade-in 180ms ease-out both;
+}
+.fm-map {
+  position: relative;
+  flex: none;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.fm-map canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.fm-map .minimap {
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+.fm-overlay {
+  cursor: crosshair;
+  touch-action: none;
+}
+.fm-panel {
+  width: 320px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px;
+  background: var(--glass-heavy);
+  border-radius: 12px;
+}
+.fm-panel h2 {
+  margin: 0 0 4px;
+  font-size: 1.25rem;
+  letter-spacing: -0.015em;
+}
+.fm-panel .panel-title {
+  margin-top: 8px;
+}
+.fm-big {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.fm-sub {
+  color: var(--dim);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  white-space: pre-line;
+}
+.fm-status {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 650;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dim);
+}
+.fm-status[data-state='laying'] {
+  background: rgba(255, 159, 10, 0.16);
+  color: #ffb340;
+}
+.fm-status[data-state='ready'] {
+  background: rgba(48, 209, 88, 0.16);
+  color: #4cd964;
+}
+.fm-status[data-state='blocked'],
+.fm-status[data-state='firing'] {
+  background: rgba(255, 69, 58, 0.18);
+  color: #ff6961;
+}
+.fm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.9rem;
+}
+.fm-panel .btn.wide {
+  width: 100%;
+  margin-top: 4px;
+}
+.fm-panel .btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.fm-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.fm-foot .tip {
+  margin-right: auto;
+  color: var(--dim);
+  font-size: 0.75rem;
+}
+@media (max-width: 820px) {
+  .fm-scrim {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .fm-panel {
+    width: min(100%, 520px);
+  }
+}

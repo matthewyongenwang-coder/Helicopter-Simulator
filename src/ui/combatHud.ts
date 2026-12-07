@@ -381,7 +381,7 @@ export class CombatHud {
 
   private updatePanel(f: CombatHudFrame): void {
     const c = f.combat, L = c.loadout, k = f.keys;
-    const key = `${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}`;
+    const key = `${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
     if (key === this.lastPanel) return;
     this.lastPanel = key;
     const rows: HTMLElement[] = [];
@@ -404,8 +404,16 @@ export class CombatHud {
       const name = L.missile.guidance === 'saclos' ? 'TOW · wire' : L.missile.guidance === 'air' ? 'AAM' : 'Missile';
       rows.push(row(c.lock.locked ? `${name} · Lock` : name, pips, L.gun ? `Right click · ${k.fireMissile}` : `Click · ${k.fireMissile}`, c.missilesLeft === 0));
     }
+    if (L.artillery) {
+      const A = L.artillery;
+      const pips = el('b', { class: 'pips' });
+      for (let i = 0; i < A.rocket.count; i++) pips.append(el('i', { class: i < c.rocketsLeft ? 'full' : '' }));
+      rows.push(row(c.artyQueue?.kind === 'rocket' ? 'Rockets · firing' : 'Guided rockets', pips, `Map · ${k.fireGun}`, c.rocketsLeft === 0));
+      rows.push(row(c.artyQueue?.kind === 'heavy' ? 'Heavy missile · firing' : 'Heavy missile', String(c.heavyLeft), `Map · ${k.fireMissile}`, c.heavyLeft === 0));
+      rows.push(el('div', { class: 'note' }, c.artyTarget ? 'Target picked · open the map to fire' : 'Open the map to pick a target'));
+    }
     if (L.flares > 0) rows.push(row('Flares', String(c.flaresLeft), k.flares, c.flaresLeft < L.salvo * 2));
-    if (!L.gun && !L.missile && !L.cannon) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
+    if (!L.gun && !L.missile && !L.cannon && !L.artillery) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
     if (c.destroyedCount > 0) rows.push(el('div', { class: 'note' }, `Compounds destroyed · ${c.destroyedCount}`));
     this.panel.replaceChildren(...rows);
   }

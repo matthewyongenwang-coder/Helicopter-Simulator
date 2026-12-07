@@ -60,7 +60,7 @@ export interface JetData extends Common {
   gear: { points: [number, number, number][]; stroke: number };
 }
 
-export type GroundClass = 'mbt' | 'ifv' | 'spaa' | 'sam' | 'light';
+export type GroundClass = 'mbt' | 'ifv' | 'spaa' | 'sam' | 'mlrs' | 'light';
 
 export interface GroundData extends Common {
   kind: 'ground';
@@ -199,6 +199,20 @@ const samTruck: GroundData = {
   armor: { front: 10, side: 8, rear: 6, top: 5 },
 };
 
+const rocketTruck: GroundData = {
+  id: 'rocket', kind: 'ground', class: 'mlrs', tracked: false, name: 'M142', designation: 'HIMARS', role: 'Rocket artillery',
+  blurb: 'Six guided rockets and one heavy missile, fired from far behind the line at targets picked on the map. Nothing up close: stay back.',
+  mass: { empty: 16000, maxTakeoff: 16500, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 380, burnRated: 80, idleFraction: 0.25 },
+  body: { length: 7.0, width: 2.4, height: 3.2 },
+  damage: { fragility: 1.0, hardLanding: 6, crash: 20 },
+  engine: { powerKW: 290 },
+  perf: { topSpeedKmh: 115, reverseKmh: 35, turn: 33 },
+  running: { z: [-2.3, 0.6, 2.0], track: 2.0, y: -0.85, radius: 0.55, stroke: 0.28 },
+  turret: { y: 0.95, z: 1.3, traverse: 22, elevate: 10, elevMin: 0, elevMax: 60, gunY: 0.75, barrel: 4.2 },
+  armor: { front: 10, side: 8, rear: 6, top: 5 },
+};
+
 const humvee: GroundData = {
   id: 'humvee', kind: 'ground', class: 'light', tracked: false, name: 'HMMWV', designation: 'M2 .50 cal', role: 'Light utility vehicle',
   blurb: 'Fast and nimble with a .50 cal on the roof ring. Scouts, flanks and runs; almost anything stops it.',
@@ -214,11 +228,11 @@ const humvee: GroundData = {
 };
 
 export const JETS: Record<string, JetData> = { f16, f22, f35 };
-export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, humvee };
+export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
 
 export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND };
 export const JET_ORDER = ['f16', 'f22', 'f35'];
-export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'humvee'];
+export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee'];
 export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER];
 
 /** Menu groups. */

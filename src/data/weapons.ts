@@ -91,9 +91,34 @@ export interface MissileSpec {
   pvpScale?: number;
 }
 
+/**
+ * Indirect fire: a round launched high toward a point picked on the map, not at
+ * anything in sight. Ranges are scaled to the game's maps (the battlefield is
+ * about 7 km across), keeping the real ratio of the closest to the farthest shot.
+ */
+export interface ArtilleryRound extends MissileSpec {
+  /** Rounds carried. */
+  count: number;
+  /** Closest and farthest target, m. */
+  minRange: number;
+  maxRange: number;
+  /** Scatter of the impact point around the aim point, m (one sigma). */
+  spread: number;
+  /** How high the round climbs: the aim point is raised by this share of the ground distance still to go. */
+  loft: number;
+}
+
+export interface ArtillerySpec {
+  rocket: ArtilleryRound;
+  heavy: ArtilleryRound;
+  /** Bearing the launcher must be laid within before it fires, degrees. */
+  layTolerance: number;
+}
+
 export interface Loadout {
   gun?: GunSpec;
   missile?: MissileSpec;
+  artillery?: ArtillerySpec;
   cannon?: CannonSpec;
   bombs?: BombSpec;
   /** Flare cartridges carried, and how many one press of the dispenser fires. */
@@ -244,6 +269,24 @@ Object.assign(LOADOUTS, {
     },
     flares: 0, salvo: 0, dispensers: [],
   },
+  rocket: {
+    artillery: {
+      layTolerance: 2.5,
+      rocket: {
+        name: 'Guided rocket', count: 6, rails: [[-0.3, 0.3, 0], [0, 0.3, 0], [0.3, 0.3, 0], [-0.3, 0, 0], [0, 0, 0], [0.3, 0, 0]],
+        speed: 650, accel: 260, burn: 5, turn: 300, life: 45, damage: 2200, radius: 28, reload: 0.55,
+        lockTime: 0, lockRange: 0, lockCone: 0, pen: 250, pvpScale: 2.4,
+        minRange: 2000, maxRange: 9000, spread: 18, loft: 0.75,
+      },
+      heavy: {
+        name: 'Heavy missile', count: 1, rails: [[0, 0.15, 0]],
+        speed: 820, accel: 300, burn: 6, turn: 520, life: 45, damage: 7000, radius: 60, reload: 2,
+        lockTime: 0, lockRange: 0, lockCone: 0, pen: 800, pvpScale: 4,
+        minRange: 4000, maxRange: 9000, spread: 4, loft: 1.0,
+      },
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
   humvee: {
     gun: {
       name: '.50 cal M2', rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,
@@ -273,6 +316,7 @@ export function armamentText(id: string): string {
   const parts: string[] = [];
   if (l.gun) parts.push(l.gun.name);
   if (l.missile) parts.push(`${l.missile.rails.length} missiles`);
+  if (l.artillery) parts.push(`${l.artillery.rocket.count} rockets`, `${l.artillery.heavy.count} heavy missile`);
   parts.push(`${l.flares} flares`);
   return parts.join(' · ');
 }

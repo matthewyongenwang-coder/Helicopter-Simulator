@@ -616,7 +616,14 @@ export class Game {
     const primary = live && (this.gunHeld || this.sim.actions.isHeld('fireGun'));
     const secondary = live && (this.missileHeld || this.sim.actions.isHeld('fireMissile'));
     const L = c.loadout;
-    if (L.cannon) {
+    if (L.artillery) {
+      // Rocket artillery: either button opens the fire map (targets are picked there).
+      inp.cannon = inp.gun = inp.missile = false;
+      inp.missileHeld = false;
+      const pressed = primary || secondary || this.missileQueued;
+      if (pressed && !this.artyButton) this.onArtyMap?.(primary ? 'rocket' : 'heavy');
+      this.artyButton = primary || secondary;
+    } else if (L.cannon) {
       // Tanks: the main gun on the left button, the coaxial machine gun on the right.
       inp.cannon = primary;
       inp.gun = secondary;
@@ -645,6 +652,9 @@ export class Game {
       b.x = this.bPos.x; b.y = this.bPos.y; b.z = this.bPos.z;
       b.dx = this.bDir.x; b.dy = this.bDir.y; b.dz = this.bDir.z;
       inp.barrel = b;
+      if (L.artillery) {
+        this.layLauncher(h, b, L.artillery.layTolerance);
+      } else {
       // Point the gun at what is under the sight, raised for the shell's drop.
       const a = c.aim;
       const speed = L.cannon ? L.cannon.shells[c.shell].speed : L.gun?.speed ?? 900;
@@ -669,6 +679,7 @@ export class Game {
       const bm = this.barrelMark;
       bm.x = b.x + b.dx * reach; bm.y = b.y + b.dy * reach - 0.5 * 9.81 * tof * tof; bm.z = b.z + b.dz * reach;
       bm.on = true;
+      }
     } else {
       inp.barrel = null;
       this.barrelMark.on = false;
@@ -878,6 +889,35 @@ export class Game {
 
   /** The anti-aircraft truck's radar has an aircraft. */
   radarLock = false;
+
+  /** Rocket artillery: open the fire map (the fire buttons do this). */
+  onArtyMap: ((kind: 'rocket' | 'heavy') => void) | null = null;
+  private artyButton = false;
+  /** Rocket artillery: the launcher is on the target's bearing and raised (rounds may leave). */
+  artyLaid = false;
+
+  /**
+   * Rocket artillery: swing the launcher onto the picked point's bearing and raise it
+   * (higher for the farther shots), or bring it down to rest over the cab with nothing picked.
+   */
+  private layLauncher(h: GroundVehicle, b: { x: number; z: number; dx: number; dy: number; dz: number }, tolDeg: number): void {
+    const c = this.combat, aim = c.artyAim;
+    this.barrelMark.on = false;
+    this.radarLock = false;
+    if (!aim || h.destroyed) {
+      // Stowed: along the hull, flat.
+      h.aimDir = this.aimDir.set(Math.sin(h.att.heading), 0, -Math.cos(h.att.heading));
+      this.combatInput.artyLaid = this.artyLaid = false;
+      return;
+    }
+    const dx = aim.x - h.pos.x, dz = aim.z - h.pos.z, dist = Math.hypot(dx, dz) || 1;
+    // Raised to the angle the round climbs at, a few degrees over, so it leaves along its arc.
+    const A = c.loadout.artillery!;
+    const elev = Math.atan((aim.heavy ? A.heavy : A.rocket).loft) + 4 * (Math.PI / 180) * (1 - 0.5 * Math.min(1, dist / A.rocket.maxRange));
+    h.aimDir = this.aimDir.set((dx / dist) * Math.cos(elev), Math.sin(elev), (dz / dist) * Math.cos(elev));
+    const dot = b.dx * this.aimDir.x + b.dy * this.aimDir.y + b.dz * this.aimDir.z;
+    this.combatInput.artyLaid = this.artyLaid = dot > Math.cos((tolDeg * Math.PI) / 180);
+  }
 
   /** An aircraft within 6° of the sight line and 4 km, nearest the line first. */
   private radarTrack(ray: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }, b: { x: number; y: number; z: number }) {

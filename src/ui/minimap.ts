@@ -33,6 +33,11 @@ export class Minimap {
   private padsAt = { x: Infinity, z: Infinity };
   private dpr = Math.min(2, window.devicePixelRatio || 1);
 
+  /** A fixed view instead of following the vehicle (the fire map): centre and half-width, m. */
+  view: { x: number; z: number; radius: number } | null = null;
+  /** The last frame's map transform: centre, half-width (m) and css px per metre. */
+  readonly last = { x: 0, z: 0, radius: 1, scale: 1 };
+
   constructor(private world: World, private pool: WorkerPool, private helipads: (x: number, z: number, r: number) => Helipad[], private size = 200) {
     this.canvas.width = size * this.dpr;
     this.canvas.height = size * this.dpr;
@@ -42,7 +47,27 @@ export class Minimap {
   }
 
   get radius(): number {
-    return ZOOMS[this.zoom].radius;
+    return this.view?.radius ?? ZOOMS[this.zoom].radius;
+  }
+
+  /** Change the drawn size (css px). */
+  resize(size: number): void {
+    if (size === this.size) return;
+    this.size = size;
+    this.canvas.width = this.canvas.height = Math.round(size * this.dpr);
+    this.canvas.style.width = this.canvas.style.height = `${size}px`;
+  }
+
+  /** Map pixel (css, from the canvas's top left) to world x/z, for the last frame drawn. */
+  toWorld(px: number, py: number): { x: number; z: number } {
+    const L = this.last;
+    return { x: L.x + (px - this.size / 2) / L.scale, z: L.z + (py - this.size / 2) / L.scale };
+  }
+
+  /** World x/z to map pixels (css), for the last frame drawn. */
+  toMap(x: number, z: number): { x: number; y: number } {
+    const L = this.last;
+    return { x: this.size / 2 + (x - L.x) * L.scale, y: this.size / 2 + (z - L.z) * L.scale };
   }
 
   cycleZoom(): void {
@@ -91,12 +116,17 @@ export class Minimap {
   bounds = 0;
   objectives: { x: number; z: number; label: string; color: string }[] = [];
 
-  draw(x: number, z: number, heading: number, last: { x: number; z: number } | null, wind: { x: number; z: number }): void {
+  draw(selfX: number, selfZ: number, heading: number, last: { x: number; z: number } | null, wind: { x: number; z: number }): void {
     this.frame++;
     const c = this.ctx, S = this.size, dpr = this.dpr;
-    const z0 = ZOOMS[this.zoom];
-    const R = z0.radius;
+    // The fire map shows a fixed area in the middle level's tiles (sharp enough drawn large);
+    // the moving map follows the vehicle.
+    const level = this.view ? 1 : this.zoom;
+    const z0 = ZOOMS[level];
+    const R = this.view?.radius ?? z0.radius;
+    const x = this.view?.x ?? selfX, z = this.view?.z ?? selfZ;
     const scale = S / (2 * R); // css px per metre
+    Object.assign(this.last, { x, z, radius: R, scale });
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.fillStyle = '#1d4a63';
     c.fillRect(0, 0, S, S);
@@ -111,13 +141,13 @@ export class Minimap {
     const j0 = Math.floor((z - R) / ts), j1 = Math.floor((z + R) / ts);
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
-        const t = this.tile(this.zoom, i, j, x, z);
+        const t = this.tile(level, i, j, x, z);
         const px = mx(i * ts), py = my(j * ts), w = ts * scale;
         if (t.canvas) c.drawImage(t.canvas, px, py, w + 0.5, w + 0.5);
-        else if (this.zoom + 1 < ZOOMS.length) {
-          const big = ZOOMS[this.zoom + 1].tile;
+        else if (level + 1 < ZOOMS.length) {
+          const big = ZOOMS[level + 1].tile;
           const bi = Math.floor((i * ts) / big), bj = Math.floor((j * ts) / big);
-          const bt = this.tiles.get(`${this.zoom + 1}:${bi}:${bj}`);
+          const bt = this.tiles.get(`${level + 1}:${bi}:${bj}`);
           if (bt?.canvas) {
             const f = TILE_PX / big;
             c.drawImage(bt.canvas, (i * ts - bi * big) * f, (j * ts - bj * big) * f, ts * f, ts * f, px, py, w + 0.5, w + 0.5);
@@ -159,7 +189,7 @@ export class Minimap {
     for (const p of this.pads) {
       const px = mx(p.x), py = my(p.z);
       if (px < -6 || py < -6 || px > S + 6 || py > S + 6) continue;
-      if (p.kind === 'roof' && this.zoom > 0) continue;
+      if (p.kind === 'roof' && (this.zoom > 0 || this.view)) continue;
       c.fillStyle = 'rgba(10,12,16,0.75)';
       c.beginPath();
       c.arc(px, py, 5.5, 0, Math.PI * 2);
@@ -171,7 +201,7 @@ export class Minimap {
     // Town names.
     c.font = '600 10px -apple-system, system-ui, sans-serif';
     for (const s of this.world.settlements.within(x, z, R * 1.4)) {
-      if (s.kind < SettlementKind.Town && this.zoom > 0) continue;
+      if (s.kind < SettlementKind.Town && (this.zoom > 0 || this.view)) continue;
       const px = mx(s.x), py = my(s.z);
       if (px < 0 || py < 0 || px > S || py > S) continue;
       c.lineWidth = 3;
@@ -280,9 +310,9 @@ export class Minimap {
       c.stroke();
     }
 
-    // Aircraft.
+    // Aircraft (at the centre of the moving map).
     c.save();
-    c.translate(S / 2, S / 2);
+    c.translate(mx(selfX), my(selfZ));
     c.rotate(heading);
     c.fillStyle = '#ffffff';
     c.strokeStyle = 'rgba(0,0,0,0.7)';
