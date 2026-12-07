@@ -28,6 +28,7 @@ import { helipadsNear, type Helipad } from '../world/structures';
 import { suppliesNear } from '../world/supply';
 import { WorkerPool } from '../world/workerPool';
 import { World, type MapKind } from '../world/world';
+import { toLocal } from '../world/bases';
 import type { Match, Team } from './match';
 import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './combat';
 import { KeyboardInput } from './input';
@@ -993,13 +994,15 @@ export class Game {
     return this.rig.bodyChase && this.rig.mode !== 'orbit' && !this.rig.freeAim ? this.boresightX : 0;
   }
 
-  /** Autoland: the nearest runway (the team's own in a match), or give up if there is none in reach. */
+  /** Autoland: the nearest runway or strip (the team's own in a match), or give up if there is none in reach. */
   private findRunway(j: Jet): void {
     let list = this.world.airfieldsNear(j.pos.x, j.pos.z, 60000);
     if (this.match) list = list.filter((a) => a.team === undefined || a.team === this.team);
     let best = null as (typeof list)[number] | null, bestD = Infinity;
     for (const a of list) {
-      const d = Math.hypot(a.x - j.pos.x, a.z - j.pos.z);
+      // Distance to the runway itself, end to end, not to its middle.
+      const [u, v] = toLocal(a.x, a.z, a.heading, j.pos.x, j.pos.z);
+      const d = Math.hypot(Math.max(0, Math.abs(u) - a.length / 2), v);
       if (d < bestD) {
         bestD = d;
         best = a;
