@@ -32,6 +32,14 @@ export class CameraRig {
   aimPitch = 0;
   /** Gunner's sight magnification (field of view, degrees). */
   sightFov = 22;
+  /**
+   * Ground vehicles: the cockpit camera is the crew station's interior until this is set,
+   * then the gunner's magnified sight. The camera key steps chase → interior → sight → chase.
+   */
+  sight = false;
+  /** The near plane the engine chose, and the closer one used inside a cockpit or crew station. */
+  private readonly baseNear: number;
+  private readonly insideNear: number;
   /** Jets: the chase camera rides with the airframe through rolls and loops, lagging a little. */
   bodyChase = false;
   private readonly qSmooth = new THREE.Quaternion();
@@ -47,7 +55,16 @@ export class CameraRig {
   private readonly e = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly v = new THREE.Vector3();
 
-  constructor(private engine: Engine, private ground: (x: number, z: number) => number) {}
+  constructor(private engine: Engine, private ground: (x: number, z: number) => number) {
+    this.baseNear = engine.camera.near;
+    // With a reversed depth buffer the near plane can come right up to the eye without costing far precision.
+    this.insideNear = this.baseNear < 1 ? 0.06 : this.baseNear;
+  }
+
+  /** The interior is in view: a cockpit, or a ground vehicle's crew station (not its sight). */
+  get inside(): boolean {
+    return this.mode === 'cockpit' && !(this.freeAim && this.sight);
+  }
 
   /** Jump straight to the target on the next update (after a spawn or a mode change). */
   reset(): void {
@@ -56,7 +73,11 @@ export class CameraRig {
   }
 
   next(): CameraMode {
-    this.mode = this.mode === 'chase' ? 'cockpit' : 'chase';
+    if (this.freeAim && this.mode === 'cockpit' && !this.sight) this.sight = true;
+    else {
+      this.mode = this.mode === 'chase' ? 'cockpit' : 'chase';
+      this.sight = false;
+    }
     this.reset();
     return this.mode;
   }
@@ -78,7 +99,7 @@ export class CameraRig {
   lookBy(dx: number, dy: number): void {
     if (this.freeAim) {
       // Slower in the magnified sight, as if through the optics.
-      const k = this.mode === 'cockpit' ? 0.0042 * (this.sightFov / 62) : 0.0042;
+      const k = this.mode === 'cockpit' && this.sight ? 0.0042 * (this.sightFov / 62) : 0.0042;
       this.aimYaw += dx * k;
       this.aimPitch = THREE.MathUtils.clamp(this.aimPitch - dy * k, -0.6, 1.45);
       return;
@@ -104,6 +125,11 @@ export class CameraRig {
     this.jolt *= Math.exp(-dt * 3.5);
     const sh = this.shake * 0.035 + this.jolt * 0.12;
     const sx = Math.sin(time * 61) * sh, sy = Math.sin(time * 47 + 1.3) * sh;
+    const near = this.inside ? this.insideNear : this.baseNear;
+    if (cam.near !== near) {
+      cam.near = near;
+      cam.updateProjectionMatrix();
+    }
 
     if (this.freeAim) {
       this.aimed(dt, pos, q, rotorRadius, eye, sx, sy);
@@ -179,18 +205,21 @@ export class CameraRig {
     const yaw = this.aimYaw, pitch = this.aimPitch;
     const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = -Math.cos(yaw) * Math.cos(pitch);
     if (this.mode === 'cockpit') {
-      // The sight: at the turret, looking where the gunner aims.
+      // The sight, or the crew station: at the eye, looking where the gunner aims. Inside, the
+      // head leans with the hull, so the compartment stays level in view.
       this.q.set(q.x, q.y, q.z, q.w);
       this.v.copy(eye).applyQuaternion(this.q);
       w.x = pos.x + this.v.x;
       w.y = pos.y + this.v.y;
       w.z = pos.z + this.v.z;
-      this.engine.toScene(w.x, w.y, w.z, cam.position);
+      this.engine.toScene(w.x + (this.sight ? 0 : sx * 0.4), w.y + (this.sight ? 0 : sy * 0.4), w.z, cam.position);
       this.engine.toScene(w.x + fx * 100, w.y + fy * 100, w.z + fz * 100, this.v);
-      cam.up.set(0, 1, 0);
+      if (this.sight) cam.up.set(0, 1, 0);
+      else cam.up.set(0, 1, 0).applyQuaternion(this.q);
       cam.lookAt(this.v);
-      if (cam.fov !== this.sightFov) {
-        cam.fov = this.sightFov;
+      const fov = this.sight ? this.sightFov : 74;
+      if (cam.fov !== fov) {
+        cam.fov = fov;
         cam.updateProjectionMatrix();
       }
       this.snap = false;

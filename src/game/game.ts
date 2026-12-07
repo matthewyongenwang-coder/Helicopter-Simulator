@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
 import { isGround, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import type { VehicleFeed } from '../render/cockpit';
 import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
 import { GroundVehicle } from '../sim/ground';
 import { Jet } from '../sim/jet';
@@ -87,6 +88,7 @@ export interface SpawnLoad {
 export type GameMode = 'menu' | 'fly';
 
 const NAV_COLORS = [0xff2a1a, 0x1aff4a, 0xffffff];
+const UP = new THREE.Vector3(0, 1, 0);
 
 /** Where the reticle sits on screen (normalised device y), per camera: above the aircraft in the chase view. */
 export const AIM_NDC_Y = { chase: 0.3, cockpit: 0, orbit: 0 } as const;
@@ -422,6 +424,7 @@ export class Game {
     this.rig.bodyChase = isJet(data);
     this.rig.aimYaw = at.heading;
     this.rig.aimPitch = 0.02;
+    this.rig.sight = false;
     if (isGround(data) && this.rig.mode === 'cockpit') this.rig.mode = 'chase';
     this.flightTime = 0;
     this.padTimer = 0;
@@ -485,6 +488,7 @@ export class Game {
     this.mode = mode;
     if (mode === 'fly' && this.match) this.flownInMatch = true;
     this.rig.mode = mode === 'menu' ? 'orbit' : 'chase';
+    this.rig.sight = false;
     this.rig.reset();
     if (mode === 'menu') this.sim.actions.releaseAll();
   }
@@ -545,7 +549,9 @@ export class Game {
     this.animateModel(dt);
     // Multiplayer: other aircraft are posed once the origin for this frame is set.
     this.onNet?.(dt);
-    this.rig.update(dt, this.renderPos, this.renderQ, h.att.heading, sizeOf(this.aircraft), m.eye, live ? h.tel.vibration : 0, e.timeUniform.value);
+    const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside;
+    const eye = inside && m.crewEye ? m.crewEye : m.eye;
+    this.rig.update(dt, this.renderPos, this.renderQ, h.att.heading, sizeOf(this.aircraft), eye, live ? h.tel.vibration : 0, e.timeUniform.value);
     if (this.debugCam) {
       // Tests and screenshots: a fixed camera looking at a world point.
       const c = this.debugCam, cam = e.camera, o = e.origin;
@@ -553,11 +559,14 @@ export class Game {
       cam.lookAt(c.tx - o.x, c.ty, c.tz - o.z);
       cam.updateMatrixWorld();
     }
-    const cockpit = this.rig.mode === 'cockpit';
-    m.shell.visible = !cockpit;
-    m.cockpit.visible = cockpit;
-    if (cockpit) {
-      m.updateCockpit({ tel: h.tel, x: h.pos.x, z: h.pos.z, engine: h.engine, stickPitch: h.cmd.wx, stickRoll: h.cmd.wz, daylight: this.sky.daylight, dt });
+    // Inside, the parts that would block the view go; the gunner's sight hides only the hull, as before.
+    for (const o of m.hideInside ?? []) o.visible = true;
+    m.shell.visible = true;
+    if (inside) for (const o of m.hideInside ?? [m.shell]) o.visible = false;
+    if (sight) m.shell.visible = false;
+    m.cockpit.visible = inside;
+    if (inside) {
+      m.updateCockpit({ tel: h.tel, x: h.pos.x, z: h.pos.z, engine: h.engine, stickPitch: h.cmd.wx, stickRoll: h.cmd.wz, daylight: this.sky.daylight, dt, veh: this.vehicleFeed() });
     }
 
     const w = this.rig.world;
@@ -890,6 +899,8 @@ export class Game {
       for (let i = 0; i < bombs.length; i++) bombs[i].visible = i >= dropped;
     } else if (b instanceof GroundVehicle) {
       if (m.turret) m.turret.rotation.y = -b.turretYaw;
+      // The crew's eye turns with the turret.
+      if (m.crewEye && m.crewLocal && m.turret) m.crewEye.copy(m.crewLocal).applyAxisAngle(UP, -b.turretYaw).add(m.turret.position);
       if (m.gun) m.gun.rotation.x = b.gunPitch;
       const run = b.data.running;
       m.wheels?.forEach((w, i) => {
@@ -970,8 +981,8 @@ export class Game {
   /** Where the reticle sits on screen (normalised device y) for this vehicle and camera. */
   get aimNdcY(): number {
     if (this.rig.freeAim) return this.rig.mode === 'cockpit' ? 0 : AIM_NDC_GROUND;
-    // Jets: the guns are fixed, so the reticle sits where the nose points.
-    if (this.rig.bodyChase && this.rig.mode === 'chase') return this.boresightY;
+    // Jets: the guns are fixed, so the reticle sits where the nose points (from the cockpit too).
+    if (this.rig.bodyChase && this.rig.mode !== 'orbit') return this.boresightY;
     return AIM_NDC_Y[this.rig.mode];
   }
 
@@ -1005,6 +1016,34 @@ export class Game {
     h.aimDir = this.aimDir.set((dx / dist) * Math.cos(elev), Math.sin(elev), (dz / dist) * Math.cos(elev));
     const dot = b.dx * this.aimDir.x + b.dy * this.aimDir.y + b.dz * this.aimDir.z;
     this.combatInput.artyLaid = this.artyLaid = dot > Math.cos((tolDeg * Math.PI) / 180);
+  }
+
+  /** What the jet and ground-vehicle interiors show: controls, weapons, locks, radar contacts. */
+  private vehicleFeed(): VehicleFeed | undefined {
+    const b = this.sim.body, c = this.combat, L = c.loadout;
+    const common = {
+      missiles: c.missilesLeft, missilesMax: L.missile?.rails.length ?? 0,
+      lock: c.lock.locked || this.radarLock, locking: c.lock.locked ? 1 : c.lock.progress, threat: c.incoming > 0 || c.samLocking,
+    };
+    if (b instanceof Jet) {
+      return {
+        ...common, throttle: b.throttle, afterburner: b.afterburner, gearPos: b.gearPos, gearDown: b.gearDown, airbrake: b.airbrakeOut,
+        yaw: b.cmd.wy, aoa: b.alpha, mach: b.mach, bombs: c.bombsLeft, bombsMax: L.bombs?.count ?? 0, rounds: c.gunAmmo,
+      };
+    }
+    if (b instanceof GroundVehicle) {
+      const C = L.cannon;
+      const contacts: { x: number; y: number; z: number }[] = [];
+      for (const q of c.pilots) if (q.alive && q.air) contacts.push({ x: q.x, y: q.y, z: q.z });
+      return {
+        ...common, throttle: b.throttle, turretYaw: b.turretYaw, gunPitch: b.gunPitch, steer: b.steer,
+        ammo: C ? C.shells[c.shell].name : L.gun?.name ?? L.missile?.name ?? '',
+        rounds: C ? c.shellsLeft[c.shell] : L.gun ? c.gunAmmo : c.missilesLeft,
+        reload: C ? c.reloading / C.reload : 0,
+        contacts,
+      };
+    }
+    return undefined;
   }
 
   /** An aircraft within 6° of the sight line and 4 km, nearest the line first. */
@@ -1071,7 +1110,11 @@ export class Game {
     else if (a === 'flares') this.releaseFlares();
     else if (a === 'dropBomb') this.bombQueued = true;
     else if (a === 'switchAmmo') this.switchQueued = true;
-    else if (a === 'zoom' && this.rig.freeAim) this.rig.sightFov = this.rig.sightFov > 12 ? 8 : 22;
+    else if (a === 'zoom' && this.rig.freeAim) {
+      // From the crew station, zoom goes to the sight; in the sight it changes magnification.
+      if (this.rig.inside) this.rig.sight = true;
+      else this.rig.sightFov = this.rig.sightFov > 12 ? 8 : 22;
+    }
     this.onAction?.(a);
   }
 

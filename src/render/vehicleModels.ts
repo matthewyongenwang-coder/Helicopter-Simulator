@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import type { Station } from '../data/aircraftVisual';
 import { isGround, isJet, type GroundData, type JetData, type VehicleSpec } from '../data/vehicles';
 import { LOADOUTS } from '../data/weapons';
-import { PartBatch, skinTextures } from './heliDetail';
+import type { CockpitFrame } from './cockpit';
+import { PartBatch, skinTextures, stationAt } from './heliDetail';
 import { buildHeliModel, loft, type HeliModel } from './heliModel';
 import { merge, paint as tint } from './ordnance';
+import { CrewStation, JetCockpit, jetTub, type CrewGeo } from './vehicleInteriors';
 
 /**
  * Models for the jets and ground vehicles. They return the helicopter model's
@@ -32,6 +34,11 @@ export interface VehicleModel extends HeliModel {
   bombs?: THREE.Object3D[];
   /** Radar antennas that turn while the engine runs. */
   spinners?: THREE.Object3D[];
+  /** Ground: the interior view's eye in turret axes, and in body axes as the turret turns (kept by the game). */
+  crewLocal?: THREE.Vector3;
+  crewEye?: THREE.Vector3;
+  /** What the interior view hides (by default the shell). */
+  hideInside?: THREE.Object3D[];
 }
 
 type V3 = [number, number, number];
@@ -398,8 +405,7 @@ export function buildJetModel(d: JetData): VehicleModel {
   // Fuselage, with camouflage painted into the vertex colours.
   const st: Station[] = sh.fuselage.map(([t, w, h, y, p]) => [z0 + t * L, w, h, y, p]);
   const paintC = new THREE.Color(sh.paint), accentC = new THREE.Color(sh.accent);
-  const fus = loft(st, paintC, accentC, undefined, 36);
-  {
+  const paintSkin = (fus: THREE.BufferGeometry) => {
     const pos = fus.attributes.position, col = fus.attributes.color;
     const lightC = paintC.clone().lerp(new THREE.Color(0xffffff), 0.12), c = new THREE.Color(), w = new THREE.Color(0xffffff);
     for (let i = 0; i < pos.count; i++) {
@@ -416,12 +422,13 @@ export function buildJetModel(d: JetData): VehicleModel {
       }
       col.setXYZ(i, c.r, c.g, c.b);
     }
-  }
-  mesh(fus, body, shell);
+    return fus;
+  };
+  mesh(paintSkin(loft(st, paintC, accentC, undefined, 36)), body, shell);
   // Radome: the nose cone a shade darker.
   const r0 = st[2];
-  kit.geo(shell, radome, new THREE.ConeGeometry(r0[1] * 1.02, r0[0] - z0 + 0.15, 24).rotateX(-Math.PI / 2), 0, r0[3], z0 + (r0[0] - z0) / 2 - 0.05);
-  if (d.id === 'f16') kit.cyl(shell, metal, 0.012, 0.03, 1.0, 0, -0.02, z0 - 0.45, 'z', 6);
+  kit.geo(exterior, radome, new THREE.ConeGeometry(r0[1] * 1.02, r0[0] - z0 + 0.15, 24).rotateX(-Math.PI / 2), 0, r0[3], z0 + (r0[0] - z0) / 2 - 0.05);
+  if (d.id === 'f16') kit.cyl(exterior, metal, 0.012, 0.03, 1.0, 0, -0.02, z0 - 0.45, 'z', 6);
 
   // Canopy: a bubble with its sill and frames, the pilot in the seat under it.
   const cz = z0 + sh.canopy.t * L;
@@ -441,9 +448,41 @@ export function buildJetModel(d: JetData): VehicleModel {
   kit.sphere(shell, helmet, 0.15, 0, ey, cz + 0.28, 1, 1.05, 1.1);
   kit.sphere(shell, visor, 0.13, 0, ey - 0.02, cz + 0.18, 1, 0.75, 0.75);
   kit.box(shell, dark, 0.6, 0.18, 0.5, 0, sillY - 0.02, cz - 0.55);
+  // From the cockpit: the same skin, finely sliced round the cockpit and opened under the canopy.
+  const eye = new THREE.Vector3(0, sillY + 0.29, cz + 0.12);
+  {
+    const tub = jetTub(eye.z, cz, sh.canopy.len);
+    const fine: Station[] = st.filter((s) => s[0] < tub.zFront - 0.6 || s[0] > tub.zBack + 0.6);
+    for (let z = tub.zFront - 0.6; z <= tub.zBack + 0.6; z += 0.1) {
+      const s = stationAt(st, z);
+      fine.push([z, s.w, s.h, s.y, s.p]);
+    }
+    fine.sort((a, b) => a[0] - b[0]);
+    const skin = paintSkin(loft(fine, paintC, accentC, undefined, 48)).toNonIndexed();
+    const pos = skin.attributes.position, nor = skin.attributes.normal, col = skin.attributes.color, uv = skin.attributes.uv;
+    const keep: number[] = [];
+    const half = sh.canopy.len / 2;
+    for (let i = 0; i < pos.count; i += 3) {
+      const x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
+      const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+      const z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+      const open = z > tub.zFront && z < tub.zBack && y > sillY - 0.08 &&
+        Math.abs(x) < sh.canopy.w * Math.sqrt(Math.max(0, 1 - ((z - cz) / half) ** 2)) + 0.03;
+      if (!open) keep.push(i, i + 1, i + 2);
+    }
+    const cut = new THREE.BufferGeometry();
+    const take = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) =>
+      new THREE.Float32BufferAttribute(keep.flatMap((i) => Array.from({ length: a.itemSize }, (_, k) => a.getComponent(i, k))), a.itemSize);
+    cut.setAttribute('position', take(pos));
+    if (nor) cut.setAttribute('normal', take(nor));
+    if (col) cut.setAttribute('color', take(col));
+    if (uv) cut.setAttribute('uv', take(uv));
+    skin.dispose();
+    mesh(cut, body, cockpit);
+  }
   // Dorsal spine behind the canopy.
   const spine: Station[] = [[cz + sh.canopy.len * 0.45, 0.24, 0.1, sillY - 0.08, 2.2], [z0 + L * 0.5, 0.36, 0.16, sillY - 0.12, 2.4], [z0 + L * 0.82, 0.3, 0.12, sillY - 0.2, 2.4]];
-  mesh(loft(spine, paintC, paintC, undefined, 18), body, shell);
+  mesh(loft(spine, paintC, paintC, undefined, 18), body, exterior);
 
   // Intakes.
   const intakeZ = z0 + L * 0.3;
@@ -451,20 +490,20 @@ export function buildJetModel(d: JetData): VehicleModel {
   if (sh.intake === 'chin') {
     const iy = atI[3] - atI[2] - 0.2;
     const duct: Station[] = [[intakeZ, 0.5, 0.38, iy, 2.2], [intakeZ + 1.2, 0.52, 0.4, iy + 0.02, 2.3], [z0 + L * 0.55, 0.45, 0.25, iy + 0.18, 2.5]];
-    mesh(loft(duct, paintC, paintC, undefined, 20), body, shell);
-    kit.geo(shell, soot, new THREE.CircleGeometry(1, 24).rotateY(Math.PI), 0, iy, intakeZ - 0.12, 0, 0, 0, [0.44, 0.33, 1]);
-    kit.geo(shell, paint, new THREE.TorusGeometry(1, 0.05, 6, 28), 0, iy, intakeZ - 0.18, 0, 0, 0, [0.48, 0.37, 1]);
+    mesh(loft(duct, paintC, paintC, undefined, 20), body, exterior);
+    kit.geo(exterior, soot, new THREE.CircleGeometry(1, 24).rotateY(Math.PI), 0, iy, intakeZ - 0.12, 0, 0, 0, [0.44, 0.33, 1]);
+    kit.geo(exterior, paint, new THREE.TorusGeometry(1, 0.05, 6, 28), 0, iy, intakeZ - 0.18, 0, 0, 0, [0.48, 0.37, 1]);
   } else {
     for (const sx of [-1, 1]) {
       const x = sx * (atI[1] + 0.22), y = atI[3] - 0.05;
       if (sh.intake === 'caret') {
-        kit.box(shell, paint, 0.55, 0.95, 3.2, x, y, intakeZ + 1.6, 0, 0, -sx * 0.12);
-        kit.box(shell, soot, 0.42, 0.8, 0.1, x, y, intakeZ + 0.02, 0, -sx * 0.35, -sx * 0.12);
-        kit.box(shell, paint, 0.6, 0.05, 0.9, x, y + 0.5, intakeZ + 0.35, 0.25, 0, -sx * 0.12);
+        kit.box(exterior, paint, 0.55, 0.95, 3.2, x, y, intakeZ + 1.6, 0, 0, -sx * 0.12);
+        kit.box(exterior, soot, 0.42, 0.8, 0.1, x, y, intakeZ + 0.02, 0, -sx * 0.35, -sx * 0.12);
+        kit.box(exterior, paint, 0.6, 0.05, 0.9, x, y + 0.5, intakeZ + 0.35, 0.25, 0, -sx * 0.12);
       } else {
-        kit.sphere(shell, paint, 1, sx * (atI[1] - 0.05), y + 0.05, intakeZ - 0.3, 0.3, 0.35, 1.2, 16);
-        kit.box(shell, paint, 0.5, 0.85, 2.8, x, y, intakeZ + 1.4, 0, 0, -sx * 0.1);
-        kit.box(shell, soot, 0.38, 0.7, 0.1, x + sx * 0.03, y, intakeZ + 0.02, 0, -sx * 0.3, -sx * 0.1);
+        kit.sphere(exterior, paint, 1, sx * (atI[1] - 0.05), y + 0.05, intakeZ - 0.3, 0.3, 0.35, 1.2, 16);
+        kit.box(exterior, paint, 0.5, 0.85, 2.8, x, y, intakeZ + 1.4, 0, 0, -sx * 0.1);
+        kit.box(exterior, soot, 0.38, 0.7, 0.1, x + sx * 0.03, y, intakeZ + 0.02, 0, -sx * 0.3, -sx * 0.1);
       }
     }
   }
@@ -477,22 +516,22 @@ export function buildJetModel(d: JetData): VehicleModel {
   const flapC = ct * 0.55;
   for (const sx of [-1, 1]) {
     const outline: [number, number][] = [[0, 0], [sx * semi, tipLE], [sx * semi, tipLE + ct], [sx * semi * 0.6, cr - flapC], [0, cr - flapC]];
-    kit.geo(shell, paint, plateGeo(outline, 0.1), sx * wx, -0.08, wz);
-    kit.geo(shell, paint, plateGeo([[0, 0], [sx * 0.38, L * 0.14], [sx * 0.5, L * 0.2], [0, L * 0.21]], 0.06), sx * (wx - 0.15), -0.02, wz - L * 0.2);
+    kit.geo(exterior, paint, plateGeo(outline, 0.1), sx * wx, -0.08, wz);
+    kit.geo(exterior, paint, plateGeo([[0, 0], [sx * 0.38, L * 0.14], [sx * 0.5, L * 0.2], [0, L * 0.21]], 0.06), sx * (wx - 0.15), -0.02, wz - L * 0.2);
     // Flaperon: hinged along the inboard trailing edge.
     const hinge = new THREE.Group();
     const fl = semi * 0.6;
     hinge.position.set(sx * (wx + fl / 2), -0.06, wz + cr - flapC);
     hinge.userData = { side: sx, roll: 1, pitch: 0.3 };
     kit.geo(hinge, accent, plateGeo([[-fl / 2, 0], [fl / 2, 0], [fl / 2, flapC], [-fl / 2, flapC]], 0.05));
-    shell.add(hinge);
+    exterior.add(hinge);
     elevons.push(hinge);
     for (const k of [0.35, 0.62]) {
       const pz = wz + tipLE * k + (cr - (cr - ct) * k) * 0.35;
-      kit.box(shell, paint, 0.08, 0.28, 1.4, sx * (wx + semi * k), -0.25, pz);
+      kit.box(exterior, paint, 0.08, 0.28, 1.4, sx * (wx + semi * k), -0.25, pz);
     }
-    kit.box(shell, paint, 0.1, 0.1, ct + 1.2, sx * (span / 2 - 0.03), -0.06, wz + tipLE + ct * 0.4);
-    kit.box(shell, glowMat, 0.02, 0.06, 0.8, sx * (atI[1] + 0.02), atI[3], z0 + L * 0.55);
+    kit.box(exterior, paint, 0.1, 0.1, ct + 1.2, sx * (span / 2 - 0.03), -0.06, wz + tipLE + ct * 0.4);
+    kit.box(exterior, glowMat, 0.02, 0.06, 0.8, sx * (atI[1] + 0.02), atI[3], z0 + L * 0.55);
   }
 
   // Horizontal tails: all-moving stabilators.
@@ -502,7 +541,7 @@ export function buildJetModel(d: JetData): VehicleModel {
     pivot.position.set(sx * (sh.nozzleX.length > 1 ? 1.2 : 0.75), 0, tz + tc * 0.5);
     pivot.userData = { side: sx, roll: 0.5, pitch: 1 };
     kit.geo(pivot, paint, plateGeo([[0, -tc * 0.5], [sx * tSemi, -tc * 0.5 + tSemi * 0.85], [sx * tSemi, tc * 0.3], [0, tc * 0.5]], 0.07));
-    shell.add(pivot);
+    exterior.add(pivot);
     elevons.push(pivot);
   }
 
@@ -524,7 +563,7 @@ export function buildJetModel(d: JetData): VehicleModel {
     fin.add(rud);
     rudders.push(rud);
     kit.box(fin, dark, 0.1, 0.22, 0.5, 0, F.h, finTipLE + F.tip * 0.4);
-    shell.add(fin);
+    exterior.add(fin);
   }
 
   // Engine nozzles and afterburner flames (a hot core and shock diamonds inside).
@@ -532,19 +571,19 @@ export function buildJetModel(d: JetData): VehicleModel {
   const zEnd = z0 + L;
   for (const x of sh.nozzleX) {
     if (sh.nozzle === '2d') {
-      for (const s of [-1, 1]) kit.box(shell, heat, 0.06, 0.62, 1.2, x + s * 0.48, 0.05, zEnd - 0.1);
-      for (const s of [-1, 1]) kit.box(shell, heat, 0.96, 0.05, 1.0, x, 0.05 + s * 0.26, zEnd, s * 0.12);
-      kit.box(shell, soot, 0.9, 0.5, 0.05, x, 0.05, zEnd - 0.6);
+      for (const s of [-1, 1]) kit.box(exterior, heat, 0.06, 0.62, 1.2, x + s * 0.48, 0.05, zEnd - 0.1);
+      for (const s of [-1, 1]) kit.box(exterior, heat, 0.96, 0.05, 1.0, x, 0.05 + s * 0.26, zEnd, s * 0.12);
+      kit.box(exterior, soot, 0.9, 0.5, 0.05, x, 0.05, zEnd - 0.6);
     } else {
       const r = sh.nozzle === 'big' ? 0.62 : 0.5;
-      kit.cyl(shell, heat, r * 0.95, r * 1.05, 1.0, x, 0.05, zEnd - 0.3, 'z', 24);
-      kit.geo(shell, soot, new THREE.CircleGeometry(r * 0.9, 24).rotateY(Math.PI), x, 0.05, zEnd - 0.6);
+      kit.cyl(exterior, heat, r * 0.95, r * 1.05, 1.0, x, 0.05, zEnd - 0.3, 'z', 24);
+      kit.geo(exterior, soot, new THREE.CircleGeometry(r * 0.9, 24).rotateY(Math.PI), x, 0.05, zEnd - 0.6);
       const n = sh.nozzle === 'big' ? 20 : 16;
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2;
-        kit.box(shell, heat, r * 0.36, 0.03, 0.75, x + Math.cos(a) * r * 0.94, 0.05 + Math.sin(a) * r * 0.94, zEnd + 0.4, 0, 0, a + Math.PI / 2);
+        kit.box(exterior, heat, r * 0.36, 0.03, 0.75, x + Math.cos(a) * r * 0.94, 0.05 + Math.sin(a) * r * 0.94, zEnd + 0.4, 0, 0, a + Math.PI / 2);
       }
-      kit.geo(shell, metal, new THREE.TorusGeometry(r * 1.02, 0.04, 6, 24), x, 0.05, zEnd - 0.2);
+      kit.geo(exterior, metal, new THREE.TorusGeometry(r * 1.02, 0.04, 6, 24), x, 0.05, zEnd - 0.2);
     }
     const flameMat = new THREE.MeshBasicMaterial({ color: 0xff9a40, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
     const fr = sh.nozzle === '2d' ? 0.38 : sh.nozzle === 'big' ? 0.5 : 0.42;
@@ -589,13 +628,13 @@ export function buildJetModel(d: JetData): VehicleModel {
 
   // Gun port, refuelling door, blade antennas, static ports, targeting window.
   const gunMz = LOADOUTS[d.id]?.gun?.muzzles[0];
-  if (gunMz) kit.box(shell, soot, 0.12, 0.08, 0.6, gunMz[0], gunMz[1], gunMz[2] + 0.2);
-  kit.box(shell, dark, 0.25, 0.01, 0.5, 0, sillY - 0.03, z0 + L * 0.42);
+  if (gunMz) kit.box(exterior, soot, 0.12, 0.08, 0.6, gunMz[0], gunMz[1], gunMz[2] + 0.2);
+  kit.box(exterior, dark, 0.25, 0.01, 0.5, 0, sillY - 0.03, z0 + L * 0.42);
   for (const [x, y, z, h] of [[0, sillY - 0.05, z0 + L * 0.46, 0.22], [0, -0.75, z0 + L * 0.36, 0.18], [0.25, -0.72, z0 + L * 0.6, 0.14]] as const) {
-    kit.box(shell, dark, 0.02, h, 0.2, x, y + h / 2, z, 0.35);
+    kit.box(exterior, dark, 0.02, h, 0.2, x, y + h / 2, z, 0.35);
   }
-  for (const sx of [-1, 1]) kit.sphere(shell, dark, 0.035, sx * 0.3, 0.05, z0 + L * 0.1, 0.3, 1, 1, 6);
-  if (d.id === 'f35') kit.box(shell, glass, 0.3, 0.18, 0.4, 0, -0.32, z0 + L * 0.12, 0.4);
+  for (const sx of [-1, 1]) kit.sphere(exterior, dark, 0.035, sx * 0.3, 0.05, z0 + L * 0.1, 0.3, 1, 1, 6);
+  if (d.id === 'f35') kit.box(exterior, glass, 0.3, 0.18, 0.4, 0, -0.32, z0 + L * 0.12, 0.4);
 
   // Missiles on their rails (the launch points), bombs on the inboard pylons.
   const mg = aamGeometry();
@@ -606,7 +645,7 @@ export function buildJetModel(d: JetData): VehicleModel {
     m.position.set(rail[0], rail[1] - 0.1, rail[2] + 0.3);
     exterior.add(m);
     missiles.push(m);
-    kit.box(shell, dark, 0.06, 0.1, 2.2, rail[0], rail[1] + 0.02, rail[2] + 0.4);
+    kit.box(exterior, dark, 0.06, 0.1, 2.2, rail[0], rail[1] + 0.02, rail[2] + 0.4);
   }
   const bombs: THREE.Object3D[] = [];
   const bg = bombGeometry();
@@ -625,12 +664,23 @@ export function buildJetModel(d: JetData): VehicleModel {
   L2.landingLight.target.position.set(0, -6, z0 - 30);
   exterior.add(L2.landingLight, L2.landingLight.target);
   const materials = finish(root, kit);
+  // The cockpit interior is built the first time the cockpit camera is used.
+  let interior: JetCockpit | null = null;
   return {
     kind: 'jet', root, exterior, shell, cockpit, ...noRotor(),
-    eye: new THREE.Vector3(0, 0.95, z0 + 3.3), ...L2, exhaust: new THREE.Vector3(0, 0.05, zEnd + 0.3), materials, missiles,
+    eye, ...L2, exhaust: new THREE.Vector3(0, 0.05, zEnd + 0.3), materials, missiles,
     gear, flames, rudders, elevons, bombs,
-    updateCockpit: () => {},
-    dispose: () => root.traverse((o) => (o as THREE.Mesh).geometry?.dispose()),
+    updateCockpit: (f: CockpitFrame) => {
+      if (!interior) {
+        interior = new JetCockpit({ id: d.id, eye, sillY, cz, canopy: sh.canopy, engines: d.engine.count });
+        cockpit.add(interior.group);
+      }
+      interior.update(f);
+    },
+    dispose: () => {
+      interior?.dispose();
+      root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    },
   };
 }
 
@@ -694,6 +744,8 @@ export function buildGroundModel(d: GroundData): VehicleModel {
   turret.add(gun);
   exterior.add(turret);
   let muzzleZ = -t.barrel;
+  // Where the interior view sits, in turret axes. The Humvee's gunner stands in the roof ring behind the .50 cal.
+  let crew: CrewGeo = { cls: d.class, eye: new THREE.Vector3(0, 0.66, 0.8), outline: [], th: 0, floorY: 0, ringR: 0.5, gunY: t.gunY };
   const rnd = rng(d.id.length * 977 + d.id.charCodeAt(0));
 
   /** A smoke grenade launcher cluster: tubes angled up and out. */
@@ -885,6 +937,8 @@ export function buildGroundModel(d: GroundData): VehicleModel {
     kit.geo(turret, body, plateGeo(outline, th));
     kit.cyl(turret, dark, tw2 * 0.45, tw2 * 0.47, 0.12, 0, -0.04, 0, 'y', 24);
     const cupX = mbt ? tw2 * 0.22 : -tw2 * 0.18, cupZ = tr * 0.25;
+    // The commander, head up in the cupola over the fighting compartment.
+    crew = { cls: d.class, eye: new THREE.Vector3(cupX, th + 0.1, cupZ), outline: outline.map(([x, z]): [number, number] => [x, z]), th, floorY: mbt ? -1.05 : -0.95, ringR: tw2 * 0.45, gunY: t.gunY };
     kit.cyl(turret, body, 0.38, 0.4, 0.22, cupX, th + 0.11, cupZ, 'y', 16);
     kit.cyl(turret, bodyDark, 0.32, 0.32, 0.06, cupX, th + 0.25, cupZ, 'y', 16);
     for (let k = 0; k < 6; k++) {
@@ -1095,6 +1149,10 @@ export function buildGroundModel(d: GroundData): VehicleModel {
         }
         kit.cyl(gun, dark, 0.06, 0.06, 2.5, 0, 0, 0.4, 'x', 10);
         muzzleZ = -t.barrel + 0.2;
+        crew = {
+          cls: d.class, eye: new THREE.Vector3(0, 0.85, -0.15), gunY: t.gunY, th: 0.98, floorY: 0.03, ringR: 0.9,
+          outline: [[-0.85, -1.1], [0.85, -1.1], [1.0, -0.6], [1.0, 1.1], [-1.0, 1.1], [-1.0, -0.6]],
+        };
       } else if (d.class === 'mlrs') {
         // Rocket artillery: a low turntable at the back, lift arms, and a six-cell pod that
         // swings round and up to fire. Stowed, the pod lies flat along the truck over the cab.
@@ -1122,6 +1180,12 @@ export function buildGroundModel(d: GroundData): VehicleModel {
         // Lift rams from the turntable to the underside of the pod.
         for (const sx of [-1, 1]) kit.cyl(gun, bare, 0.05, 0.05, 1.2, sx * 0.4, -ph / 2 - 0.1, -0.9, 'z', 8, 0.25);
         muzzleZ = mouth;
+        // The crew ride in the cab, in hull axes: the commander on the right with the fire-control
+        // displays, the driver on the left.
+        crew = {
+          cls: d.class, hull: true, eye: new THREE.Vector3(0.45, yc1 - 0.42, zf + 1.15), gunY: t.gunY, th: yc1 - 0.03, floorY: yc0 + 0.05, ringR: 0,
+          outline: [[-(W - 0.05) / 2, zf], [(W - 0.05) / 2, zf], [(W - 0.05) / 2, zc1], [-(W - 0.05) / 2, zc1]],
+        };
       } else {
         // SAM: base with an equipment cabinet, a phased-array panel that sweeps, two four-cell launchers.
         kit.cyl(turret, dark, 0.75, 0.85, 0.5, 0, 0.2, 0, 'y', 20);
@@ -1148,6 +1212,17 @@ export function buildGroundModel(d: GroundData): VehicleModel {
         }
         kit.cyl(gun, dark, 0.08, 0.08, 1.4, 0, 0, 0.6, 'x', 10);
         muzzleZ = -2.0;
+        // The operator's cab between the launchers, glazed forward, at the sides and overhead.
+        kit.box(turret, body, 1.1, 1.3, 1.2, 0, 1.1, -0.6);
+        kit.box(turret, bodyDark, 1.16, 0.06, 1.26, 0, 1.76, -0.6);
+        kit.box(turret, glass, 0.9, 0.55, 0.02, 0, 1.4, -1.21);
+        for (const sx of [-1, 1]) kit.box(turret, glass, 0.02, 0.5, 0.55, sx * 0.555, 1.4, -0.85);
+        kit.box(turret, glass, 0.8, 0.02, 0.8, 0, 1.79, -0.65);
+        for (const sx of [-1, 1]) kit.box(turret, steel, 0.04, 0.04, 0.3, sx * 0.57, 0.9, -0.3);
+        crew = {
+          cls: d.class, eye: new THREE.Vector3(0, 1.35, -0.3), gunY: t.gunY, th: 1.75, floorY: 0.46, ringR: 0.8,
+          outline: [[-0.55, -1.2], [0.55, -1.2], [0.55, 0], [-0.55, 0]],
+        };
       }
     }
 
@@ -1183,13 +1258,30 @@ export function buildGroundModel(d: GroundData): VehicleModel {
   lt.landingLight.target.position.set(0, run.y - 1, -L / 2 - 30);
   exterior.add(lt.landingLight, lt.landingLight.target);
   const materials = finish(root, kit);
+  // From inside a closed turret, its own armour and the hull would hide the compartment; the truck
+  // cabins' turrets are hidden for the same reason, and the Humvee's open ring sees everything.
+  const turretSkin = turret.children.filter((o) => (o as THREE.Mesh).isMesh);
+  const hideInside = d.class === 'mbt' || d.class === 'ifv' ? [shell, ...turretSkin] : d.class === 'light' || d.class === 'mlrs' ? [] : turretSkin;
+  // A station in the truck's cab stays put; the others turn with the turret (the game keeps crewEye).
+  const crewLocal = crew.hull ? undefined : crew.eye.clone();
+  let station: CrewStation | null = null;
   return {
     kind: 'ground', root, exterior, shell, cockpit, ...noRotor(),
     eye: new THREE.Vector3(0, t.y + 1.2, t.z),
+    crewLocal, crewEye: crewLocal ? crewLocal.clone().add(turret.position) : crew.eye.clone(), hideInside,
     ...lt, exhaust: new THREE.Vector3(0, H * 0.3 + run.y, L / 2), materials, missiles: [],
     turret, gun, wheels, spinners,
-    updateCockpit: () => {},
-    dispose: () => root.traverse((o) => (o as THREE.Mesh).geometry?.dispose()),
+    updateCockpit: (f: CockpitFrame) => {
+      if (!station) {
+        station = new CrewStation(crew, { y: t.y, z: t.z });
+        cockpit.add(station.group);
+      }
+      station.update(f);
+    },
+    dispose: () => {
+      station?.dispose();
+      root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    },
     // The muzzle in gun-cradle axes, for flashes.
     ...{ muzzleZ },
   } as VehicleModel;

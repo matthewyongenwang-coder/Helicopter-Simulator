@@ -18,6 +18,37 @@ export interface CockpitSpec {
   engines: number;
 }
 
+/** What the jet and ground-vehicle interiors show beyond the shared flight values. */
+export interface VehicleFeed {
+  /** Jets: throttle lever 0–1, afterburner lit, gear travel 0–1 and handle, airbrake 0–1, rudder command, angle of attack (rad), Mach. */
+  throttle?: number;
+  afterburner?: boolean;
+  gearPos?: number;
+  gearDown?: boolean;
+  airbrake?: number;
+  yaw?: number;
+  aoa?: number;
+  mach?: number;
+  /** Ground: turret bearing from the bow and gun elevation (rad), steering −1…1. */
+  turretYaw?: number;
+  gunPitch?: number;
+  steer?: number;
+  /** Weapons: the round selected, how many are left, reload progress 0–1 (1 = just fired). */
+  ammo?: string;
+  rounds?: number;
+  reload?: number;
+  missiles?: number;
+  missilesMax?: number;
+  bombs?: number;
+  bombsMax?: number;
+  /** A target locked, lock progress 0–1, and a threat on this vehicle. */
+  lock?: boolean;
+  locking?: number;
+  threat?: boolean;
+  /** Aircraft the radar can see, world positions. */
+  contacts?: { x: number; y: number; z: number }[];
+}
+
 /** One frame of what the cockpit shows and how its controls sit. */
 export interface CockpitFrame extends Omit<InstrumentFeed, 'engines'> {
   /** Cyclic commands (pitch and roll rates, rad/s), shown as stick deflection. */
@@ -25,6 +56,7 @@ export interface CockpitFrame extends Omit<InstrumentFeed, 'engines'> {
   stickRoll: number;
   daylight: number;
   dt: number;
+  veh?: VehicleFeed;
 }
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);

@@ -602,7 +602,7 @@ game.onFrame = (dt) => {
       barrelMark.style.display = sp && sp.front ? '' : 'none';
       if (sp) barrelMark.style.transform = `translate(${sp.x}px, ${sp.y}px)`;
       barrelMark.classList.toggle('loading', game.combat.reloading > 0);
-      sightOverlay.classList.toggle('on', game.rig.freeAim && game.rig.mode === 'cockpit' && !h.destroyed);
+      sightOverlay.classList.toggle('on', game.rig.freeAim && game.rig.mode === 'cockpit' && game.rig.sight && !h.destroyed);
     }
     if (game.match && matchHud) {
       matchHud.visible = true;
