@@ -40,11 +40,16 @@ export class CameraRig {
   /** The near plane the engine chose, and the closer one used inside a cockpit or crew station. */
   private readonly baseNear: number;
   private readonly insideNear: number;
-  /** Jets: the chase camera rides with the airframe through rolls and loops, lagging a little. */
+  /**
+   * Jets: the chase camera sits behind the jet like the helicopters' one, with the horizon
+   * kept level, and swings round only as the jet turns (not as it rolls or loops).
+   */
   bodyChase = false;
-  private readonly qSmooth = new THREE.Quaternion();
-  private readonly qc = new THREE.Quaternion();
+  /** The direction the jet chase camera looks along (game heading), smoothed. */
+  private chaseYaw = 0;
   private readonly v2 = new THREE.Vector3();
+  private readonly fwdV = new THREE.Vector3();
+  private readonly upV = new THREE.Vector3();
   private orbit = 0;
   private snap = true;
   private shake = 0;
@@ -252,29 +257,50 @@ export class CameraRig {
     }
   }
 
-  /** Behind and above the jet in its own axes, following its attitude with a short lag; free look orbits it. */
+  /**
+   * Behind and a little above the jet, the horizon level as in the helicopters. The camera
+   * follows the jet's heading, not its attitude: rolling leaves it where it is, and in a loop
+   * it holds the heading the loop began on (over the top the nose points back, but the jet
+   * has not turned), so the view never tumbles. Free look orbits it.
+   */
   private jetChase(dt: number, pos: Vec3, q: Quat, size: number, sx: number, sy: number): void {
     const cam = this.engine.camera, w = this.world;
     this.q.set(q.x, q.y, q.z, q.w);
-    if (this.snap) this.qSmooth.copy(this.q);
-    else this.qSmooth.slerp(this.q, 1 - Math.exp(-dt * 5));
-    this.snap = false;
-    this.qLook.setFromEuler(this.e.set(this.lookPitch * 0.8, this.lookYaw, 0));
-    const qc = this.qc.copy(this.qSmooth).multiply(this.qLook);
-    const dist = 12 + size * 1.7, rise = 2.4 + size * 0.28;
-    this.v.set(0, rise, dist).applyQuaternion(qc);
-    w.x = pos.x + this.v.x;
-    w.y = pos.y + this.v.y;
-    w.z = pos.z + this.v.z;
+    const f = this.fwdV.set(0, 0, -1).applyQuaternion(this.q);
+    const u = this.upV.set(0, 1, 0).applyQuaternion(this.q);
+    const horiz = Math.hypot(f.x, f.z);
+    let target = Math.atan2(f.x, -f.z);
+    if (this.snap) {
+      this.chaseYaw = target;
+      this.snap = false;
+    } else {
+      let err = Math.atan2(Math.sin(target - this.chaseYaw), Math.cos(target - this.chaseYaw));
+      // Upside down with the nose pointing back the way it came: over the top of a loop. Keep the heading.
+      if (u.y < 0.1 && Math.abs(err) > Math.PI * 0.55) {
+        target += Math.PI;
+        err = Math.atan2(Math.sin(target - this.chaseYaw), Math.cos(target - this.chaseYaw));
+      }
+      // Follow briskly when the nose is near level, hardly at all when it points straight up or down.
+      const rate = THREE.MathUtils.clamp(err * 3.2 * horiz * horiz, -2.2, 2.2);
+      this.chaseYaw += rate * dt;
+    }
+    const dist = 13 + size * 1.7, height = 3 + size * 0.36;
+    // Free look swings the boom round and up or down, keeping its reach.
+    const yaw = this.chaseYaw + Math.PI - this.lookYaw;
+    const reach = Math.hypot(dist, height);
+    const elev = THREE.MathUtils.clamp(Math.atan2(height, dist) - this.lookPitch, -1.25, 1.5);
+    const hr = Math.cos(elev) * reach;
+    w.x = pos.x + Math.sin(yaw) * hr;
+    w.z = pos.z - Math.cos(yaw) * hr;
+    w.y = pos.y + Math.sin(elev) * reach;
     const floor = Math.max(0, this.ground(w.x, w.z)) + 1.5;
     if (w.y < floor) w.y = floor;
     this.engine.toScene(w.x + sx, w.y + sy, w.z, cam.position);
-    this.v.set(0, rise * 0.55, -30).applyQuaternion(qc);
-    this.engine.toScene(pos.x + this.v.x, pos.y + this.v.y, pos.z + this.v.z, this.v2);
-    cam.up.set(0, 1, 0).applyQuaternion(qc);
+    this.engine.toScene(pos.x, pos.y + height * 0.3, pos.z, this.v2);
+    cam.up.set(0, 1, 0);
     cam.lookAt(this.v2);
-    if (cam.fov !== 66) {
-      cam.fov = 66;
+    if (cam.fov !== 64) {
+      cam.fov = 64;
       cam.updateProjectionMatrix();
     }
   }

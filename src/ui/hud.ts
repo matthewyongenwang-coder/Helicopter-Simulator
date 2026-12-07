@@ -31,6 +31,8 @@ export interface HudState {
   engine: EngineState;
   autohoverEngaged: boolean;
   autohoverActive: boolean;
+  /** Jets: what the autoland is doing, while it is engaged. */
+  autolandStatus?: string;
   destroyed: boolean;
   destroyedReason: string;
   brake: boolean;
@@ -270,7 +272,8 @@ export class Hud {
     else if (kind === 'ground') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], ['Mouse', 'Aim'], [k.cameraNext, 'Sight'], [k.toggleControls, 'Controls']];
     else if (kind === 'jet' && s.tel.onGround && s.tel.airspeed < 5) hint = [[k.collectiveUp, 'Throttle up'], [k.wheelBrake, s.brake ? 'Release brake' : 'Parking brake'], [k.toggleControls, 'Controls']];
     else if (kind === 'jet' && s.tel.onGround) hint = [[k.pitchUp, 'Pull to rotate'], [k.collectiveUp, 'Throttle'], [k.gearToggle, 'Gear']];
-    else if (kind === 'jet') hint = [[`${k.collectiveUp}/${k.collectiveDown}`, 'Throttle'], [k.gearToggle, 'Gear'], [k.dropBomb, 'Bomb'], [k.cameraNext, 'Camera']];
+    else if (kind === 'jet' && s.autohoverEngaged) hint = [[k.autohoverToggle, 'Cancel autoland'], ['Stick', 'Take over']];
+    else if (kind === 'jet') hint = [[`${k.collectiveUp}/${k.collectiveDown}`, 'Throttle'], [k.gearToggle, 'Gear'], [k.autohoverToggle, 'Autoland'], [k.dropBomb, 'Bomb'], [k.cameraNext, 'Camera']];
     else if (s.engine === 'off' && s.tel.rotorRpm < 0.05) hint = [[k.engineToggle, 'Start engine'], [k.toggleControls, 'Controls']];
     else if (s.engine === 'starting') hint = [['', 'Rotor spooling up, wait for the green']];
     else if (s.tel.onGround && s.tel.rotorRpm >= TUNING.engine.greenMin) hint = [[k.collectiveUp, 'Raise collective to lift off'], [k.autohoverToggle, 'Autohover']];
@@ -353,7 +356,8 @@ export class Hud {
 
   private updatePills(s: HudState): void {
     const items: [string, string][] = s.destroyed ? [] : [...(s.combat ?? [])];
-    if (s.autohoverEngaged) items.push([s.autohoverActive ? 'autohover' : 'autohover standby', s.autohoverActive ? 'Autohover' : 'Autohover standby']);
+    if (s.autolandStatus) items.push(['autohover', s.autolandStatus]);
+    else if (s.autohoverEngaged) items.push([s.autohoverActive ? 'autohover' : 'autohover standby', s.autohoverActive ? 'Autohover' : 'Autohover standby']);
     const w = s.tel.warnings;
     let n = 0;
     for (const [bit, text, sev] of WARNINGS) {

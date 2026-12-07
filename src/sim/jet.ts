@@ -1,6 +1,7 @@
 import type { JetData } from '../data/vehicles';
 import type { SpawnOptions } from './body';
 import { clamp, DEG, G, smoothstep, Vec3 } from './math';
+import { JetAutoland } from './jetAutoland';
 import { RigidBody } from './rigid';
 import { SurfaceKind, type ControlInput, type Environment } from './types';
 
@@ -14,7 +15,13 @@ import { SurfaceKind, type ControlInput, type Environment } from './types';
  * thrust vectoring). Hands off, the jet holds its attitude.
  *
  * Controls: W/S pitch (nose down/up), A/D roll, Q/E rudder, Space/Shift throttle
- * (afterburner past 95 %), U gear, Z airbrake (wheel brakes on the ground), B parking brake.
+ * (afterburner past 95 %), U gear, Z airbrake (wheel brakes on the ground), B parking brake,
+ * X autoland (the game hands it the nearest runway).
+ *
+ * With the gear down near the ground the flight computer also eases the sink rate off
+ * before the wheels touch (a flare assist): hands off, it follows the glide the pilot set
+ * up and flares onto the runway; with the stick held it only stops a sink the gear could
+ * not take. A landing need not be flown to the inch.
  */
 export class Jet extends RigidBody {
   readonly kind = 'jet' as const;
@@ -50,6 +57,12 @@ export class Jet extends RigidBody {
   private stickRoll = 0;
   private stickPitch = 0;
   private stickYaw = 0;
+  readonly autoland = new JetAutoland();
+  /** Flare assist: holding the glide down to the runway, and the sink rate it was set up at. */
+  private flareHold = false;
+  private flareSink = 0;
+  /** What the wheels and brakes see this step: the pilot's input, or the autoland's. */
+  private readonly ctl: ControlInput = { pitch: 0, roll: 0, yaw: 0, collective: 0, engineToggle: false, autohoverToggle: false, brakeToggle: false, gearToggle: false, airbrake: false };
 
   constructor(readonly data: JetData, env: Environment) {
     super(env, data.fuel.capacity, data.mass.empty + data.mass.crew + data.mass.payloadStd);
@@ -90,6 +103,9 @@ export class Jet extends RigidBody {
     super.spawn(o);
     this.airbrakeOut = 0;
     this.stickRoll = this.stickPitch = this.stickYaw = 0;
+    this.autoland.disengage();
+    this.flareHold = false;
+    this.autohover.engaged = this.autohover.active = false;
     if (o.airborne) {
       this.pos.set(o.x, o.y, o.z);
       this.gearDown = false;
@@ -113,11 +129,28 @@ export class Jet extends RigidBody {
   protected forces(dt: number, input: ControlInput): void {
     const d = this.data, w = d.wing, h = d.handling;
     const m = this.mass();
+    // Autoland: X engages it (the game finds the runway); any stick or throttle input takes over again.
+    const al = this.autoland;
+    if (input.autohoverToggle && !this.destroyed) {
+      if (al.engaged) al.disengage();
+      else if (!this.tel.onGround && this.engine === 'running') al.engage(this.throttle);
+    }
+    if (al.engaged && (input.pitch !== 0 || input.roll !== 0 || input.collective !== 0)) al.disengage();
+    const ap = al.update(this, dt);
+    this.autohover.engaged = al.engaged;
+    this.autohover.active = ap !== null;
     if (input.brakeToggle) this.brake = !this.brake;
     // Never up with weight on the wheels: checked now, not from the last tick (a fresh jet has had none).
     if (input.gearToggle && !this.destroyed && !(this.gearDown && (this.tel.onGround || this.wheelsTouching()))) this.gearDown = !this.gearDown;
+    if (ap?.gearDown) this.gearDown = true;
     this.gearPos = clamp(this.gearPos + (this.gearDown ? dt : -dt) / 4, 0, 1);
-    this.airbrakeOut = clamp(this.airbrakeOut + (input.airbrake ? dt : -dt) * 1.5, 0, 1);
+    const ctl = this.ctl;
+    ctl.pitch = input.pitch;
+    ctl.roll = input.roll;
+    ctl.yaw = ap ? ap.steer : input.yaw;
+    ctl.airbrake = ap ? ap.airbrake : input.airbrake;
+    if (ap?.brake) this.brake = true;
+    this.airbrakeOut = clamp(this.airbrakeOut + (ctl.airbrake ? dt : -dt) * 1.5, 0, 1);
 
     // Engine: J starts it, or advancing the throttle does; a few seconds to light and spool.
     if (input.engineToggle) {
@@ -136,7 +169,7 @@ export class Jet extends RigidBody {
       if (this.startClock > 3.5) this.engine = 'running';
     }
     const running = this.engine === 'running' && !this.destroyed;
-    this.throttle = clamp(this.throttle + input.collective * dt * 0.55, 0, 1);
+    this.throttle = ap ? ap.throttle : clamp(this.throttle + input.collective * dt * 0.55, 0, 1);
     const target = running ? Math.max(0.12, this.throttle) : this.engine === 'starting' ? 0.12 * (this.startClock / 3.5) : 0;
     this.spool += (target - this.spool) * Math.min(1, dt / (target > this.spool ? d.engine.spool : d.engine.spool * 0.6));
     this.afterburner = running && this.throttle > 0.95 && this.spool > 0.9;
@@ -163,7 +196,10 @@ export class Jet extends RigidBody {
     if (aDeg > 80) cl *= Math.max(0, 1 - (aDeg - 80) / 10);
     const lift = qd * w.area * cl;
     const wave = 0.028 * smoothstep(0.82, 1.05, this.mach) - 0.01 * smoothstep(1.2, 1.8, this.mach);
-    const cd = w.cd0 + w.k * cl * cl + wave + w.gearDrag * this.gearPos + w.brakeDrag * this.airbrakeOut + 0.9 * Math.sin(Math.min(Math.PI / 2, Math.abs(a))) ** 2;
+    // Form drag of the airframe at high alpha: small while the wing still flies, large once it stalls,
+    // so a hard pull (a loop, a break turn) keeps enough energy to come round.
+    const bluff = 0.9 * Math.sin(Math.min(Math.PI / 2, Math.abs(a))) ** 2 * (0.2 + 0.8 * stall);
+    const cd = w.cd0 + w.k * cl * cl + wave + w.gearDrag * this.gearPos + w.brakeDrag * this.airbrakeOut + bluff;
     const drag = qd * w.area * cd;
     if (V > 1) {
       const vx = va.x / V, vy = va.y / V, vz = va.z / V;
@@ -186,19 +222,42 @@ export class Jet extends RigidBody {
     this.stickRoll = ease(this.stickRoll, input.roll, dt, 2.8, 4.5);
     this.stickPitch = ease(this.stickPitch, input.pitch, dt, 7, 9);
     this.stickYaw = ease(this.stickYaw, input.yaw, dt, 6, 8);
-    let qc = -this.stickPitch * h.pitchRate * DEG;
+    let qc = ap ? ap.wx : -this.stickPitch * h.pitchRate * DEG;
+    // Flare assist: gear down and near the ground (looking further ahead the faster it is coming
+    // down), the computer brings the sink rate down to what the gear takes by touchdown.
+    const agl = this.tel.radarAlt, sink = -this.vel.y;
+    const reach = this.flareHold ? 160 : Math.min(150, 20 + 3 * Math.max(0, sink));
+    const near = !ap && this.gearDown && !this.tel.onGround && V > 30 && agl < reach;
+    if (!near || input.pitch !== 0) this.flareHold = false;
+    else if (!this.flareHold && sink > 0.5) {
+      this.flareHold = true;
+      this.flareSink = clamp(sink, 1.5, 30);
+    }
+    if (near) {
+      const limit = 1.2 + 0.2 * agl;
+      // Hands off: no steeper than the glide it was flying, easing to a touch at about 1 m/s.
+      const target = this.flareHold ? Math.min(limit, this.flareSink) : limit;
+      const gam = Math.asin(clamp(this.vel.y / V, -1, 1)), gamD = Math.asin(clamp(-target / V, -0.35, 0));
+      const law = clamp(2.5 * (gamD - gam), -6 * DEG, 20 * DEG);
+      if (this.flareHold) qc = law;
+      else if (sink > limit) qc = Math.max(qc, law);
+    }
+    // Tail-strike protection: gear down close to the runway, the nose is held below the tail's angle.
+    if (this.gearDown && agl < 8 && (!this.tel.onGround || V > 40) && qc > 0) qc = Math.min(qc, (TAIL_PITCH - this.att.pitch) * 3);
     // The command may ask past the g limit; the wing's lift (and the alpha limiter) caps what it gets.
     const gMax = (h.gLimit * 1.5 * G) / Math.max(V, 30);
     qc = clamp(qc, -gMax * 0.5, gMax);
-    // The limiter eases the pull off as alpha nears its limit.
-    const lim = w.aoaLimit * DEG;
+    // The limiter eases the pull off as alpha nears its limit. At flying speeds that is just short of
+    // the stall, where the wing turns hardest; only a vectoring jet, slow, may point its nose past it.
+    const highAlpha = h.vectoring ? smoothstep(h.controlSpeed * 2.2, h.controlSpeed * 1.2, V) : 0;
+    const lim = (Math.min(w.aoaLimit, w.alphaStall - 3) + Math.max(0, w.aoaLimit - w.alphaStall + 3) * highAlpha) * DEG;
     if (qc > 0) qc *= clamp((lim - a) / (6 * DEG), 0, 1);
     if (qc < 0) qc *= clamp((lim + a + 10 * DEG) / (6 * DEG), 0, 1);
     // On the wheels the computer rotates gently, so a full pull at rotate speed lifts the nose
     // rather than slamming the tail into the runway.
     if (this.tel.onGround) qc = clamp(qc, -8 * DEG, 8 * DEG);
-    const pc = -this.stickRoll * h.rollRate * DEG * clamp(V / (h.controlSpeed * 1.6), 0.08, 1);
-    const yc = -this.stickYaw * h.yawRate * DEG;
+    const pc = ap ? ap.wz : -this.stickRoll * h.rollRate * DEG * clamp(V / (h.controlSpeed * 1.6), 0.08, 1);
+    const yc = ap ? ap.wy : -this.stickYaw * h.yawRate * DEG;
     const om = this.omega;
     // Roll is held softer than pitch, so the wings come round smoothly rather than snapping.
     const kq = 11 * auth, kr = 7 * auth, ky = 6 * auth;
@@ -214,7 +273,7 @@ export class Jet extends RigidBody {
     this.cmd.wx = qc;
     this.cmd.wz = pc;
 
-    touching(this, dt, input, m, running, V);
+    touching(this, dt, ctl, m, running, V);
     this.tel.vibration = 0.35 * stall * Math.min(1, qd / 20000) + (this.afterburner ? 0.06 : 0);
     const t = this.tel;
     t.airspeed = V;
@@ -278,8 +337,9 @@ export class Jet extends RigidBody {
         const wf = this.t1.set(fx, 0, fz).normalize();
         const vl = this.v.x * wf.x + this.v.z * wf.z;
         const vs = this.v.x * -wf.z + this.v.z * wf.x;
-        const braking = i > 0 && (this.brake || (input.airbrake && this.throttle < 0.3));
-        const roll = -Math.tanh(vl / 0.5) * (braking ? 0.55 : 0.02) * fn;
+        // Every wheel brakes (anti-skid, short strips): a jet stops in well under a kilometre.
+        const braking = this.brake || (input.airbrake && this.throttle < 0.3);
+        const roll = -Math.tanh(vl / 0.5) * (braking ? 0.85 : 0.02) * fn;
         const lat = -Math.tanh(vs / 0.3) * 0.8 * fn;
         this.applyAt(nrm.x * fn + wf.x * roll - wf.z * lat, nrm.y * fn, nrm.z * fn + wf.z * roll + wf.x * lat, r);
       });
@@ -288,8 +348,10 @@ export class Jet extends RigidBody {
     if (hullTouch > 0 && !this.destroyed) {
       // A belly landing on a runway can be survived slowly; anything else at speed cannot.
       // A scrape (a tail strike, a belly slide) wears the airframe; hitting hard destroys it.
-      if (this.impact > d.damage.crash || (V > 60 && this.impact > 3)) this.destroy('Crashed');
-      else this.takeHit(0.0006 * V * dt * 60, 'Crashed');
+      // With the gear down a scrape is a tail strike: it dents the jet, it does not wreck it.
+      const gear = this.gearPos > 0.95;
+      if (this.impact > d.damage.crash || (V > 60 && this.impact > 3 && !gear)) this.destroy('Crashed');
+      else this.takeHit(0.0006 * V * dt * 60 * (gear ? 0.1 : 1), gear ? 'Tail strike' : 'Crashed');
     }
     if (n > 0) {
       if (this.impact > d.damage.crash) this.destroy('Crashed');
@@ -301,6 +363,9 @@ export class Jet extends RigidBody {
     return n + hullTouch;
   }
 }
+
+/** Highest nose-up attitude near the runway with the gear down: short of where the tail meets it. */
+const TAIL_PITCH = 12 * DEG;
 
 /** Move a smoothed stick toward the key input, faster when centring than when deflecting. */
 function ease(cur: number, want: number, dt: number, up: number, back: number): number {

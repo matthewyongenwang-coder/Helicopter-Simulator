@@ -522,6 +522,7 @@ export class Game {
     const live = !this.paused && this.ready && this.mode === 'fly';
     if (live) {
       this.env.setAgl(h.tel.radarAlt);
+      if (h instanceof Jet && h.autoland.engaged && !h.autoland.runway) this.findRunway(h);
       this.sim.advance(dt);
       this.flightTime += dt;
       for (const a of this.sim.takeGameActions()) this.handleAction(a);
@@ -703,8 +704,9 @@ export class Game {
       this.engine.toScene(this.renderPos.x + f.x, this.renderPos.y + f.y, this.renderPos.z + f.z, this.aimV);
       this.aimV.project(cam);
       this.boresightY = THREE.MathUtils.clamp(this.aimV.y, -0.8, 0.8);
+      this.boresightX = THREE.MathUtils.clamp(this.aimV.x, -0.8, 0.8);
     }
-    this.aimV.set(0, this.aimNdcY, 0.5).unproject(cam).sub(cam.position).normalize();
+    this.aimV.set(this.aimNdcX, this.aimNdcY, 0.5).unproject(cam).sub(cam.position).normalize();
     const ray = this.combatInput.ray!;
     ray.ox = w.x; ray.oy = w.y; ray.oz = w.z;
     ray.dx = this.aimV.x; ray.dy = this.aimV.y; ray.dz = this.aimV.z;
@@ -986,6 +988,27 @@ export class Game {
     return AIM_NDC_Y[this.rig.mode];
   }
 
+  /** Where the reticle sits across the screen: the nose's line for a jet (the chase camera does not roll with it), else the centre. */
+  get aimNdcX(): number {
+    return this.rig.bodyChase && this.rig.mode !== 'orbit' && !this.rig.freeAim ? this.boresightX : 0;
+  }
+
+  /** Autoland: the nearest runway (the team's own in a match), or give up if there is none in reach. */
+  private findRunway(j: Jet): void {
+    let list = this.world.airfieldsNear(j.pos.x, j.pos.z, 60000);
+    if (this.match) list = list.filter((a) => a.team === undefined || a.team === this.team);
+    let best = null as (typeof list)[number] | null, bestD = Infinity;
+    for (const a of list) {
+      const d = Math.hypot(a.x - j.pos.x, a.z - j.pos.z);
+      if (d < bestD) {
+        bestD = d;
+        best = a;
+      }
+    }
+    if (best) j.autoland.runway = best;
+    else j.autoland.disengage();
+  }
+
   /** The anti-aircraft truck's radar has an aircraft. */
   radarLock = false;
 
@@ -1064,6 +1087,7 @@ export class Game {
 
   /** Jets: the nose's line on screen, this frame. */
   private boresightY = 0.3;
+  private boresightX = 0;
   /** Ground vehicles: where the gun actually points (world), for the marker beside the reticle. */
   readonly barrelMark = { x: 0, y: 0, z: 0, on: false };
 

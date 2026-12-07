@@ -110,4 +110,79 @@ describe('jets', () => {
       expect(j.pos.y).toBeGreaterThan(150);
     });
   }
+
+  for (const id of Object.keys(JETS)) {
+    it(`${id}: a full pull from cruise comes all the way round a loop without stalling`, () => {
+      const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 1500, z: 0, heading: 0, airborne: true, speed: 230 });
+      const j = sim.body as Jet;
+      sim.run(1);
+      sim.keyDown('KeyS');
+      let turned = 0, minV = Infinity;
+      sim.run(35, () => {
+        if (turned >= 2 * Math.PI) return;
+        turned += j.omega.x / 120;
+        minV = Math.min(minV, j.tel.airspeed);
+      });
+      expect(j.destroyed).toBe(false);
+      expect(turned).toBeGreaterThan(2 * Math.PI);
+      expect(minV).toBeGreaterThan(60);
+    });
+
+    it(`${id}: autoland flies round to the runway, lands and stops on the centre line`, () => {
+      // Starting abeam the far end, heading the wrong way: it has to go out to the fix and turn in.
+      const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 2000, z: -1000, y: 400, heading: 0, airborne: true, speed: 230 });
+      const j = sim.body as Jet;
+      sim.run(1);
+      sim.keyDown('KeyX');
+      sim.tick();
+      sim.keyUp('KeyX');
+      expect(j.autoland.phase).toBe('searching');
+      j.autoland.runway = { x: 0, y: 0, z: 0, heading: 0.3, grade: 0, length: 1300 };
+      sim.run(400);
+      expect(j.destroyed).toBe(false);
+      expect(j.health).toBeGreaterThan(0.95);
+      expect(j.autoland.engaged).toBe(false);
+      expect(j.tel.onGround).toBe(true);
+      expect(j.tel.airspeed).toBeLessThan(2);
+      const along = j.pos.x * Math.sin(0.3) - j.pos.z * Math.cos(0.3), across = j.pos.x * Math.cos(0.3) + j.pos.z * Math.sin(0.3);
+      expect(Math.abs(along)).toBeLessThan(650);
+      expect(Math.abs(across)).toBeLessThan(5);
+    });
+
+    it(`${id}: hands off with the gear down, the flare assist sets a descending jet down gently`, () => {
+      const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 60, z: 0, heading: 0, airborne: true, speed: 100 });
+      const j = sim.body as Jet;
+      sim.keyDown('KeyU');
+      sim.tick();
+      sim.keyUp('KeyU');
+      sim.keyDown('ShiftLeft');
+      sim.run(0.8);
+      sim.keyUp('ShiftLeft');
+      sim.keyDown('KeyW');
+      sim.run(0.15);
+      sim.keyUp('KeyW');
+      let touch = -1;
+      sim.run(30, () => {
+        if (j.tel.onGround && touch < 0) touch = j.tel.lastImpact;
+      });
+      expect(j.destroyed).toBe(false);
+      expect(touch).toBeGreaterThanOrEqual(0);
+      expect(touch).toBeLessThan(JETS[id].damage.hardLanding);
+    });
+  }
+
+  it('any stick input hands the jet back from autoland', () => {
+    const sim = new Simulation(JETS.f16, new FlatEnvironment(), { x: 0, y: 1500, z: 0, heading: 0, airborne: true, speed: 230 });
+    const j = sim.body as Jet;
+    sim.keyDown('KeyX');
+    sim.tick();
+    sim.keyUp('KeyX');
+    j.autoland.runway = { x: 0, y: 0, z: -30000, heading: 0, grade: 0, length: 1700 };
+    sim.run(2);
+    expect(j.autohover.active).toBe(true);
+    sim.keyDown('KeyA');
+    sim.tick();
+    sim.keyUp('KeyA');
+    expect(j.autoland.engaged).toBe(false);
+  });
 });

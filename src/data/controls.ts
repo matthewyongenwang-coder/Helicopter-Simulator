@@ -65,7 +65,7 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
 
 export const ACTION_LABELS: Record<Action, string> = {
   engineToggle: 'Engine start / stop',
-  autohoverToggle: 'Autohover',
+  autohoverToggle: 'Autohover · autoland (jets)',
   collectiveUp: 'Collective up · throttle up · brake (ground)',
   collectiveDown: 'Collective down · throttle down',
   pitchDown: 'Pitch nose down · drive forward',

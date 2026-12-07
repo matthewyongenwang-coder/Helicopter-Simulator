@@ -10,7 +10,8 @@ export interface CombatHudFrame {
   combat: Combat;
   events: CombatEvent[];
   project: Projector;
-  /** Reticle height as normalised device y. */
+  /** Reticle position as normalised device x and y. */
+  aimNdcX: number;
   aimNdcY: number;
   /** Camera forward on the ground plane (unit x, z), for threat bearings. */
   camFx: number;
@@ -175,6 +176,7 @@ export class CombatHud {
 
     // Reticle: where the sight line points; red over a compound.
     this.reticle.style.top = `${((1 - f.aimNdcY) / 2) * 100}%`;
+    this.reticle.style.left = `${((1 + f.aimNdcX) / 2) * 100}%`;
     this.reticle.classList.toggle('on-target', !!c.aim.compound);
     this.reticle.classList.toggle('dead', !f.alive);
 
