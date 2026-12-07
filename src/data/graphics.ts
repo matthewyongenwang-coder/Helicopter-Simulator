@@ -22,6 +22,11 @@ export interface GraphicsPreset {
   clouds: boolean;
   /** HDR bloom, sun shafts and colour grading. */
   postfx: boolean;
+  /** Ambient-occlusion taps per pixel (0 off; needs postfx). */
+  aoSamples: number;
+  /** Radius of the sun's shadow map around the camera at low altitude, and its widest reach from high up, m. */
+  shadowNear: number;
+  shadowFar: number;
   /** Softening of shadow edges, in shadow-map texels. */
   shadowSoftness: number;
   workers: number;
@@ -44,6 +49,9 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     waterDetail: 3,
     clouds: false,
     postfx: false,
+    aoSamples: 0,
+    shadowNear: 60,
+    shadowFar: 60,
     shadowSoftness: 1,
     workers: 2,
   },
@@ -63,6 +71,9 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     waterDetail: 5,
     clouds: true,
     postfx: true,
+    aoSamples: 8,
+    shadowNear: 70,
+    shadowFar: 420,
     shadowSoftness: 2,
     workers: 4,
   },
@@ -82,6 +93,9 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     waterDetail: 6,
     clouds: true,
     postfx: true,
+    aoSamples: 14,
+    shadowNear: 90,
+    shadowFar: 700,
     shadowSoftness: 3,
     workers: 6,
   },

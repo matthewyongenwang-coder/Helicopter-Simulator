@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { setFogSun } from './atmosphere';
+import { setFogLayers, setFogSun } from './atmosphere';
 import type { Engine } from './engine';
 
 /** GLSL shared by the sky dome and anything that reflects it (water). */
@@ -171,6 +171,12 @@ export class Sky {
     this.hemi.intensity = 0.35 + 1.5 * this.daylight + 0.5 * this.overcast * this.daylight;
     this.fog.color.copy(hor);
     this.fog.density = (2.0 / this.engine.quality.viewDistance) * this.haze;
+    // Mist pools low after a cold night and burns off by mid-morning; a little lingers at dusk.
+    const h = this.timeOfDay;
+    const morning = ss(4.5, 6.5, h) * (1 - ss(8.5, 11.5, h));
+    const evening = ss(17.5, 20, h) * (1 - ss(22, 24, h));
+    const mist = (0.00006 + 0.00032 * morning + 0.00008 * evening + 0.00005 * night) * Math.min(this.haze, 2.5);
+    setFogLayers(1400 + 600 * this.overcast, mist, 45 + 35 * morning);
   }
 
   /** A second dome sharing this one's material, for rendering the sky into an environment map. */

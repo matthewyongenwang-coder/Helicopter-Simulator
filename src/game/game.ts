@@ -214,6 +214,8 @@ export class Game {
   private pmrem!: THREE.PMREMGenerator;
   private envTarget: THREE.WebGLRenderTarget | null = null;
   private envTimer = 0;
+  private shadowR = 0;
+  private readonly shadowTmp = { fwd: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), c: new THREE.Vector3() };
   private cloudDrift = new THREE.Vector2();
 
   constructor(opts: GameOptions) {
@@ -582,6 +584,7 @@ export class Game {
     if (!this.ready && this.terrain.settled && this.props.settled && this.terrain.stats.generated > 0) this.ready = true;
     this.focus.copy(m.root.position);
     this.sky.update(this.focus);
+    this.fitShadows();
     this.water.update(this.sky.daylight);
     this.updateEnvironmentMap(dt);
     this.onFrame?.(dt);
@@ -649,18 +652,65 @@ export class Game {
     sun.castShadow = q.shadows;
     if (q.shadows) {
       sun.shadow.mapSize.set(q.shadowMapSize, q.shadowMapSize);
-      const cam = sun.shadow.camera as THREE.OrthographicCamera;
-      const r = q.shadowMapSize >= 4096 ? 90 : 70;
-      cam.left = -r; cam.right = r; cam.top = r; cam.bottom = -r;
-      cam.near = 1;
-      cam.far = 1000;
-      cam.updateProjectionMatrix();
-      sun.shadow.bias = -0.0004;
-      sun.shadow.normalBias = 0.04;
+      // Extent and bias are fitted to the view each frame (fitShadows).
+      this.shadowR = 0;
       sun.shadow.radius = q.shadowSoftness;
     }
     this.envScene.add(this.sky.envDome());
     this.pmrem = new THREE.PMREMGenerator(this.engine.renderer);
+  }
+
+  /**
+   * Fit the sun's shadow map to the view: tight around the aircraft near the ground
+   * (crisp contact shadows), wider and pushed ahead of the camera higher up so whole
+   * streets and woods are shadowed from the air. The size moves in steps, and the
+   * centre snaps to whole shadow texels, so the edges never crawl.
+   */
+  private fitShadows(): void {
+    const q = this.engine.quality;
+    const sun = this.sky.sun;
+    if (!q.shadows || !sun.castShadow) return;
+    const cam = this.engine.camera;
+    const o = this.engine.origin;
+    const agl = Math.max(0, cam.position.y - this.env.ground(cam.position.x + o.x, cam.position.z + o.z));
+    const step = 1.3;
+    const want = THREE.MathUtils.clamp(q.shadowNear + agl * 1.8, q.shadowNear, q.shadowFar);
+    let r = q.shadowNear * step ** Math.round(Math.log(want / q.shadowNear) / Math.log(step));
+    r = Math.min(r, q.shadowFar);
+    const sc = sun.shadow.camera as THREE.OrthographicCamera;
+    const reach = 400 + r;
+    if (r !== this.shadowR) {
+      this.shadowR = r;
+      sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r;
+      sc.near = 1;
+      sc.far = reach * 2 + 200;
+      sc.updateProjectionMatrix();
+      const texel = (2 * r) / q.shadowMapSize;
+      sun.shadow.normalBias = 0.03 + texel * 0.9;
+      sun.shadow.bias = -0.0004 * (90 / Math.max(90, r)) ** 0.5;
+    }
+    // Centre: on the aircraft when tight, ahead along the view when wide.
+    const t = this.shadowTmp;
+    cam.getWorldDirection(t.fwd);
+    t.fwd.y = 0;
+    if (t.fwd.lengthSq() > 1e-6) t.fwd.normalize();
+    const ahead = ((r - q.shadowNear) / r) * r * 0.55;
+    t.c.copy(this.focus).addScaledVector(t.fwd, ahead);
+    // Snap the centre to the texel grid of the light's view.
+    const d = this.sky.uniforms.uSunDir.value;
+    t.right.set(0, 1, 0).cross(d);
+    if (t.right.lengthSq() < 1e-6) t.right.set(1, 0, 0);
+    t.right.normalize();
+    t.up.copy(d).cross(t.right).normalize();
+    const texel = (2 * r) / q.shadowMapSize;
+    const x = t.c.dot(t.right), y = t.c.dot(t.up), z = t.c.dot(d);
+    t.c.copy(t.right).multiplyScalar(Math.round(x / texel) * texel)
+      .addScaledVector(t.up, Math.round(y / texel) * texel)
+      .addScaledVector(d, z);
+    sun.target.position.copy(t.c);
+    sun.position.copy(t.c).addScaledVector(d, reach);
+    sun.target.updateMatrixWorld();
+    sun.updateMatrixWorld();
   }
 
   /** Re-render the sky into the environment map every couple of seconds as the light changes. */

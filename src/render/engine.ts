@@ -75,12 +75,17 @@ export class Engine {
     this.resize();
   }
 
+  private postKey = '';
+
   private setupPost(): void {
-    const want = this.quality.postfx;
-    if (want && !this.postfx) this.postfx = new PostFX(this.renderer, this.quality.antialias ? 4 : 0);
-    else if (!want && this.postfx) {
-      this.postfx.dispose();
-      this.postfx = null;
+    const q = this.quality;
+    const want = q.postfx;
+    const opts = { samples: q.antialias ? 4 : 0, aoSamples: q.aoSamples };
+    const key = want ? JSON.stringify(opts) : '';
+    if (key !== this.postKey) {
+      this.postfx?.dispose();
+      this.postfx = want ? new PostFX(this.renderer, opts) : null;
+      this.postKey = key;
     }
     this.hdrGain.value = want ? 1.9 : 1.1;
   }
