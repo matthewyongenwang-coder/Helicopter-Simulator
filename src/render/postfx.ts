@@ -30,9 +30,10 @@ export const POST = {
   adaptKey: 0.2,
   /** Natural-log band around the key left alone, so ordinary daylight views keep their tuned look. */
   adaptDeadZone: 0.45,
-  adaptAmount: 0.6,
+  adaptAmount: 0.5,
   adaptMin: 0.75,
-  adaptMax: 1.8,
+  /** Night and dusk stay dark: the eye lifts them only a little. */
+  adaptMax: 1.3,
   adaptSpeedUp: 0.9,
   adaptSpeedDown: 2.2,
 };

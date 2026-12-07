@@ -43,6 +43,13 @@ float cloudColumn(vec2 xz) {
   top -= 0.16 * (c_noise(q * 7.3 + 1.7) - 0.35) * (1.0 - 0.6 * uCover);
   return top;
 }
+// A cheaper, coarser column for light samples toward the sun.
+float cloudColumnLo(vec2 xz) {
+  vec2 q = (xz + uCloudWind) / 1900.0;
+  float n = (c_noise(q) * 0.5 + c_noise(q * 2.07 + vec2(17.13, 9.71)) * 0.25) / 0.75;
+  float thr = mix(0.82, 0.08, uCover);
+  return smoothstep(thr, thr + 0.28, n) * (0.5 + 0.5 * uCover);
+}
 `;
 
 export interface CloudUniforms {
@@ -77,7 +84,7 @@ export class Clouds {
       uStorm: { value: 0 },
       uFlash: { value: 0 },
     };
-    const steps = engine.qualityName === 'high' ? 14 : 9;
+    const steps = engine.qualityName === 'high' ? 15 : 10;
     this.mat = new THREE.ShaderMaterial({
       uniforms: { ...sky.uniforms, ...this.uniforms, ...this.extra },
       defines: { STEPS: steps },
@@ -110,16 +117,29 @@ export class Clouds {
           t1 = min(t1, t0 + 2600.0);
           float depth = uCloudTop - uCloudBase;
           float dt = (t1 - t0) / float(STEPS);
-          // White-noise jitter hides the banding of a short march without leaving a pattern.
-          float jitter = 0.5 + 0.6 * (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5);
+          // White-noise jitter hides the banding of a short march without leaving a pattern
+          // (a structured dither reads as ripples on the lit faces).
+          float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
           bool entered = false;
+          float tEnter = 0.0;
           float T = 1.0;
           vec3 acc = vec3(0.0);
-          float sunVis = -1.0;
           float mu = dot(rd, uSunDir);
-          float phase = 0.55 + 0.9 * pow(max(mu, 0.0), 8.0) + 0.25 * mu;
-          vec3 amb = mix(uHorizon, uZenith, 0.35) * 1.25 + vec3(0.04) * uDaylight;
-          vec3 sun = uSunColor * (1.0 - 0.75 * uOvercast) * 1.6;
+          // Two-lobe Henyey-Greenstein phase: a bright forward lobe (silver linings round the
+          // sun) and a broad back lobe, normalised so the average over the sphere is 1.
+          float g1 = 0.78, g2 = -0.2;
+          float hg1 = (1.0 - g1 * g1) / pow(1.0 + g1 * g1 - 2.0 * g1 * mu, 1.5);
+          float hg2 = (1.0 - g2 * g2) / pow(1.0 + g2 * g2 - 2.0 * g2 * mu, 1.5);
+          float phase = min(mix(hg2, hg1, 0.22), 7.0);
+          // Light scattered many times forgets its direction: a flatter phase for those orders.
+          float phaseMS = mix(1.0, phase, 0.25);
+          vec3 skyAmb = mix(uHorizon, uZenith, 0.45) * 1.35 + vec3(0.04) * uDaylight;
+          // Light bounced up from the ground below: dim, and tinted by it.
+          vec3 groundAmb = uHorizon * vec3(0.55, 0.52, 0.46) * 0.55;
+          // Moonlight is far dimmer than the moon's disc suggests: keep night clouds faint.
+          vec3 sun = uSunColor * (1.0 - 0.75 * uOvercast) * 1.7 * mix(0.22, 1.0, smoothstep(0.05, 0.4, uDaylight));
+          float sunUp = max(uSunDir.y, 0.12);
+          float sigma = 0.0042 + 0.0036 * uCover;
           for (int i = 0; i < STEPS; i++) {
             float t = t0 + (float(i) + jitter) * dt;
             vec3 p = ro + rd * t;
@@ -136,6 +156,7 @@ export class Clouds {
                 float hq = (q.y - uCloudBase) / depth;
                 if (cloudColumn(q.xz + uCloudOrigin) - hq > 0.0 && hq > -0.02) hi = mid; else lo = mid;
               }
+              tEnter = hi;
               t = hi + 0.5 * dt * 0.5;
               p = ro + rd * t;
               h = (p.y - uCloudBase) / depth;
@@ -143,17 +164,22 @@ export class Clouds {
               d = smoothstep(0.0, 0.12, top - h) * smoothstep(-0.02, 0.06, h);
             }
             if (d > 0.002) {
-              if (sunVis < 0.0) {
-                // Once per pixel: how much cloud lies toward the sun from where the ray first enters.
-                vec3 ps = p + uSunDir * 260.0;
-                float occ = max(cloudColumn(ps.xz + uCloudOrigin) - (ps.y - uCloudBase) / depth, 0.0);
-                sunVis = exp(-occ * depth * 0.008);
-              }
-              // Light reaching this point from above: less the deeper inside the column.
-              float below = max(top - h, 0.0) * depth;
-              float lit = exp(-below * (0.0045 + 0.004 * uCover)) * mix(0.3, 1.0, sunVis);
-              float ao = mix(0.42, 1.0, clamp(h * 1.4, 0.0, 1.0));
-              vec3 c = amb * ao * (1.0 - 0.55 * uStorm) + sun * lit * phase;
+              // Cloud between here and the sun: up through the column's top, and across to any
+              // neighbouring tower standing in the sun's way.
+              float upPath = max(top - h, 0.0) * depth / sunUp;
+              vec3 ps = p + uSunDir * 220.0;
+              float side = max(cloudColumnLo(ps.xz + uCloudOrigin) - (ps.y - uCloudBase) / depth, 0.0) * depth;
+              float od = (upPath * 0.75 + side * 1.1) * sigma;
+              // Beer's law for the direct light, plus fading higher orders of scattering.
+              float direct = exp(-od);
+              float multi = 0.34 * exp(-od * 0.25) + 0.14 * exp(-od * 0.07);
+              // Powder: just inside a lit face, little light has yet been scattered toward the eye,
+              // so crevices facing away from the sun read darker (strongest with the sun behind you).
+              float into = (t - tEnter) * d;
+              float powder = mix(1.0, 1.0 - exp(-into * 0.03), 0.55 * (0.5 - 0.5 * mu));
+              float ao = clamp(h * 1.3, 0.0, 1.0);
+              vec3 amb = mix(groundAmb, skyAmb, ao) * mix(0.55, 1.0, ao) * (1.0 - 0.55 * uStorm);
+              vec3 c = amb + sun * (direct * phase + multi * phaseMS) * powder;
               c += vec3(0.75, 0.8, 1.0) * uFlash * (0.6 + 0.4 * ao);
               float a = 1.0 - exp(-d * dt * (0.012 + 0.01 * uCover));
               acc += T * a * c;
