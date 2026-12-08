@@ -25,6 +25,8 @@ export class Engine {
   /** World position of the scene origin (x, z only: heights stay small). */
   readonly origin = { x: 0, z: 0 };
   private rebaseListeners: (() => void)[] = [];
+  /** Passes drawn before the frame itself (the water's reflection). */
+  private preRender: (() => void)[] = [];
   /** Shared uniform: the origin wrapped to a tile period, for world-anchored shader noise. */
   readonly originUniform = { value: new THREE.Vector2() };
   readonly timeUniform = { value: 0 };
@@ -99,6 +101,11 @@ export class Engine {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Run a pass before each frame is drawn (not through the night-vision goggles). */
+  beforeRender(fn: () => void): void {
+    this.preRender.push(fn);
+  }
+
   onRebase(fn: () => void): void {
     this.rebaseListeners.push(fn);
   }
@@ -123,6 +130,7 @@ export class Engine {
   render(dt = 0, daylight = 1): void {
     const flash = this.flash;
     this.flash *= Math.exp(-dt * 4);
+    for (const fn of this.preRender) fn();
     if (this.nightVision.enabled) {
       this.nightVision.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure);
       return;

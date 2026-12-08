@@ -229,6 +229,7 @@ export class Game {
     this.clouds = new Clouds(this.engine, this.sky);
     this.terrain = new TerrainSystem(this.engine, this.pool, this.craters, this.clouds.enabled ? this.clouds.uniforms : undefined, this.sky.uniforms.uSunDir);
     this.water = new Water(this.engine, this.sky);
+    this.water.heightAt = (x, z) => this.env.ground(x, z);
     this.props = new PropSystem(this.engine, this.pool, {
       onStructures: (key, cell) => {
         this.buildings.restore(key, cell.colliders, cell.x0, cell.z0);

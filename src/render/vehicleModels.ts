@@ -3,10 +3,11 @@ import type { Station } from '../data/aircraftVisual';
 import { isGround, isJet, type GroundData, type JetData, type VehicleSpec } from '../data/vehicles';
 import { LOADOUTS } from '../data/weapons';
 import type { CockpitFrame } from './cockpit';
-import { PartBatch, skinTextures, stationAt } from './heliDetail';
+import { bevelBox, PartBatch, skinTextures, stationAt } from './heliDetail';
 import { buildHeliModel, loft, type HeliModel } from './heliModel';
 import { merge, paint as tint } from './ordnance';
 import { CrewStation, JetCockpit, jetTub, type CrewGeo } from './vehicleInteriors';
+import { weather } from './weathering';
 
 /**
  * Models for the jets and ground vehicles. They return the helicopter model's
@@ -49,7 +50,7 @@ const P = (x: number, y: number, z: number) => ({ x, y, z });
 class Kit {
   readonly batch = new PartBatch();
   box(p: THREE.Object3D, m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void {
-    this.batch.add(new THREE.BoxGeometry(w, h, d), m, p, P(x, y, z), E(rx, ry, rz));
+    this.batch.add(bevelBox(w, h, d), m, p, P(x, y, z), E(rx, ry, rz));
   }
   /** A cylinder along an axis: 'y' up, 'x' with `rTop` toward +X, 'z' with `rTop` toward −Z (forward). */
   cyl(p: THREE.Object3D, m: THREE.Material, rTop: number, rBot: number, len: number, x: number, y: number, z: number, axis: 'x' | 'y' | 'z' = 'y', segs = 12, rx = 0, ry = 0, rz = 0): void {
@@ -1289,7 +1290,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
 
 /** Model for any vehicle. */
 export function buildVehicleModel(spec: VehicleSpec): VehicleModel {
-  if (isJet(spec)) return buildJetModel(spec);
-  if (isGround(spec)) return buildGroundModel(spec);
-  return { ...buildHeliModel(spec), kind: 'heli' };
+  const m: VehicleModel = isJet(spec) ? buildJetModel(spec) : isGround(spec) ? buildGroundModel(spec) : { ...buildHeliModel(spec), kind: 'heli' };
+  weather(m.root, m.materials, m.kind);
+  return m;
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { AircraftData } from '../data/aircraft';
 import { AIRCRAFT_VISUAL, type Station } from '../data/aircraftVisual';
 import { LOADOUTS } from '../data/weapons';
-import { bladeGeometry, boxUV, hullSide, PartBatch, skinTextures, stationAt } from './heliDetail';
+import { bevelBox, bladeGeometry, boxUV, hullSide, PartBatch, skinTextures, stationAt } from './heliDetail';
 import { Cockpit, type CockpitFrame } from './cockpit';
 import { missileGeometry } from './ordnance';
 
@@ -159,7 +159,7 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   const blob = (b: number[], mat: THREE.Material, parent: THREE.Object3D) =>
     add(new THREE.SphereGeometry(1, 28, 18).scale(b[3], b[4], b[5]), mat, parent, b[0], b[1], b[2]);
   const slab = (s: (number | undefined)[], mat: THREE.Material, parent: THREE.Object3D) => {
-    const m = add(new THREE.BoxGeometry(s[3]!, s[4]!, s[5]!), mat, parent, s[0], s[1], s[2]);
+    const m = add(bevelBox(s[3]!, s[4]!, s[5]!), mat, parent, s[0], s[1], s[2]);
     if (s[6]) m.rotation.x = s[6];
     return m;
   };

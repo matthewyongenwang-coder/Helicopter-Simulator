@@ -4,8 +4,10 @@ import { SKY_GLSL, type Sky } from './sky';
 
 /**
  * One large plane at sea level that follows the camera. Waves are analytic
- * (summed directional sines evaluated per pixel), with fresnel reflection of
- * the sky function and a sun glint.
+ * (summed directional sines evaluated per pixel), with fresnel reflection and a
+ * sun glint. On high quality the scene is drawn mirrored in the sea plane each
+ * frame, so the water reflects the shore, the hills, the city and the clouds;
+ * otherwise (and past the reflection's edges) it reflects the sky function.
  */
 export class Water {
   readonly mesh: THREE.Mesh;
@@ -22,6 +24,9 @@ export class Water {
       uDaylight: { value: 1 },
       uWind: { value: new THREE.Vector2(1, 0.3).normalize() },
       uChop: { value: 1 },
+      tReflect: { value: null },
+      uReflectMatrix: { value: new THREE.Matrix4() },
+      uReflectOn: { value: 0 },
     };
     const octaves = engine.quality.waterDetail;
     const mat = new THREE.ShaderMaterial({
@@ -51,6 +56,9 @@ export class Water {
         uniform float uDaylight;
         uniform vec2 uWind;
         uniform float uChop;
+        uniform sampler2D tReflect;
+        uniform mat4 uReflectMatrix;
+        uniform float uReflectOn;
         varying vec3 vWorld;
         varying vec2 vWave;
         #include <fog_pars_fragment>
@@ -87,6 +95,15 @@ export class Water {
           vec3 R = reflect(-V, N);
           R.y = abs(R.y) + 0.02;
           vec3 refl = skyColor(normalize(R));
+          if (uReflectOn > 0.5) {
+            // The mirrored scene, pushed about by the wave slope (less with distance, where
+            // the waves are finer than a pixel and the image would only shimmer).
+            vec4 rc = uReflectMatrix * vec4(vWorld, 1.0);
+            vec2 ruv = rc.xy / rc.w + sl * (0.05 / (1.0 + dist * 0.0015));
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.04), ruv) * smoothstep(vec2(1.0), vec2(0.96), ruv);
+            vec3 mirror = texture2D(tReflect, clamp(ruv, 0.001, 0.999)).rgb;
+            refl = mix(refl, mirror, edge.x * edge.y);
+          }
           // Water body colour: darker looking straight down, lighter on wave faces toward the sun.
           float facing = max(dot(N, uSunDir), 0.0);
           vec3 body = (uDeep + uScatter * 0.25 * facing) * (0.08 + 0.92 * uDaylight);
@@ -121,10 +138,100 @@ export class Water {
     this.floor = new THREE.Mesh(geo, this.floorMat);
     this.floor.frustumCulled = false;
     engine.scene.add(this.floor);
+    engine.beforeRender(() => this.renderReflection());
   }
 
   private floor: THREE.Mesh;
   private floorMat: THREE.MeshBasicMaterial;
+  private reflectTarget: THREE.WebGLRenderTarget | null = null;
+  /** World ground height, so the reflection is drawn only while some sea or lake is in view. */
+  heightAt: ((x: number, z: number) => number) | null = null;
+  private waterInView = true;
+  private viewCheck = 0;
+  private reflectFrame = 0;
+  private readonly ray = new THREE.Vector3();
+  private mirrorCam = new THREE.PerspectiveCamera();
+  private readonly seaPlane = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.05)];
+  private readonly tmp = { fwd: new THREE.Vector3(), up: new THREE.Vector3(), size: new THREE.Vector2() };
+  private static readonly BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+
+  /**
+   * Draw the scene mirrored in the sea plane into a reduced-size target. The mirror
+   * camera sits as far below the surface as the camera is above it; everything under
+   * the surface is clipped away, and the shadow maps from the main frame are reused.
+   */
+  private renderReflection(): void {
+    const e = this.engine, scale = e.quality.reflectionScale;
+    const cam = e.camera, u = this.uniforms;
+    const on = scale > 0 && this.mesh.visible && cam.position.y > 0.5;
+    u.uReflectOn.value = on ? 1 : 0;
+    if (!on) {
+      if (scale <= 0 && this.reflectTarget) {
+        this.reflectTarget.dispose();
+        this.reflectTarget = null;
+      }
+      return;
+    }
+    // Is any water in view? Cast a coarse grid of rays from the camera to the sea plane
+    // a few times a second (hills in between are ignored: this only has to be cautious).
+    if (this.heightAt && --this.viewCheck <= 0) {
+      this.viewCheck = 12;
+      this.waterInView = false;
+      const o = e.origin;
+      for (let j = 0; j < 6 && !this.waterInView; j++) {
+        for (let i = 0; i < 9; i++) {
+          this.ray.set((i / 8) * 2 - 1, -1 + (j / 5) * 1.02, 0.5).unproject(cam).sub(cam.position).normalize();
+          if (this.ray.y > -1e-3) continue;
+          const t = Math.min(-cam.position.y / this.ray.y, e.quality.viewDistance);
+          const x = cam.position.x + this.ray.x * t + o.x, z = cam.position.z + this.ray.z * t + o.z;
+          if (this.heightAt(x, z) < 0.5) { this.waterInView = true; break; }
+        }
+      }
+    }
+    if (!this.waterInView) {
+      u.uReflectOn.value = 0;
+      return;
+    }
+    // Every other frame: the texture keeps the projection it was drawn with, so a
+    // frame-old reflection still lines up with the scene.
+    if ((this.reflectFrame++ & 1) === 1 && this.reflectTarget) return;
+    const r = e.renderer;
+    r.getDrawingBufferSize(this.tmp.size);
+    const w = Math.max(1, Math.floor(this.tmp.size.x * scale)), h = Math.max(1, Math.floor(this.tmp.size.y * scale));
+    if (!this.reflectTarget) {
+      this.reflectTarget = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: true });
+      u.tReflect.value = this.reflectTarget.texture;
+    } else if (this.reflectTarget.width !== w || this.reflectTarget.height !== h) this.reflectTarget.setSize(w, h);
+
+    // Mirror camera: position, view direction and up all reflected in y = 0.
+    const m = this.mirrorCam, t = this.tmp;
+    if (m.fov !== cam.fov || m.aspect !== cam.aspect || m.near !== cam.near || m.far !== cam.far) {
+      m.fov = cam.fov; m.aspect = cam.aspect; m.near = cam.near; m.far = cam.far;
+      m.updateProjectionMatrix();
+    }
+    cam.getWorldDirection(t.fwd);
+    t.up.set(0, 1, 0).applyQuaternion(cam.quaternion);
+    m.position.set(cam.position.x, -cam.position.y, cam.position.z);
+    m.up.set(t.up.x, -t.up.y, t.up.z);
+    m.lookAt(m.position.x + t.fwd.x, m.position.y - t.fwd.y, m.position.z + t.fwd.z);
+    m.updateMatrixWorld();
+    u.uReflectMatrix.value.copy(Water.BIAS).multiply(m.projectionMatrix).multiply(m.matrixWorldInverse);
+
+    const prevTarget = r.getRenderTarget();
+    const shadowAuto = r.shadowMap.autoUpdate, planes = r.clippingPlanes;
+    this.mesh.visible = false;
+    this.floor.visible = false;
+    r.shadowMap.autoUpdate = false;
+    r.clippingPlanes = this.seaPlane;
+    r.setRenderTarget(this.reflectTarget);
+    r.clear();
+    r.render(e.scene, m);
+    r.setRenderTarget(prevTarget);
+    r.clippingPlanes = planes;
+    r.shadowMap.autoUpdate = shadowAuto;
+    this.mesh.visible = true;
+    this.floor.visible = true;
+  }
   /** Linear colour the sea bed fades to with depth. Shared with the terrain shader. */
   static readonly DEEP = new THREE.Color(0.012, 0.075, 0.115);
 

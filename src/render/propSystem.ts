@@ -289,19 +289,80 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         );
     };
 
-    // Trees shrink away near the edge of their view radius, so they never pop.
+    // Trees shrink away near the edge of their view radius, so they never pop. They sway in
+    // the wind, their foliage is broken up into leaf clumps, and the sun glows through it
+    // when you look toward the light.
+    const sunDir = engine.sunDir, sunCol = engine.sunColor;
     const treeMat = (near: number, far: number, inStart: number, inEnd: number) => {
       const m = new THREE.MeshLambertMaterial({ vertexColors: true });
       m.onBeforeCompile = (sh) => {
         sh.uniforms.uFade = { value: new THREE.Vector4(near, far, inStart, inEnd) };
+        sh.uniforms.uTime = time;
+        sh.uniforms.uSunDir = sunDir;
+        sh.uniforms.uSunCol = sunCol;
         sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform vec4 uFade;')
+          .replace('#include <common>', '#include <common>\nuniform vec4 uFade;\nuniform float uTime;\nattribute float leaf;\nvarying float vLeaf;\nvarying vec3 vLeafP;')
           .replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
             vec3 tBase = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
             float tDist = distance(tBase.xz, cameraPosition.xz);
+            float tPh = tBase.x * 0.071 + tBase.z * 0.053;
+            float tBend = max(position.y - 2.0, 0.0);
+            tBend *= tBend * 0.0032;
+            transformed.x += tBend * (sin(uTime * 1.05 + tPh) * 0.8 + sin(uTime * 2.3 + tPh * 1.7) * 0.25);
+            transformed.z += tBend * sin(uTime * 0.83 + tPh * 1.3) * 0.5;
+            transformed += leaf * 0.035 * sin(uTime * 5.5 + dot(position, vec3(3.1, 2.3, 1.7)) + tPh) * normal;
+            vLeaf = leaf;
+            vLeafP = position * 1.7 + vec3(tPh * 13.0, 0.0, tPh * 7.0);
             transformed *= (1.0 - smoothstep(uFade.x, uFade.y, tDist)) * smoothstep(uFade.z, uFade.w, tDist);`,
+          );
+        sh.fragmentShader = sh.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            uniform vec3 uSunDir;
+            uniform vec3 uSunCol;
+            varying float vLeaf;
+            varying vec3 vLeafP;
+            float lHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+            float lNoise(vec3 p) {
+              vec3 i = floor(p), f = fract(p);
+              f = f * f * (3.0 - 2.0 * f);
+              return mix(mix(mix(lHash(i), lHash(i + vec3(1, 0, 0)), f.x), mix(lHash(i + vec3(0, 1, 0)), lHash(i + vec3(1, 1, 0)), f.x), f.y),
+                         mix(mix(lHash(i + vec3(0, 0, 1)), lHash(i + vec3(1, 0, 1)), f.x), mix(lHash(i + vec3(0, 1, 1)), lHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+            }`,
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            // Leaf clumps: brighter, yellower tips over darker gaps, fading out with distance
+            // so far trees do not shimmer.
+            float lFar = smoothstep(60.0, 260.0, length(vViewPosition));
+            float lN = lNoise(vLeafP) * 0.65 + lNoise(vLeafP * 2.9) * 0.35;
+            float lAmt = vLeaf * (1.0 - lFar * 0.75);
+            diffuseColor.rgb *= mix(1.0, mix(0.62, 1.22, lN), lAmt);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.06, 0.82), smoothstep(0.62, 0.85, lN) * lAmt * 0.6);`,
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#include <normal_fragment_maps>
+            {
+              vec3 lJ = vec3(lNoise(vLeafP * 1.9 + 11.0), lNoise(vLeafP * 1.9 + 23.0), lNoise(vLeafP * 1.9 + 37.0)) - 0.5;
+              normal = normalize(normal + lJ * 0.9 * vLeaf * (1.0 - lFar));
+            }`,
+          )
+          .replace(
+            '#include <opaque_fragment>',
+            `{
+              // Sunlight through the canopy: strongest looking toward the sun, on the side away from it.
+              vec3 lL = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+              vec3 lV = normalize(vViewPosition);
+              float lBack = pow(max(dot(-lV, lL), 0.0), 3.0);
+              float lThin = 1.0 - max(dot(normal, lL), 0.0) * 0.7;
+              outgoingLight += diffuseColor.rgb * uSunCol * (lBack * 0.55 + 0.06) * lThin * vLeaf * smoothstep(-0.02, 0.1, uSunDir.y);
+            }
+            #include <opaque_fragment>`,
           );
       };
       return m;

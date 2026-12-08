@@ -6,7 +6,7 @@ import {
   ATLAS_H, ATLAS_W, DIAL, DIAL_COLS, DIAL_ROWS, DialAtlas, drawMap, drawPFD, FACE_PARTS, FACES, liveTexture, panelAtlas,
   type DialKind, type FaceKind, type InstrumentFeed,
 } from './cockpitDisplays';
-import { PartBatch } from './heliDetail';
+import { bevelBox, PartBatch } from './heliDetail';
 
 /**
  * Interiors for the jets and ground vehicles, built to the helicopter cockpits'
@@ -29,7 +29,7 @@ const pose = (x: number, y: number, z: number, tilt = 0, yaw = 0) =>
   new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(-tilt, yaw, 0, 'YXZ')), ONE);
 const basis = (o: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3) =>
   new THREE.Matrix4().makeBasis(right, up, right.clone().cross(up)).setPosition(o);
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+const box = (w: number, h: number, d: number) => bevelBox(w, h, d);
 /** Cylinders along z (r0 toward +Z), x and y. */
 const cylZ = (r0: number, r1: number, h: number, seg = 16) => new THREE.CylinderGeometry(r0, r1, h, seg).rotateX(Math.PI / 2);
 const cylX = (r0: number, r1: number, h: number, seg = 16) => new THREE.CylinderGeometry(r0, r1, h, seg).rotateZ(Math.PI / 2);

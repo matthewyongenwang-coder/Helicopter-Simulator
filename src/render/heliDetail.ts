@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Station } from '../data/aircraftVisual';
 
 /** Metres of airframe one tile of the skin texture covers. */
@@ -144,6 +145,17 @@ export function boxUV(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   }
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   return geo;
+}
+
+/**
+ * A box with its edges rounded off, as pressed and cast parts are, so they catch a
+ * highlight along each edge instead of meeting in a knife-sharp crease. Thin parts
+ * (trim, wires, rails) stay plain boxes.
+ */
+export function bevelBox(w: number, h: number, d: number): THREE.BufferGeometry {
+  const t = Math.min(w, h, d);
+  if (t < 0.05) return new THREE.BoxGeometry(w, h, d);
+  return new RoundedBoxGeometry(w, h, d, 2, Math.min(t * 0.14, 0.045));
 }
 
 /**

@@ -19,6 +19,8 @@ export interface GraphicsPreset {
   detailRadius: number;
   /** Water wave octaves and cloud detail. */
   waterDetail: number;
+  /** Planar reflections in the water, as a fraction of the screen resolution (0 off: the sky only). */
+  reflectionScale: number;
   clouds: boolean;
   /** HDR bloom, sun shafts and colour grading. */
   postfx: boolean;
@@ -47,6 +49,7 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     buildingRadius: 4500,
     detailRadius: 600,
     waterDetail: 3,
+    reflectionScale: 0,
     clouds: false,
     postfx: false,
     aoSamples: 0,
@@ -69,6 +72,7 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     buildingRadius: 7000,
     detailRadius: 900,
     waterDetail: 5,
+    reflectionScale: 0,
     clouds: true,
     postfx: true,
     aoSamples: 8,
@@ -91,6 +95,7 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     buildingRadius: 9500,
     detailRadius: 1200,
     waterDetail: 6,
+    reflectionScale: 0.5,
     clouds: true,
     postfx: true,
     aoSamples: 14,
