@@ -149,6 +149,31 @@ describe('jets', () => {
       expect(Math.abs(across)).toBeLessThan(5);
     });
 
+    it(`${id}: autoland lined up on final goes straight in, without turning away`, () => {
+      // 3 km out on the extended centre line, a little fast and high: no circuit, no descending turn.
+      const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, z: 3500, y: 220, heading: 0, airborne: true, speed: 130 });
+      const j = sim.body as Jet;
+      sim.run(0.5);
+      sim.keyDown('KeyX');
+      sim.tick();
+      sim.keyUp('KeyX');
+      j.autoland.runway = { x: 0, y: 0, z: 0, heading: 0, grade: 0, length: 1300 };
+      let maxOff = 0;
+      const phases = new Set<string>();
+      sim.run(60, () => {
+        if (j.autoland.engaged) phases.add(j.autoland.phase);
+        maxOff = Math.max(maxOff, Math.abs(Math.atan2(Math.sin(j.att.heading), Math.cos(j.att.heading))));
+      });
+      expect([...phases].every((p) => p === 'final' || p === 'flare' || p === 'rollout')).toBe(true);
+      expect(j.destroyed).toBe(false);
+      expect(j.autoland.engaged).toBe(false);
+      expect(j.tel.onGround).toBe(true);
+      expect(j.tel.airspeed).toBeLessThan(2);
+      expect(maxOff * RAD).toBeLessThan(5);
+      expect(Math.abs(j.pos.z)).toBeLessThan(650);
+      expect(Math.abs(j.pos.x)).toBeLessThan(5);
+    });
+
     it(`${id}: hands off with the gear down, the flare assist sets a descending jet down gently`, () => {
       const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 60, z: 0, heading: 0, airborne: true, speed: 100 });
       const j = sim.body as Jet;
