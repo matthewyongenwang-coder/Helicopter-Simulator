@@ -33,7 +33,7 @@ export class MatchHud {
   private end = el('div', { class: 'mh-end glass', role: 'alert' });
   private lastObj = '';
 
-  constructor(parent: HTMLElement) {
+  constructor(private parent: HTMLElement) {
     const side = (t: Team) => el('div', { class: `mh-side t${t}` }, el('span', {}, TEAM_NAMES[t]), this.score[t]);
     this.root.append(
       el('div', { class: 'mh-bar glass' }, side(0), el('div', { class: 'mh-mid' }, this.mode, this.clock), side(1)),
@@ -96,7 +96,10 @@ export class MatchHud {
     }
     while (this.markers.length < points.length) {
       const mk = el('div', { class: 'mh-marker', 'aria-hidden': 'true' });
-      this.root.append(mk);
+      // Not inside the score bar: its centring transform would make it the markers' frame
+      // (fixed positions measured from its corner), so they sat off their objectives and
+      // shifted whenever its width changed.
+      this.parent.append(mk);
       this.markers.push(mk);
     }
     this.markers.forEach((mk, i) => {
