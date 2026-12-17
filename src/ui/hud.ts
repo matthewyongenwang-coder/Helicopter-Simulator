@@ -22,6 +22,8 @@ export interface HudState {
     aoa?: number;
     mach?: number;
     stall?: boolean;
+    /** Jets (F-22): fly-by-wire limiters switched off. */
+    fbwOff?: boolean;
     /** Turret angle off the hull, rad (positive right), and the main gun's reload, 0 ready … 1 just fired. */
     turretYaw?: number;
     reload?: number;
@@ -131,6 +133,7 @@ const ICONS: Record<string, (night: boolean) => string> = {
 export class Hud {
   readonly minimap: Minimap;
   private att: CanvasRenderingContext2D;
+  private attCanvas: HTMLCanvasElement;
   private tape: CanvasRenderingContext2D;
   private gauges: CanvasRenderingContext2D;
   private ias = el('div', { class: 'big num' });
@@ -169,6 +172,7 @@ export class Hud {
     const [tapeC, tape] = hidpi(320, 30, 'tape');
     const [gC, g] = hidpi(204, 128, 'gauges');
     this.att = att;
+    this.attCanvas = attC;
     this.tape = tape;
     this.gauges = g;
     this.minimap = new Minimap(world, pool, helipads, 196);
@@ -214,12 +218,14 @@ export class Hud {
     this.frame++;
     this.blink = (this.blink + dt) % 1;
     const t = s.tel;
-    this.drawAttitude(t);
+    const kind = kindOf(s.aircraft);
+    // Only aircraft need the attitude ball; on the ground it only hides the view ahead.
+    if (kind !== 'ground') this.drawAttitude(t);
     this.drawTape(t.heading);
     if (this.frame % 2 === 0) this.drawGauges(s);
-    const kind = kindOf(s.aircraft);
     if (kind !== this.kind) {
       this.kind = kind;
+      this.attCanvas.style.display = kind === 'ground' ? 'none' : '';
       this.iasLabel.textContent = kind === 'ground' ? 'SPEED km/h' : 'IAS kt';
       this.altLabel.textContent = kind === 'ground' ? 'HDG' : 'ALT m';
     }
@@ -371,6 +377,7 @@ export class Hud {
     if (isHeli(s.aircraft)) {
       if (s.brake && s.tel.onGround && s.aircraft.gear.type === 'wheels' && s.engine === 'running') items.push(['info', 'Wheel brake']);
     } else if (v && !s.destroyed) {
+      if (v.fbwOff) items.push(['warning', 'FBW OFF']);
       if (v.stall) items.push(['warning blink', 'Stall']);
       if (v.gearDown === false && s.tel.radarAlt < 60 && s.tel.verticalSpeed < -2 && s.tel.airspeed < 110) items.push(['warning', 'Gear up']);
       if (v.gearDown && s.tel.airspeed > 160) items.push(['caution', 'Gear down']);

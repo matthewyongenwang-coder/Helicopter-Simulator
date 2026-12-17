@@ -46,7 +46,20 @@ URL parameters: `?seed=K7M2-QX9` (any text works), `quality=low|medium|high`,
 
 Fly-by-wire: the stick commands a pitch and roll rate inside the g and angle-of-attack
 limits, and the jet holds its attitude hands off. Lift falls away past the stall; drag
-rises through the transonic.
+rises through the transonic. In the F-22, **V** switches the
+angle-of-attack limiter off and on, and raises the pitch rate and g ceiling by a gain that grows
+with engine thrust and is largest at low speed (it fades, but never to nothing, as speed rises);
+the HUD shows a red "FBW OFF" while they are off. Engaging autoland (X) or respawning turns them
+back on. Slow, with FBW off, pitch authority is lost sooner and only engine thrust holds some of
+it back. The F-22 also has extra drag with angle of attack (`cdAlpha` in its wing data).
+
+There is no takeoff or landing assist on any jet: no flare, no tail-strike protection and no
+limit on how fast the nose rotates on the runway. A held pull at rotate speed scrapes the tail
+(it dents the jet, it does not wreck it), and a hands-off descent into the runway is not eased out.
+
+All jets also align slowly with their flight path: with the stick still, the nose pitches and yaws
+toward the velocity vector, a little, and less and less as angle of attack grows (nothing past
+about 60% of the stall angle).
 
 | Key | Action |
 |---|---|

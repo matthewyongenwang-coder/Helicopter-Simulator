@@ -38,6 +38,8 @@ export interface JetData extends Common {
     /** Zero-lift drag coefficient, induced drag factor, extra drag with the gear and airbrake out. */
     cd0: number;
     k: number;
+    /** Extra form drag with angle of attack, cdAlpha × sin²(α), on top of the induced and stall drag (0 if absent). */
+    cdAlpha?: number;
     gearDrag: number;
     brakeDrag: number;
   };
@@ -54,6 +56,8 @@ export interface JetData extends Common {
     vectoring: boolean;
     /** Takeoff rotation speed, km/h. */
     rotateKmh: number;
+    /** The pilot may switch the g clamp and angle-of-attack limiter off (F-22 only). */
+    fbwToggle?: boolean;
   };
   perf: { topSpeedKmh: number; ceiling: number };
   /** Wheels: nose and two mains, [x, y, z]. */
@@ -119,9 +123,9 @@ const f22: JetData = {
   fuel: { capacity: 8200, burnRated: 7600, idleFraction: 0.12 },
   body: { length: 18.9, width: 13.56, height: 5.1 },
   damage: { fragility: 0.95, hardLanding: 6, crash: 12 },
-  wing: { area: 78.04, span: 13.56, clAlpha: 3.3, cl0: 0.04, clMax: 1.6, alphaStall: 30, aoaLimit: 55, cd0: 0.019, k: 0.12, gearDrag: 0.016, brakeDrag: 0.06 },
+  wing: { area: 78.04, span: 13.56, clAlpha: 3.3, cl0: 0.04, clMax: 1.6, alphaStall: 30, aoaLimit: 55, cd0: 0.019, k: 0.12, cdAlpha: 0.8, gearDrag: 0.016, brakeDrag: 0.06 },
   engine: { count: 2, dryKN: 2 * 70, abKN: 2 * 156, spool: 2.8 },
-  handling: { pitchRate: 60, rollRate: 115, yawRate: 36, gLimit: 9, controlSpeed: 45, vectoring: true, rotateKmh: 260 },
+  handling: { pitchRate: 60, rollRate: 115, yawRate: 36, gLimit: 9, controlSpeed: 45, vectoring: true, rotateKmh: 260, fbwToggle: true },
   perf: { topSpeedKmh: 2410, ceiling: 19800 },
   gear: { points: [[0, -1.7, -5.6], [-1.65, -1.75, 0.4], [1.65, -1.75, 0.4]], stroke: 0.28 },
 };

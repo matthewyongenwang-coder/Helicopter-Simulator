@@ -453,7 +453,7 @@ function vehicleInstruments() {
   if (b instanceof Jet) {
     return {
       throttle: b.throttle, afterburner: b.afterburner, gearDown: b.gearDown, gearPos: b.gearPos, airbrake: b.airbrakeOut,
-      aoa: b.alpha, mach: b.mach, stall: !b.tel.onGround && Math.abs(b.alpha) > (b.data.wing.alphaStall * Math.PI) / 180 && b.tel.airspeed > 20,
+      fbwOff: !b.fbwOn, aoa: b.alpha, mach: b.mach, stall: !b.tel.onGround && Math.abs(b.alpha) > (b.data.wing.alphaStall * Math.PI) / 180 && b.tel.airspeed > 20,
     };
   }
   if (b instanceof GroundVehicle) {
@@ -537,7 +537,8 @@ game.onAction = (a) => {
     if (hasArtillery() && game.mode === 'fly') fireMap.toggle();
     else hud.minimap.cycleZoom();
   }
-  else if (a === 'freeLook') game.rig.recenter();
+  // V is also fly-by-wire in the F-22, where it does not recentre the view.
+  else if (a === 'freeLook' && !(game.sim.body instanceof Jet && game.sim.body.data.handling.fbwToggle)) game.rig.recenter();
 };
 
 game.onFrame = (dt) => {

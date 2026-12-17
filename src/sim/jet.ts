@@ -16,12 +16,12 @@ import { SurfaceKind, type ControlInput, type Environment } from './types';
  *
  * Controls: W/S pitch (nose down/up), A/D roll, Q/E rudder, Space/Shift throttle
  * (afterburner past 95 %), U gear, Z airbrake (wheel brakes on the ground), B parking brake,
- * X autoland (the game hands it the nearest runway).
+ * X autoland (the game hands it the nearest runway), V fly-by-wire off / on (F-22 only: with it off the
+ * angle-of-attack limiter is gone and the g ceiling and pitch rate are raised by a gain that grows with
+ * engine thrust and fades with speed; autoland turns it back on).
  *
- * With the gear down near the ground the flight computer also eases the sink rate off
- * before the wheels touch (a flare assist): hands off, it follows the glide the pilot set
- * up and flares onto the runway; with the stick held it only stops a sink the gear could
- * not take. A landing need not be flown to the inch.
+ * There is no takeoff or landing assist: no flare, no tail-strike protection and no limit on how fast the
+ * nose can rotate on the runway. The pilot flies the flare and the rotation; a scraped tail dents the jet.
  */
 export class Jet extends RigidBody {
   readonly kind = 'jet' as const;
@@ -37,6 +37,12 @@ export class Jet extends RigidBody {
   beta = 0;
   mach = 0;
   afterburner = false;
+  /** Flight control limiters (g clamp, alpha limiter) active. Only the F-22 can turn them off. */
+  fbwOn = true;
+  /** Nose-authority gain of fly-by-wire off over fly-by-wire on (1 when on). */
+  fbwGain = 1;
+  /** Total drag coefficient this frame (for telemetry and tests). */
+  cd = 0;
   /** Gear leg compression per wheel, m. */
   readonly gearCompression: number[];
   private readonly k: number;
@@ -58,9 +64,6 @@ export class Jet extends RigidBody {
   private stickPitch = 0;
   private stickYaw = 0;
   readonly autoland = new JetAutoland();
-  /** Flare assist: holding the glide down to the runway, and the sink rate it was set up at. */
-  private flareHold = false;
-  private flareSink = 0;
   /** What the wheels and brakes see this step: the pilot's input, or the autoland's. */
   private readonly ctl: ControlInput = { pitch: 0, roll: 0, yaw: 0, collective: 0, engineToggle: false, autohoverToggle: false, brakeToggle: false, gearToggle: false, airbrake: false };
 
@@ -103,8 +106,9 @@ export class Jet extends RigidBody {
     super.spawn(o);
     this.airbrakeOut = 0;
     this.stickRoll = this.stickPitch = this.stickYaw = 0;
+    this.fbwOn = true;
+    this.fbwGain = 1;
     this.autoland.disengage();
-    this.flareHold = false;
     this.autohover.engaged = this.autohover.active = false;
     if (o.airborne) {
       this.pos.set(o.x, o.y, o.z);
@@ -131,11 +135,14 @@ export class Jet extends RigidBody {
     const m = this.mass();
     // Autoland: X engages it (the game finds the runway); any stick or throttle input takes over again.
     const al = this.autoland;
+    if (input.fbwToggle && h.fbwToggle && !this.destroyed) this.fbwOn = !this.fbwOn;
     if (input.autohoverToggle && !this.destroyed) {
       if (al.engaged) al.disengage();
       else if (!this.tel.onGround && this.engine === 'running') al.engage(this.throttle);
     }
     if (al.engaged && (input.pitch !== 0 || input.roll !== 0 || input.collective !== 0)) al.disengage();
+    // The landing computer flies through the limiters: engaging it (or any V press while it flies) puts them back on.
+    if (al.engaged) this.fbwOn = true;
     const ap = al.update(this, dt);
     this.autohover.engaged = al.engaged;
     this.autohover.active = ap !== null;
@@ -199,7 +206,10 @@ export class Jet extends RigidBody {
     // Form drag of the airframe at high alpha: small while the wing still flies, large once it stalls,
     // so a hard pull (a loop, a break turn) keeps enough energy to come round.
     const bluff = 0.9 * Math.sin(Math.min(Math.PI / 2, Math.abs(a))) ** 2 * (0.2 + 0.8 * stall);
-    const cd = w.cd0 + w.k * cl * cl + wave + w.gearDrag * this.gearPos + w.brakeDrag * this.airbrakeOut + bluff;
+    // Per-aircraft form drag with angle of attack (the F-22's big airframe and vectoring nozzles).
+    const aoaDrag = (w.cdAlpha ?? 0) * Math.sin(Math.min(Math.PI / 2, Math.abs(a))) ** 2;
+    const cd = w.cd0 + w.k * cl * cl + wave + w.gearDrag * this.gearPos + w.brakeDrag * this.airbrakeOut + bluff + aoaDrag;
+    this.cd = cd;
     const drag = qd * w.area * cd;
     if (V > 1) {
       const vx = va.x / V, vy = va.y / V, vz = va.z / V;
@@ -222,53 +232,46 @@ export class Jet extends RigidBody {
     this.stickRoll = ease(this.stickRoll, input.roll, dt, 2.8, 4.5);
     this.stickPitch = ease(this.stickPitch, input.pitch, dt, 7, 9);
     this.stickYaw = ease(this.stickYaw, input.yaw, dt, 6, 8);
-    let qc = ap ? ap.wx : -this.stickPitch * h.pitchRate * DEG;
-    // Flare assist: gear down and near the ground (looking further ahead the faster it is coming
-    // down), the computer brings the sink rate down to what the gear takes by touchdown.
-    const agl = this.tel.radarAlt, sink = -this.vel.y;
-    const reach = this.flareHold ? 160 : Math.min(150, 20 + 3 * Math.max(0, sink));
-    const near = !ap && this.gearDown && !this.tel.onGround && V > 30 && agl < reach;
-    if (!near || input.pitch !== 0) this.flareHold = false;
-    else if (!this.flareHold && sink > 0.5) {
-      this.flareHold = true;
-      this.flareSink = clamp(sink, 1.5, 30);
+    // Fly-by-wire off: the pitch rate and g ceiling are raised by a gain that comes from the engines' actual
+    // thrust (spool, afterburner, altitude) and shrinks with speed. Slow, pitch authority is lost sooner.
+    const tf = clamp(T / (d.engine.abKN * 1000), 0, 1);
+    const adv = this.fbwOn ? 1 : fbwOffGain(tf, V, h.controlSpeed);
+    this.fbwGain = adv;
+    let authP = auth; // pitch control power; roll and yaw keep `auth`
+    if (!this.fbwOn) {
+      const slow = smoothstep(0, h.controlSpeed * FBW_SLOW_SPEED, V);
+      authP *= slow + (1 - slow) * FBW_SLOW_HOLD * tf;
     }
-    if (near) {
-      const limit = 1.2 + 0.2 * agl;
-      // Hands off: no steeper than the glide it was flying, easing to a touch at about 1 m/s.
-      const target = this.flareHold ? Math.min(limit, this.flareSink) : limit;
-      const gam = Math.asin(clamp(this.vel.y / V, -1, 1)), gamD = Math.asin(clamp(-target / V, -0.35, 0));
-      const law = clamp(2.5 * (gamD - gam), -6 * DEG, 20 * DEG);
-      if (this.flareHold) qc = law;
-      else if (sink > limit) qc = Math.max(qc, law);
-    }
-    // Tail-strike protection: gear down close to the runway, the nose is held below the tail's angle.
-    if (this.gearDown && agl < 8 && (!this.tel.onGround || V > 40) && qc > 0) qc = Math.min(qc, (TAIL_PITCH - this.att.pitch) * 3);
+    let qc = ap ? ap.wx : -this.stickPitch * h.pitchRate * DEG * adv;
     // The command may ask past the g limit; the wing's lift (and the alpha limiter) caps what it gets.
+    // With fly-by-wire off (F-22) the g ceiling is raised by the same gain, and the alpha limiter below is gone.
     const gMax = (h.gLimit * 1.5 * G) / Math.max(V, 30);
-    qc = clamp(qc, -gMax * 0.5, gMax);
+    qc = clamp(qc, -gMax * 0.5 * adv, gMax * adv);
     // The limiter eases the pull off as alpha nears its limit. At flying speeds that is just short of
     // the stall, where the wing turns hardest; only a vectoring jet, slow, may point its nose past it.
     const highAlpha = h.vectoring ? smoothstep(h.controlSpeed * 2.2, h.controlSpeed * 1.2, V) : 0;
     const lim = (Math.min(w.aoaLimit, w.alphaStall - 3) + Math.max(0, w.aoaLimit - w.alphaStall + 3) * highAlpha) * DEG;
-    if (qc > 0) qc *= clamp((lim - a) / (6 * DEG), 0, 1);
-    if (qc < 0) qc *= clamp((lim + a + 10 * DEG) / (6 * DEG), 0, 1);
-    // On the wheels the computer rotates gently, so a full pull at rotate speed lifts the nose
-    // rather than slamming the tail into the runway.
-    if (this.tel.onGround) qc = clamp(qc, -8 * DEG, 8 * DEG);
+    if (this.fbwOn) {
+      if (qc > 0) qc *= clamp((lim - a) / (6 * DEG), 0, 1);
+      if (qc < 0) qc *= clamp((lim + a + 10 * DEG) / (6 * DEG), 0, 1);
+    }
     const pc = ap ? ap.wz : -this.stickRoll * h.rollRate * DEG * clamp(V / (h.controlSpeed * 1.6), 0.08, 1);
     const yc = ap ? ap.wy : -this.stickYaw * h.yawRate * DEG;
     const om = this.omega;
     // Roll is held softer than pitch, so the wings come round smoothly rather than snapping.
-    const kq = 11 * auth, kr = 7 * auth, ky = 6 * auth;
+    const kq = 11 * authP, kr = 7 * auth, ky = 6 * auth;
     if (air) {
       this.M.x += this.Ixx * kq * (qc - om.x);
       this.M.z += this.Izz * kr * (pc - om.z);
       this.M.y += this.Iyy * ky * (yc - om.y);
+      // Alignment with the flight path, weaker as angle of attack grows (zero past 60% of the stall angle).
+      const alignFade = 1 - smoothstep(0, w.alphaStall * ALIGN_FADE_END, aDeg);
       // Weathervane: the fin turns the nose into the airflow.
-      this.M.y += -this.beta * qd * w.area * w.span * 0.09;
+      this.M.y += -this.beta * qd * w.area * w.span * 0.09 * alignFade;
+      // The tail and body do the same in pitch.
+      this.M.x += -a * qd * w.area * w.span * ALIGN_PITCH * alignFade;
       // With no control power left (very slow), the nose drops toward the airflow.
-      this.M.x += -a * qd * w.area * 1.2 * (1 - auth);
+      this.M.x += -a * qd * w.area * 1.2 * (1 - authP);
     }
     this.cmd.wx = qc;
     this.cmd.wz = pc;
@@ -364,8 +367,36 @@ export class Jet extends RigidBody {
   }
 }
 
-/** Highest nose-up attitude near the runway with the gear down: short of where the tail meets it. */
-const TAIL_PITCH = 12 * DEG;
+/**
+ * Nose-authority gain with fly-by-wire off, as a multiple of the computer's pitch rate and g ceiling.
+ * thrustFrac is actual thrust over the sea-level afterburner thrust. Always at least 1. At low speed it is
+ * FBW_BASE (limiters off) plus up to FBW_POWER more with full thrust; past `controlSpeed`-scaled speeds
+ * the whole gain fades toward FBW_FLOOR of itself, so at high speed the advantage is small but never gone.
+ */
+const FBW_BASE = 0.0;
+const FBW_POWER = 0.5;
+const FBW_FLOOR = 0.2;
+/**
+ * Fly-by-wire off, slow: the control surfaces lose their bite sooner as airspeed drops (full only above
+ * FBW_SLOW_SPEED × controlSpeed, so about 100 m/s for the F-22), and only engine thrust holds some of the
+ * authority back (up to FBW_SLOW_HOLD of it at full thrust).
+ */
+const FBW_SLOW_SPEED = 2.2;
+const FBW_SLOW_HOLD = 0.6;
+function fbwOffGain(thrustFrac: number, V: number, controlSpeed: number): number {
+  const fade = FBW_FLOOR + (1 - FBW_FLOOR) * (1 - smoothstep(controlSpeed * 3.3, controlSpeed * 10, V));
+  return 1 + (FBW_BASE + FBW_POWER * clamp(thrustFrac, 0, 1)) * fade;
+}
+
+/**
+ * Aerodynamic alignment: with the stick still, the airframe slowly swings its nose toward the flight path
+ * (pitch from the tail and body, yaw from the fin). The restoring moment is ALIGN_PITCH (or the fin's 0.09)
+ * times angle of attack (or sideslip), and fades to nothing as the angle of attack climbs to ALIGN_FADE_END
+ * of the stall angle, so it is small and gets weaker the harder the jet is flown. All jets.
+ */
+const ALIGN_PITCH = 0.025;
+const ALIGN_FADE_END = 0.6;
+
 
 /** Move a smoothed stick toward the key input, faster when centring than when deflecting. */
 function ease(cur: number, want: number, dt: number, up: number, back: number): number {

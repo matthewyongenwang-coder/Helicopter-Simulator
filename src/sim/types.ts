@@ -18,6 +18,8 @@ export interface ControlInput {
   /** Jets: raise or lower the landing gear (one-shot), and the airbrake held out. */
   gearToggle?: boolean;
   airbrake?: boolean;
+  /** Jets that allow it (F-22): switch the flight control limiters off or back on (one-shot). */
+  fbwToggle?: boolean;
 }
 
 export function neutralInput(): ControlInput {

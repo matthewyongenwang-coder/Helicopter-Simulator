@@ -63,12 +63,13 @@ export class Simulation {
   tick(): void {
     const input = this.input;
     this.actions.readAxes(input);
-    input.engineToggle = input.autohoverToggle = input.brakeToggle = input.gearToggle = false;
+    input.engineToggle = input.autohoverToggle = input.brakeToggle = input.gearToggle = input.fbwToggle = false;
     for (const a of this.actions.takePressed()) {
       if (a === 'engineToggle') input.engineToggle = true;
       else if (a === 'autohoverToggle') input.autohoverToggle = true;
       else if (a === 'wheelBrake') input.brakeToggle = true;
       else if (a === 'gearToggle') input.gearToggle = true;
+      else if (a === 'flyByWireToggle') input.fbwToggle = true;
       else this.gameActions.push(a);
     }
     input.airbrake = this.actions.isHeld('airbrake');

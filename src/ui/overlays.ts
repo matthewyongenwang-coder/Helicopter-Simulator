@@ -4,7 +4,7 @@ import { el } from './menu';
 
 const GROUPS: [string, Action[]][] = [
   ['Flight and driving', ['collectiveUp', 'collectiveDown', 'pitchDown', 'pitchUp', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight']],
-  ['Systems', ['engineToggle', 'autohoverToggle', 'wheelBrake', 'gearToggle', 'airbrake', 'landingLight', 'nightVision']],
+  ['Systems', ['engineToggle', 'autohoverToggle', 'flyByWireToggle', 'wheelBrake', 'gearToggle', 'airbrake', 'landingLight', 'nightVision']],
   ['Weapons', ['fireGun', 'fireMissile', 'flares', 'dropBomb', 'switchAmmo']],
   ['View', ['cameraNext', 'freeLook', 'zoom', 'toggleMap']],
   ['Game', ['toggleControls', 'respawn', 'pause']],

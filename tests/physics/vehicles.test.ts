@@ -8,6 +8,8 @@ import { Simulation } from '../../src/sim/simulation';
 
 const kmh = (v: number) => v * 3.6;
 
+const RAD_TO_DEG = 180 / Math.PI;
+
 describe('ground vehicles', () => {
   for (const id of Object.keys(GROUND)) {
     it(`${id}: settles on its wheels, drives to about its top speed and turns`, () => {
@@ -174,7 +176,7 @@ describe('jets', () => {
       expect(Math.abs(j.pos.x)).toBeLessThan(5);
     });
 
-    it(`${id}: hands off with the gear down, the flare assist sets a descending jet down gently`, () => {
+    it(`${id}: no flare assist: a hands-off descent into the runway is not eased out`, () => {
       const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 60, z: 0, heading: 0, airborne: true, speed: 100 });
       const j = sim.body as Jet;
       sim.keyDown('KeyU');
@@ -190,9 +192,32 @@ describe('jets', () => {
       sim.run(30, () => {
         if (j.tel.onGround && touch < 0) touch = j.tel.lastImpact;
       });
-      expect(j.destroyed).toBe(false);
-      expect(touch).toBeGreaterThanOrEqual(0);
-      expect(touch).toBeLessThan(JETS[id].damage.hardLanding);
+      expect(touch).toBeGreaterThan(JETS[id].damage.hardLanding);
+    });
+
+    it(`${id}: no rotation limit or tail-strike protection: a held full pull at rotate speed scrapes the tail`, () => {
+      const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 0, z: 0, heading: 0 });
+      const j = sim.body as Jet;
+      sim.run(1);
+      sim.keyDown('KeyB'); // release the parking brake
+      sim.keyUp('KeyB');
+      sim.keyDown('Space');
+      let rotated = false, peakRate = 0, maxPitch = 0, minHealth = 1;
+      sim.run(30, (s) => {
+        if (!rotated && j.tel.airspeed * 3.6 > JETS[id].handling.rotateKmh) {
+          rotated = true;
+          s.keyDown('KeyS');
+        }
+        if (rotated && j.tel.onGround) {
+          peakRate = Math.max(peakRate, Math.abs(j.omega.x) * RAD_TO_DEG);
+          maxPitch = Math.max(maxPitch, j.att.pitch * RAD_TO_DEG);
+        }
+        minHealth = Math.min(minHealth, j.health);
+      });
+      expect(peakRate).toBeGreaterThan(16); // the old ground limit was 8 deg/s
+      expect(maxPitch).toBeGreaterThan(15); // the old tail limit was 12 deg
+      expect(minHealth).toBeLessThan(1); // the tail scraped
+      expect(j.destroyed).toBe(false); // but a scrape dents the jet, it does not wreck it
     });
   }
 

@@ -562,8 +562,10 @@ export class Game {
       const c = this.debugCam, cam = e.camera, o = e.origin;
       cam.position.set(c.x - o.x, c.y, c.z - o.z);
       cam.lookAt(c.tx - o.x, c.ty, c.tz - o.z);
-      cam.updateMatrixWorld();
     }
+    // The camera's matrices now, not at render: the HUD projects markers onto this frame's view, and
+    // a frame-old view leaves them trailing their targets (and jumping when the origin moves).
+    e.camera.updateMatrixWorld();
     // Inside, the parts that would block the view go; the gunner's sight hides only the hull, as before.
     for (const o of m.hideInside ?? []) o.visible = true;
     m.shell.visible = true;
