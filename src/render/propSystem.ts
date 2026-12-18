@@ -495,7 +495,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         map.set(key, rec);
         const prio = () => Math.hypot((cx + 0.5) * size - this.cam.x, (cz + 0.5) * size - this.cam.z) * (type === 'forest' ? 1.2 : 0.35);
         rec.job = this.pool.submit(
-          type === 'structures' ? { type, cx, cz } : { type, cx, cz, density: this.engine.quality.treeDensity },
+          { type, cx, cz },
           prio,
           (res) => {
             rec.job = null;
