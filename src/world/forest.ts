@@ -3,8 +3,14 @@ import { hash2 } from './rng';
 import { newSurface } from './terrain';
 import type { World } from './world';
 
-/** Floats per tree: x, y, z (relative to the cell corner), scale, type (0 broadleaf, 1 conifer). */
-export const TREE_STRIDE = 5;
+/**
+ * Floats per tree: x, y, z (relative to the cell corner), scale, type (0 broadleaf, 1 conifer),
+ * and the grid point it grew from (ix, iz), which names it for good (see treeKey).
+ */
+export const TREE_STRIDE = 7;
+
+/** A tree's lasting name: the grid point it grew from. The same in every game on the same map. */
+export const treeKey = (ix: number, iz: number) => `${ix},${iz}`;
 
 export interface ForestCell {
   cx: number;
@@ -37,7 +43,7 @@ export function scatterTrees(world: World, x0: number, z0: number, size: number,
       const h2 = hash2(iz, ix, world.seed ^ (salt + 99));
       const scale = 0.72 + 0.7 * ((h2 & 255) / 255) ** 1.6;
       const conifer = (h2 >>> 8) / 16777216 < surf.conifer * 0.85 + 0.08 ? 1 : 0;
-      out.push(x - x0, y - 0.25, z - z0, scale, conifer);
+      out.push(x - x0, y - 0.25, z - z0, scale, conifer, ix, iz);
     }
   }
 }

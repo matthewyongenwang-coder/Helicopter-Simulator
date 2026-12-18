@@ -18,6 +18,7 @@ const BEARING_BIN = (2 * Math.PI) / 180;
  * target sees itself (a few metres from where this game sees it) barely turns it. */
 const ORIGIN_OUT = 2000;
 import { sizeOf, type Game } from './game';
+import { TREE_ID } from './trees';
 
 /**
  * Multiplayer on top of one Game: sends this aircraft's pose and what it
@@ -161,6 +162,7 @@ export class Multiplayer {
 
   constructor(private game: Game, readonly client: NetClient) {
     game.combat.recordShots = true;
+    game.online = true;
     this.weatherRev = game.weather.revision;
   }
 
@@ -504,7 +506,9 @@ export class Multiplayer {
         break;
       case 'bld':
         this.collapsed.add(e.id);
-        g.buildings.collapse(e.id);
+        // Felled trees ride on collapse events (see trees.ts packIds).
+        if (e.id.startsWith(TREE_ID)) g.trees.fellRemote(e.id);
+        else g.buildings.collapse(e.id);
         break;
     }
   }

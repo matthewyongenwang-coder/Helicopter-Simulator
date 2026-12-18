@@ -30,7 +30,46 @@ interface CellRec {
   disposables: { dispose(): void }[];
   /** Building instances by where they stand (`x|z` in decimetres), to take down fallen ones. */
   buildings?: Map<string, [THREE.InstancedMesh, number][]>;
+  /** Forest cells: each tree's instance by its key, and the stumps of those felled. */
+  trees?: Map<string, TreeInstance>;
+  stumps?: THREE.InstancedMesh;
 }
+
+interface TreeInstance {
+  mesh: THREE.InstancedMesh;
+  i: number;
+  /** Cell-relative base, yaw, scale (across, up) and type. */
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  s: number;
+  sy: number;
+  type: number;
+}
+
+/** A felled tree on its way down, then lying a while before it sinks away. */
+interface Falling {
+  type: number;
+  slot: number;
+  /** World base, yaw, scale, the way it falls, and its age. */
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  s: number;
+  sy: number;
+  dx: number;
+  dz: number;
+  age: number;
+}
+
+/** Falling trees drawn at once (per type); the oldest makes way. */
+const MAX_FALLING = 48;
+/** Seconds to fall, to lie, and to sink away. */
+const FALL_T = 1.9;
+const LIE_T = 9;
+const SINK_T = 4;
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const spot = (x: number, z: number) => `${Math.round(x * 10)}|${Math.round(z * 10)}`;
@@ -38,6 +77,11 @@ const spot = (x: number, z: number) => `${Math.round(x * 10)}|${Math.round(z * 1
 export interface PropCallbacks {
   onStructures(key: string, cell: StructureCell): void;
   onRemove(key: string): void;
+  /** A forest cell streamed in (its trees as drawn) or out. */
+  onForest?(cell: ForestCell): void;
+  onForestRemove?(cx: number, cz: number): void;
+  /** Is this tree (by key) already felled? It is drawn as a stump. */
+  isFelled?(key: string): boolean;
 }
 
 const HASH_GLSL = /* glsl */ `
@@ -76,6 +120,13 @@ export class PropSystem {
   stats = { structureCells: 0, forestCells: 0, buildings: 0, trees: 0, lights: 0 };
   /** Fallen buildings (cell key → spots): not drawn, now or when their cell streams back in. */
   private fallen = new Map<string, Set<string>>();
+  /** Trees on their way down, and the instanced meshes that draw them. */
+  private falling: Falling[] = [];
+  private fallMeshes: THREE.InstancedMesh[] = [];
+  private fallFree: number[][] = [[], []];
+  private lastFallAt = 0;
+  private gStump = new THREE.CylinderGeometry(0.24, 0.36, 0.75, 7).translate(0, 0.3, 0);
+  private mStump = new THREE.MeshLambertMaterial({ color: 0x5a4632 });
 
   // Shared geometry and materials.
   private gBox = boxGeometry();
@@ -427,6 +478,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       this.stream(this.forests, PROPS.forestCell, q.treeRadius, 'forest');
     }
     if (this.frame % 8 === 0) this.refreshVisibility();
+    this.updateFalling();
   }
 
   private stream(map: Map<string, CellRec>, size: number, radius: number, type: 'structures' | 'forest'): void {
@@ -652,13 +704,111 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
   }
 
   private buildForest(rec: CellRec, cell: ForestCell): void {
+    this.callbacks.onForest?.(cell);
     if (cell.trees.length === 0) return;
     this.newGroup(rec);
-    this.addTrees(rec, cell.trees, this.gTree, this.mTree, Infinity);
+    rec.trees = new Map();
+    this.addTrees(rec, cell.trees, this.gTree, this.mTree, Infinity, true);
     this.stats.trees += cell.trees.length / TREE_STRIDE;
+    // Trees felled before this cell came in: stumps from the start.
+    for (const [key, t] of rec.trees) if (this.callbacks.isFelled?.(key)) this.toStump(rec, t);
   }
 
-  private addTrees(rec: CellRec, trees: Float32Array, geos: THREE.BufferGeometry[], mat: THREE.Material, maxDist: number): void {
+  /** A tree came down: draw its stump, and (if `fall`) the tree toppling the way (dx, dz). */
+  fellTree(key: string, x: number, z: number, dx: number, dz: number, fall: boolean): void {
+    const C = PROPS.forestCell;
+    const rec = this.forests.get(Math.floor(x / C) + ',' + Math.floor(z / C));
+    const t = rec?.trees?.get(key);
+    if (!rec || !t || t.mesh.userData.down?.has(t.i)) return;
+    this.toStump(rec, t);
+    if (fall) this.startFall(rec.x0 + t.x, t.y, rec.z0 + t.z, t, dx, dz);
+  }
+
+  private toStump(rec: CellRec, t: TreeInstance): void {
+    const down: Set<number> = t.mesh.userData.down ?? (t.mesh.userData.down = new Set<number>());
+    if (down.has(t.i)) return;
+    down.add(t.i);
+    t.mesh.setMatrixAt(t.i, ZERO);
+    t.mesh.instanceMatrix.needsUpdate = true;
+    if (!rec.stumps) {
+      const m = this.instanced(rec, this.gStump, this.mStump, rec.trees!.size, false);
+      m.count = 0;
+      m.castShadow = true;
+      this.addPart(rec, m, 900);
+      m.updateMatrix();
+      rec.stumps = m;
+    }
+    const st = rec.stumps;
+    st.setMatrixAt(st.count++, compose(t.x, t.y, t.z, t.yaw * 3.1, t.s * (0.8 + 0.3 * t.type), t.s, t.s * (0.8 + 0.3 * t.type)));
+    st.instanceMatrix.needsUpdate = true;
+    st.computeBoundingSphere();
+  }
+
+  private startFall(x: number, y: number, z: number, t: TreeInstance, dx: number, dz: number): void {
+    if (!this.fallMeshes.length) {
+      for (let type = 0; type < 2; type++) {
+        const m = new THREE.InstancedMesh(this.gTree[type], this.mTree, MAX_FALLING);
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        m.frustumCulled = false;
+        m.castShadow = true;
+        for (let i = 0; i < MAX_FALLING; i++) {
+          m.setMatrixAt(i, ZERO);
+          m.setColorAt(i, _c.setRGB(0.9, 0.88, 0.8));
+          this.fallFree[type].push(i);
+        }
+        this.engine.scene.add(m);
+        this.fallMeshes.push(m);
+      }
+    }
+    let slot = this.fallFree[t.type].pop();
+    if (slot === undefined) {
+      // All in use: the oldest of this type makes way.
+      const k = this.falling.findIndex((f) => f.type === t.type);
+      slot = this.falling[k].slot;
+      this.falling.splice(k, 1);
+    }
+    const l = Math.hypot(dx, dz) || 1;
+    this.falling.push({ type: t.type, slot, x, y, z, yaw: t.yaw, s: t.s, sy: t.sy, dx: dx / l, dz: dz / l, age: 0 });
+  }
+
+  private readonly fq = new THREE.Quaternion();
+  private readonly fq2 = new THREE.Quaternion();
+  private readonly fAxis = new THREE.Vector3();
+
+  /** Topple, lie, then sink the felled trees. */
+  private updateFalling(): void {
+    const now = performance.now() / 1000;
+    const dt = Math.min(0.1, this.lastFallAt ? now - this.lastFallAt : 0);
+    this.lastFallAt = now;
+    if (!this.falling.length) return;
+    const o = this.engine.origin;
+    for (let k = this.falling.length - 1; k >= 0; k--) {
+      const f = this.falling[k];
+      f.age += dt;
+      const mesh = this.fallMeshes[f.type];
+      if (f.age > FALL_T + LIE_T + SINK_T) {
+        mesh.setMatrixAt(f.slot, ZERO);
+        this.fallFree[f.type].push(f.slot);
+        this.falling.splice(k, 1);
+        continue;
+      }
+      // Slow to start, quickening as it goes, a small bounce as it lands.
+      const u = Math.min(1, f.age / FALL_T);
+      let a = (Math.PI / 2 - 0.06) * u * u;
+      if (f.age > FALL_T) a -= 0.06 * Math.exp(-(f.age - FALL_T) * 6) * Math.sin((f.age - FALL_T) * 18);
+      const sink = f.age > FALL_T + LIE_T ? ((f.age - FALL_T - LIE_T) / SINK_T) * 3 * f.s : 0;
+      // Over about the axis across the fall, at the foot of the trunk.
+      this.fAxis.set(f.dz, 0, -f.dx);
+      this.fq.setFromAxisAngle(this.fAxis, a);
+      this.fq2.setFromAxisAngle(_up, f.yaw);
+      this.fq.multiply(this.fq2);
+      _m.compose(_p.set(f.x - o.x, f.y - sink, f.z - o.z), this.fq, _s.set(f.s, f.sy, f.s));
+      mesh.setMatrixAt(f.slot, _m);
+    }
+    for (const m of this.fallMeshes) m.instanceMatrix.needsUpdate = true;
+  }
+
+  private addTrees(rec: CellRec, trees: Float32Array, geos: THREE.BufferGeometry[], mat: THREE.Material, maxDist: number, track = false): void {
     const total = trees.length / TREE_STRIDE;
     if (total === 0) return;
     for (let type = 0; type < 2; type++) {
@@ -672,7 +822,9 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         if (trees[o + 4] !== type) continue;
         const s = trees[o + 3];
         const r = (trees[o] * 12.9898 + trees[o + 2] * 78.233) % 6.283;
-        mesh.setMatrixAt(k, compose(trees[o], trees[o + 1], trees[o + 2], r, s, s * (0.9 + 0.2 * Math.abs(Math.sin(r * 3))), s));
+        const sy = s * (0.9 + 0.2 * Math.abs(Math.sin(r * 3)));
+        mesh.setMatrixAt(k, compose(trees[o], trees[o + 1], trees[o + 2], r, s, sy, s));
+        if (track) rec.trees!.set(`${trees[o + 5]},${trees[o + 6]}`, { mesh, i: k, x: trees[o], y: trees[o + 1], z: trees[o + 2], yaw: r, s, sy, type });
         const v = 0.82 + 0.3 * Math.abs(Math.sin(r * 7.1));
         mesh.setColorAt(k, _c.setRGB(v, v * (0.96 + 0.08 * Math.sin(r * 5)), v * 0.9));
         k++;
@@ -720,12 +872,15 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
   private disposeCell(rec: CellRec, structures: boolean): void {
     if (rec.job) rec.job.cancel();
     if (structures) this.callbacks.onRemove(rec.key);
+    else if (rec.ready) this.callbacks.onForestRemove?.(rec.cx, rec.cz);
     if (rec.group) this.group.remove(rec.group);
     for (const d of rec.disposables) d.dispose();
     rec.disposables.length = 0;
     rec.parts.length = 0;
     rec.group = null;
     rec.buildings = undefined;
+    rec.trees = undefined;
+    rec.stumps = undefined;
   }
 
   dispose(): void {

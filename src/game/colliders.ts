@@ -1,5 +1,5 @@
 import type { SphereContact } from '../sim/types';
-import { COLLIDER_STRIDE } from '../world/structures';
+import { COLLIDER_STRIDE, ColliderKind } from '../world/structures';
 
 const BUCKET = 64;
 const bucketKey = (i: number, j: number) => (i + 33554432) * 67108864 + (j + 33554432);
@@ -113,6 +113,8 @@ export class ColliderSet {
       const e = list[n], d = e.cell.data, o = e.o;
       const dx = x - (e.cell.x0 + d[o]), dz = z - (e.cell.z0 + d[o + 2]);
       const cos = d[o + 6], sin = d[o + 7];
+      // Trees are never something to stand on.
+      if (d[o + 8] >= ColliderKind.Trunk) continue;
       if (Math.abs(dx * cos + dz * sin) > d[o + 3] || Math.abs(-dx * sin + dz * cos) > d[o + 5]) continue;
       const top = d[o + 1] + d[o + 4];
       if (top <= yMax && top > best) {
@@ -209,8 +211,8 @@ export class ColliderSet {
     }
   }
 
-  /** Deepest contact between a sphere and any box. Returns false when clear. */
-  sphere(x: number, y: number, z: number, r: number, out: SphereContact): boolean {
+  /** Deepest contact between a sphere and any box. Returns false when clear. `skip`: a kind of box to pass through. */
+  sphere(x: number, y: number, z: number, r: number, out: SphereContact, skip = -1): boolean {
     let found = false;
     out.depth = 0;
     const i0 = Math.floor((x - r) / BUCKET), i1 = Math.floor((x + r) / BUCKET);
@@ -222,6 +224,7 @@ export class ColliderSet {
         for (let n = 0; n < list.length; n++) {
           const e = list[n], d = e.cell.data, o = e.o;
           const hx = d[o + 3], hy = d[o + 4], hz = d[o + 5];
+          if (hy <= 0.01 || d[o + 8] === skip) continue;
           const ly = y - d[o + 1];
           if (Math.abs(ly) > hy + r) continue;
           const dx = x - (e.cell.x0 + d[o]), dz = z - (e.cell.z0 + d[o + 2]);

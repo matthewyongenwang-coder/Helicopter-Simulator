@@ -708,9 +708,15 @@ export const FACES = {
   annun: [512, 128, 512, 64],
   placard: [512, 192, 256, 128],
   keys: [768, 192, 256, 128],
+  // Armour and trucks: their own switches, intercom, radio and caution lamps.
+  gannun: [512, 320, 512, 64],
+  turret: [0, 512, 256, 128],
+  fireSup: [256, 512, 256, 128],
+  vic: [512, 512, 256, 128],
+  sincgars: [768, 512, 256, 128],
 } as const;
 export type FaceKind = keyof typeof FACES;
-export const ATLAS_W = 1024, ATLAS_H = 512;
+export const ATLAS_W = 1024, ATLAS_H = 640;
 
 /** Face-relative spots (0–1 across, 0–1 down) for raised parts placed on each face. */
 export const FACE_PARTS: Partial<Record<FaceKind, { knobs?: number[][]; keys?: number[][]; toggles?: number[][]; breakers?: number[][]; guard?: number[][] }>> = {
@@ -719,6 +725,10 @@ export const FACE_PARTS: Partial<Record<FaceKind, { knobs?: number[][]; keys?: n
   xpdr: { knobs: [[0.87, 0.5]], keys: [[0.1, 0.72], [0.28, 0.72]] },
   lights: { toggles: [0.14, 0.38, 0.62, 0.86].map((u) => [u, 0.5]) },
   engine: { toggles: [0.16, 0.39, 0.62, 0.85].flatMap((u) => [[u, 0.22], [u, 0.52]]), guard: [[0.16, 0.82], [0.39, 0.82]], knobs: [[0.75, 0.82]] },
+  turret: { toggles: [0.14, 0.38, 0.62, 0.86].map((u) => [u, 0.5]) },
+  fireSup: { guard: [[0.2, 0.55], [0.45, 0.55]], toggles: [[0.82, 0.55]] },
+  vic: { knobs: [[0.2, 0.55], [0.5, 0.55]], keys: [[0.8, 0.4], [0.8, 0.72]] },
+  sincgars: { knobs: [[0.1, 0.6], [0.9, 0.35], [0.9, 0.78]], keys: [[0.32, 0.82], [0.5, 0.82], [0.68, 0.82]] },
   breakers: { breakers: Array.from({ length: 6 }, (_, j) => Array.from({ length: 7 }, (_, i) => [(i + 0.5) / 7, 0.12 + j * 0.155])).flat() },
 };
 
@@ -835,6 +845,65 @@ export function panelAtlas(): { map: THREE.CanvasTexture; glow: THREE.CanvasText
   {
     const [x, y, w] = FACES.annun;
     const names = ['GEN 1', 'GEN 2', 'FUEL P', 'CHIP', 'XMSN', 'HYD 1', 'HYD 2', 'ROTOR', 'BATT', 'PITOT', 'FILTER', 'DOOR'];
+    const cw = (w - 12) / 6;
+    names.forEach((s, i) => {
+      const cx = x + 6 + (i % 6) * cw, cy = y + 6 + Math.floor(i / 6) * 26;
+      g.fillStyle = '#121314';
+      g.fillRect(cx + 2, cy, cw - 4, 24);
+      g.font = `bold 11px ${FONT}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = '#56564f';
+      g.fillText(s, cx + cw / 2, cy + 12);
+    });
+  }
+  // Turret power and stabilisation.
+  {
+    const [x, y] = FACES.turret;
+    ['TUR PWR', 'STAB', 'GUN SEL', 'NBC'].forEach((s, i) => {
+      const u = [0.14, 0.38, 0.62, 0.86][i];
+      text(s, x + u * 256, y + 24, 10);
+      text('ON', x + u * 256, y + 40, 7);
+      text('OFF', x + u * 256, y + 92, 7);
+    });
+    text('TURRET NETWORKS BOX', x + 128, y + 114, 8);
+  }
+  // Fire suppression: guarded pulls for the crew and engine bottles, and the ammunition door.
+  {
+    const [x, y] = FACES.fireSup;
+    text('FIRE EXTINGUISHER', x + 100, y + 16, 9);
+    text('CREW', x + 0.2 * 256, y + 38, 9);
+    text('ENGINE', x + 0.45 * 256, y + 38, 9);
+    text('AMMO DOOR', x + 0.82 * 256, y + 38, 8);
+    text('OPEN', x + 0.82 * 256, y + 52, 7);
+    text('CLOSE', x + 0.82 * 256, y + 104, 7);
+    g.fillStyle = '#b02a1e';
+    g.fillRect(x + 12, y + 116, 170, 3);
+  }
+  // Crew intercom box.
+  {
+    const [x, y] = FACES.vic;
+    text('INTERCOM', x + 128, y + 14, 9);
+    text('CREW VOL', x + 0.2 * 256, y + 40, 8);
+    text('RADIO VOL', x + 0.5 * 256, y + 40, 8);
+    text('MON', x + 0.8 * 256, y + 34, 8);
+    text('ALL', x + 0.8 * 256, y + 76, 8);
+    text('PTT', x + 0.5 * 256, y + 110, 7);
+  }
+  // Combat net radio: channel and frequency, hopping, keypad.
+  {
+    const [x, y] = FACES.sincgars;
+    text('RT  CNR', x + 60, y + 16, 9);
+    lcd(x + 50, y + 26, 160, 30, 'CH3  51.250', 17);
+    text('HOP', x + 0.32 * 256, y + 90, 8);
+    text('SC', x + 0.5 * 256, y + 90, 8);
+    text('LD', x + 0.68 * 256, y + 90, 8);
+    text('CHAN', x + 0.1 * 256, y + 56, 7);
+  }
+  // Caution lamps for engines on the ground.
+  {
+    const [x, y, w] = FACES.gannun;
+    const names = ['ENG OIL', 'COOLANT', 'TRANS', 'HYD', 'FUEL LO', 'BATT', 'ALT', 'FIRE', 'NBC', 'STAB', 'TURRET', 'DOOR'];
     const cw = (w - 12) / 6;
     names.forEach((s, i) => {
       const cx = x + 6 + (i % 6) * cw, cy = y + 6 + Math.floor(i / 6) * 26;

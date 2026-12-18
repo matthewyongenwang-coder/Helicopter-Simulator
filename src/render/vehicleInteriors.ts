@@ -125,7 +125,8 @@ class Kit {
     // The scene's sky and ground light reach everything, walls or not, so the albedo carries the shade.
     if (cabin > 0.15) {
       for (const m of this.fill) {
-        m.envMapIntensity = 0.3;
+        // Sealed in steel, the walls do not mirror the sky (its clouds would show on them).
+        m.envMapIntensity = 0.04;
         m.color.multiplyScalar(0.3);
         m.emissive.multiplyScalar(0.6);
       }
@@ -1098,6 +1099,8 @@ export interface CrewGeo {
   gunY: number;
   /** In hull axes and fixed to the hull (a truck's cab), rather than turning with the turret. */
   hull?: boolean;
+  /** The armour's paint: the turret roof seen through the vision blocks. */
+  skin?: THREE.Material;
 }
 
 /** A wall between two plan points, as boxes round an optional window ([u0, u1] fractions along it, [y0, y1] heights). */
@@ -1166,7 +1169,7 @@ export class CrewStation {
     const kit = (this.kit = new Kit(1, {
       panel: 0x3a3f3a, trim: white ? 0x7c7a70 : 0x4a5246, wall: white ? 0xb4b0a2 : 0x56604f, frame: 0x2a2d2a,
       floor: 0x2b2d2b, seat: 0x2f3329, cushion: 0x262a22, strap: 0x5e5a44,
-    }, cls === 'light' ? 0 : cls === 'mlrs' ? 0.12 : 0.16));
+    }, cls === 'light' ? 0 : cls === 'mlrs' ? 0.12 : white ? 0.34 : 0.16));
     this.group = kit.group;
     this.breech.position.set(0, c.gunY, 0);
     kit.group.add(this.breech);
@@ -1206,7 +1209,8 @@ export class CrewStation {
   private turretInterior(): void {
     const { c } = this, kit = this.kit, M = kit.M, put = kit.put.bind(kit), strut = kit.strut.bind(kit);
     const E = c.eye, mbt = c.cls === 'mbt';
-    const rc = 0.42, bandLo = E.y - 0.1, bandHi = E.y + 0.13, roofY = c.th - 0.06;
+    // The vision blocks sit level with the eye, a slot of glass each in a thick steel ring.
+    const rc = 0.42, bandLo = E.y - 0.075, bandHi = E.y + 0.075, roofY = c.th - 0.06;
     const ins = c.outline.map(([x, z]): [number, number] => [x * 0.93, z * 0.93]);
     const front = ins.reduce((m, p) => Math.min(m, p[1]), 0), back = ins.reduce((m, p) => Math.max(m, p[1]), 0);
     const I = new THREE.Matrix4();
@@ -1214,6 +1218,11 @@ export class CrewStation {
     // Turret walls and roof (with the cupola opening), the ring and the basket below it.
     for (let i = 0; i < ins.length; i++) wallPieces(kit, ins[i], ins[(i + 1) % ins.length], 0, roofY, M.wall);
     put(planShape(ins, roofY, false, [[E.x, E.z, rc + 0.035]]), M.wall, I);
+    // Outside, the turret roof in its paint: what the blocks look down on (the hull's own is hidden in here).
+    if (c.skin) {
+      put(planShape(c.outline, c.th, true, [[E.x, E.z, rc + 0.07]]), c.skin, I);
+      put(new THREE.CylinderGeometry(rc + 0.07, rc + 0.07, bandLo - c.th + 0.02, 32, 1, true), c.skin, tr(E.x, (bandLo + c.th) / 2, E.z));
+    }
     put(planShape(ins, 0, true, [[0, 0, c.ringR]]), M.floor, I);
     put(new THREE.CylinderGeometry(c.ringR, c.ringR, -c.floorY, 32, 1, true), M.wallIn, tr(0, c.floorY / 2, 0));
     put(new THREE.CircleGeometry(c.ringR, 32).rotateX(-Math.PI / 2), M.floor, tr(0, c.floorY + 0.01, 0));
@@ -1237,15 +1246,21 @@ export class CrewStation {
     put(box(0.04, 0.05, 0.12), M.steel, tr(E.x + cs * rc, bandLo - 0.05, E.z - cc * rc, 0, -crankA));
     strut(V(E.x + cs * rc, bandLo - 0.03, E.z - cc * rc), V(E.x + cs * (rc - 0.12), bandLo - 0.07, E.z - cc * (rc - 0.12)), 0.01, M.metal);
     put(cylY(0.016, 0.016, 0.08, 10), M.red, tr(E.x + cs * (rc - 0.13), bandLo - 0.03, E.z - cc * (rc - 0.13)));
-    const N = 8, bh = bandHi - bandLo, bw = 2 * rc * Math.tan(Math.PI / N) * 0.8;
+    // Six blocks, as the periscopes outside; steel between them.
+    const N = 6, chord = 2 * rc * Math.tan(Math.PI / N), bh = bandHi - bandLo, bw = chord * 0.5;
     for (let i = 0; i < N; i++) {
       const a = (i / N) * Math.PI * 2, b = a + Math.PI / N;
       const m = basis(V(E.x + Math.sin(a) * rc, (bandLo + bandHi) / 2, E.z - Math.cos(a) * rc), V(Math.cos(a), 0, Math.sin(a)), V(0, 1, 0));
-      kit.mesh(new THREE.PlaneGeometry(bw, bh), M.glass, m, 11);
+      // Thick tinted glass lets the view through but not the sun's patch onto the far wall.
+      kit.mesh(new THREE.PlaneGeometry(bw, bh), M.glass, m, 11).castShadow = true;
       put(box(bw + 0.03, 0.028, 0.08), M.frame, m.clone().multiply(tr(0, bh / 2 + 0.01, -0.02)));
       put(box(bw + 0.03, 0.028, 0.08), M.frame, m.clone().multiply(tr(0, -bh / 2 - 0.01, -0.02)));
       put(box(0.018, 0.012, 0.01), M.lens, m.clone().multiply(tr(-bw / 2 + 0.03, -bh / 2 - 0.006, 0.023)));
-      put(box(0.035, bh + 0.05, 0.1), M.frame, tr(E.x + Math.sin(b) * (rc + 0.03), (bandLo + bandHi) / 2, E.z - Math.cos(b) * (rc + 0.03), 0, -b));
+      // The steel between this block and the next: flat, facing in.
+      const mb = basis(V(E.x + Math.sin(b) * (rc + 0.01), (bandLo + bandHi) / 2, E.z - Math.cos(b) * (rc + 0.01)), V(Math.cos(b), 0, Math.sin(b)), V(0, 1, 0));
+      put(new THREE.PlaneGeometry(chord - bw + 0.03, bh + 0.08), M.wall, mb);
+      // The block's steel sides, square and thin.
+      for (const sx of [-1, 1]) put(new THREE.BoxGeometry(0.014, bh + 0.03, 0.06), M.frame, m.clone().multiply(tr(sx * (bw / 2 + 0.007), 0, 0.03)));
     }
     put(new THREE.CylinderGeometry(rc + 0.04, rc + 0.04, 0.08, 32, 1, true), M.wallIn, tr(E.x, bandHi + 0.05, E.z));
     put(cylY(rc + 0.05, rc + 0.05, 0.03, 32), M.wall, tr(E.x, bandHi + 0.105, E.z));
@@ -1293,11 +1308,11 @@ export class CrewStation {
     put(box(0.05, E.y - 0.6 - c.floorY, 0.05), M.steel, tr(E.x - 0.08, (E.y - 0.62 + c.floorY) / 2, E.z - 0.42));
     put(cylY(0.03, 0.04, E.y - 0.78 - c.floorY, 10), M.steel, tr(E.x + 0.2, (E.y - 0.78 + c.floorY) / 2, E.z - 0.22));
     this.grip(E.x + 0.2, E.y - 0.76, E.z - 0.22);
-    kit.face('lights', 0.18, 0.09, pose(E.x - 0.3, E.y - 0.42, E.z - 0.1, 0.5, 0.8));
+    kit.face('turret', 0.18, 0.09, pose(E.x - 0.3, E.y - 0.42, E.z - 0.1, 0.5, 0.8));
     const side = E.x > 0 ? 1 : -1, rx = E.x + side * 0.36, rz = E.z + 0.45;
     put(box(0.3, 0.42, 0.26), M.olive, tr(rx, 0.32, rz));
-    kit.face('radio', 0.26, 0.13, pose(rx, 0.42, rz - 0.132));
-    kit.face('xpdr', 0.26, 0.13, pose(rx, 0.24, rz - 0.132));
+    kit.face('sincgars', 0.26, 0.13, pose(rx, 0.42, rz - 0.132));
+    kit.face('vic', 0.26, 0.13, pose(rx, 0.24, rz - 0.132));
     kit.lamp(0.012, 0.012, pose(rx + 0.11, 0.53, rz - 0.135), 0x40ff60, (f) => f.engine === 'running');
     put(cylY(0.06, 0.06, 0.4, 14), M.red, tr(rx - side * 0.1, 0.25, rz + 0.25));
     put(cylY(0.025, 0.03, 0.06, 10), M.knob, tr(rx - side * 0.1, 0.48, rz + 0.25));
@@ -1310,7 +1325,7 @@ export class CrewStation {
     put(box(0.24, 0.05, 0.06), M.cushion, tr(gx, 0.42, gz - 0.02));
     kit.screen(sightPage, 0.15, 0.12, pose(gx + gs * 0.26, 0.18, gz - 0.05, 0.25, -gs * 0.5), { keys: true, bezel: 0.018 });
     this.grip(gx, -0.05, gz + 0.05);
-    kit.face('autopilot', 0.22, 0.11, pose(gx - gs * 0.28, 0.0, gz + 0.05, 0.6, gs * 0.5));
+    kit.face('fireSup', 0.22, 0.11, pose(gx - gs * 0.28, 0.0, gz + 0.05, 0.6, gs * 0.5));
 
     // ─── Ammunition: the ready rack behind its blast door (tank), stowage boxes (IFV) ───
     if (mbt) {
@@ -1403,7 +1418,7 @@ export class CrewStation {
     }
     kit.face('engine', 0.2, 0.18, deskAt(-0.26, 0.85));
     kit.face('keys', 0.18, 0.09, deskAt(0.26, 0.86));
-    kit.face('annun', 0.32, 0.04, deskAt(0, 0.92));
+    kit.face('gannun', 0.32, 0.04, deskAt(0, 0.92));
     kit.lamp(0.03, 0.02, deskAt(0.1, 0.78).multiply(tr(0, 0, 0.006)), 0xff2a14, (f) => !!f.veh.lock);
     kit.lamp(0.03, 0.02, deskAt(-0.1, 0.78).multiply(tr(0, 0, 0.006)), 0xffa600, (f) => (f.veh.locking ?? 0) > 0 && !f.veh.lock);
     kit.lamp(0.03, 0.02, deskAt(0, 0.78).multiply(tr(0, 0, 0.006)), 0x40ff60, (f) => f.engine === 'running');
@@ -1494,7 +1509,7 @@ export class CrewStation {
     // The gunner's tablet on a bracket at the left of the shield: the map. A radio on the right.
     strut(V(-0.42, 0.15, -0.3), V(-0.38, 0.42, -0.2), 0.012, M.steel);
     kit.screen(mapPage, 0.16, 0.12, pose(-0.36, 0.48, -0.16, 0.35, 0.55), { bezel: 0.016 });
-    kit.face('radio', 0.16, 0.08, pose(0.38, 0.32, -0.2, 0.3, -0.55));
+    kit.face('sincgars', 0.16, 0.08, pose(0.38, 0.32, -0.2, 0.3, -0.55));
   }
 
   /** Turn with the turret, elevate the breech, move the handles as the turret slews, refresh the displays. */

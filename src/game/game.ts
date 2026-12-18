@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
 import { isGround, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { MATCH_RULES } from '../data/weapons';
+import { packIds, Trees } from './trees';
 import type { VehicleFeed } from '../render/cockpit';
 import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
 import { GroundVehicle } from '../sim/ground';
@@ -125,6 +126,8 @@ export class Game {
   readonly craters = new CraterField();
   /** Damage to buildings, and its holes, rubble and dust. */
   readonly buildings: BuildingDamage;
+  /** Trees in the way, and those felled (never to grow back). */
+  readonly trees: Trees;
   readonly buildingView: BuildingView;
   /** Combat events from this frame, for the HUD and audio. */
   combatEvents: CombatEvent[] = [];
@@ -233,12 +236,18 @@ export class Game {
     this.terrain = new TerrainSystem(this.engine, this.pool, this.craters, this.clouds.enabled ? this.clouds.uniforms : undefined, this.sky.uniforms.uSunDir);
     this.water = new Water(this.engine, this.sky);
     this.water.heightAt = (x, z) => this.env.ground(x, z);
+    this.trees = new Trees(this.env.colliders);
+    this.feltKey = opts.map === 'arena' ? null : `heli-sim.felled.${opts.seed}`;
+    this.loadFelled();
     this.props = new PropSystem(this.engine, this.pool, {
       onStructures: (key, cell) => {
         this.buildings.restore(key, cell.colliders, cell.x0, cell.z0);
         this.env.colliders.add(key, cell.x0, cell.z0, cell.colliders);
       },
       onRemove: (key) => this.env.colliders.remove(key),
+      onForest: (cell) => this.trees.addCell(cell),
+      onForestRemove: (cx, cz) => this.trees.removeCell(cx, cz),
+      isFelled: (key) => this.trees.felled.has(key),
     });
     this.hangar = new Hangar(this.engine);
     this.rig = new CameraRig(this.engine, (x, z) => this.env.ground(x, z));
@@ -248,7 +257,10 @@ export class Game {
     this.buildings = new BuildingDamage(this.env.colliders);
     this.combat.solids = {
       test: (ax, ay, az, bx, by, bz, out) => this.env.colliders.segment(ax, ay, az, bx, by, bz, out),
-      hit: (h, damage) => this.buildings.shot(h, damage),
+      hit: (h, damage) => {
+        this.buildings.shot(h, damage);
+        this.trees.shot(h, damage);
+      },
     };
     this.combatView = new CombatView(this.engine, this.effects, this.combat, (x, z) => this.combat.surface(x, z, 30));
     this.buildingView = new BuildingView(this.engine, this.effects, this.combatView, this.props);
@@ -421,6 +433,7 @@ export class Game {
     this.castsShadow = true;
     this.effects.reset();
     this.combat.matchRules = !!this.match;
+    this.env.groundVehicle = isGround(data);
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
@@ -591,6 +604,8 @@ export class Game {
     if (inside) for (const o of m.hideInside ?? [m.shell]) o.visible = false;
     if (sight) m.shell.visible = false;
     m.cockpit.visible = inside;
+    // A tank's or IFV's turret is a small closed space: screen-space occlusion only smears its walls.
+    this.engine.aoAmount = inside && m.kind === 'ground' ? 0.15 : 1;
     if (inside) {
       m.updateCockpit({ tel: h.tel, x: h.pos.x, z: h.pos.z, engine: h.engine, stickPitch: h.cmd.wx, stickRoll: h.cmd.wz, daylight: this.sky.daylight, dt, veh: this.vehicleFeed() });
     }
@@ -876,6 +891,7 @@ export class Game {
     for (const e of bev) if (e.type === 'collapsed' && !e.remote) this.collapsedHere.push(e.b.id);
     if (this.collapsedHere.length > 50) this.collapsedHere.splice(0, this.collapsedHere.length - 50);
     this.buildingView.update(bev);
+    this.updateTrees(h);
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
     this.airfieldView.update(dt, w.x, w.z);
@@ -915,6 +931,7 @@ export class Game {
       } else if (e.type === 'explosion') {
         if (e.show) continue;
         this.buildings.blast(e.x, e.y, e.z, 750 * e.size, 4 + 3.5 * e.size);
+        this.trees.blast(e.x, e.y, e.z, 500 * e.size, 4 + 5 * e.size);
         const g = this.combat.surface(e.x, e.z, 0);
         if (g <= 0.05 || e.y - g > 1.5 + 2.5 * e.size) continue;
         const s = e.size;
@@ -924,6 +941,54 @@ export class Game {
         this.combatView.groundBlast(e.x, g, e.z, s, this.rockAt(e.x, e.z), this.earthAt(e.x, e.z));
       }
     }
+  }
+
+  /** Felled trees: drawn down, with their dust and smoke; this game's own are passed on and kept. */
+  private updateTrees(h: { pos: { x: number; z: number }; vel: { x: number; z: number }; destroyed: boolean }): void {
+    // A tank or an IFV at speed pushes over the trees in front of it.
+    const spec = this.aircraft;
+    if (isGround(spec) && spec.tracked && !h.destroyed && this.mode === 'fly' && !this.paused) {
+      const v = Math.hypot(h.vel.x, h.vel.z);
+      if (v > 2.5) this.trees.ram(h.pos.x, h.pos.z, h.vel.x / v, h.vel.z / v, spec.body.length / 2 + 1.2, spec.body.width / 2 + 0.3);
+    }
+    for (const e of this.trees.takeEvents()) {
+      const t = e.tree;
+      this.props.fellTree(t.key, t.x, t.z, e.dx, e.dz, true);
+      if (Math.hypot(t.x - this.renderPos.x, t.z - this.renderPos.z) < 4000) this.combatView.treeDown(t.x, t.y, t.z, t.scale, t.conifer, e.dx, e.dz, e.blast);
+    }
+    const fresh = this.trees.fresh.splice(0);
+    if (!fresh.length) return;
+    // Online: to everyone else, as collapse ids. Offline: saved, so they stay down next time too.
+    if (this.online) this.collapsedHere.push(...packIds(fresh));
+    else this.saveFelledSoon();
+  }
+
+  /** Multiplayer is running: felled trees go to the others (set by multiplayer). */
+  online = false;
+  private feltKey: string | null;
+  private feltTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private loadFelled(): void {
+    if (!this.feltKey) return;
+    try {
+      const list = JSON.parse(localStorage.getItem(this.feltKey) ?? '[]');
+      if (Array.isArray(list)) this.trees.restore(list.filter((k): k is string => typeof k === 'string'));
+    } catch {
+      // A broken save: start with every tree standing.
+    }
+  }
+
+  private saveFelledSoon(): void {
+    if (!this.feltKey || this.feltTimer) return;
+    this.feltTimer = setTimeout(() => {
+      this.feltTimer = null;
+      try {
+        // The most recent 40 000 are kept.
+        localStorage.setItem(this.feltKey!, JSON.stringify([...this.trees.felled].slice(-40000)));
+      } catch {
+        // Storage full or blocked: they stay down for this visit only.
+      }
+    }, 3000);
   }
 
   private readonly earth = new THREE.Color();

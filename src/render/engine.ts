@@ -33,6 +33,8 @@ export class Engine {
   readonly nightVision: NightVision;
   /** HDR bloom, sun shafts and grading (null on low quality). */
   postfx: PostFX | null = null;
+  /** Share of the screen-space ambient occlusion to draw (less inside a closed compartment). */
+  aoAmount = 1;
   /** Sun direction (world) and its colour × strength, shared with particle lighting. Set by the sky. */
   readonly sunDir = { value: new THREE.Vector3(0.4, 0.7, 0.5).normalize() };
   readonly sunColor = { value: new THREE.Color(1, 1, 1) };
@@ -157,6 +159,7 @@ export class Engine {
       sunAmount: amount,
       sunColor: c,
       flash,
+      ao: this.aoAmount,
     });
   }
 }

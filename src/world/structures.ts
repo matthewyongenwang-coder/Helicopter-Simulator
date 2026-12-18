@@ -34,6 +34,9 @@ export const enum ColliderKind {
   Deck = 1,
   Helipad = 2,
   Mast = 3,
+  /** A tree: its trunk, and its crown (only aircraft and rounds meet the crown). Never a floor. */
+  Trunk = 4,
+  Canopy = 5,
 }
 
 /** Everything man-made in one structure cell. Positions are relative to (x0, z0). */

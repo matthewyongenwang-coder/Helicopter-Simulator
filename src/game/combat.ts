@@ -1,3 +1,4 @@
+import { ColliderKind } from '../world/structures';
 import { COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, type ArtilleryRound, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
@@ -59,6 +60,9 @@ export interface CombatInput {
   /** A radar-laid gun's computed lead on a tracked aircraft (unit direction, raised for drop), or null. */
   lead?: { dx: number; dy: number; dz: number } | null;
 }
+
+/** Artillery may not be aimed within this distance of a spawn area in a match, m. */
+export const NO_FIRE_MARGIN = 150;
 
 /** Another pilot's aircraft as this game sees it (where it is drawn), for aiming and hits. */
 export interface PilotTarget {
@@ -547,6 +551,18 @@ export class Combat {
     return this.occluded(ax + sx * t, ay + sy * t, az + sz * t, px, py, pz);
   }
 
+  /**
+   * Something seen from (ax, ay, az) at (tx, ty, tz) is in cover: a tree stands in the last
+   * stretch of the sight line before it (a seeker cannot see through a wood to an aircraft or
+   * vehicle sheltering in it).
+   */
+  covered(ax: number, ay: number, az: number, tx: number, ty: number, tz: number): boolean {
+    const d = Math.hypot(tx - ax, ty - ay, tz - az);
+    if (d < 1 || !this.solids) return false;
+    const k = Math.min(1, 70 / d);
+    return this.solids.test(tx + (ax - tx) * k, ty + (ay - ty) * k, tz + (az - tz) * k, tx, ty, tz, this.losHit) && this.losHit.kind >= ColliderKind.Trunk;
+  }
+
   /** Ground or sea surface under a point. */
   surface(x: number, z: number, detail = 12): number {
     const h = Math.max(0, this.world.sample(x, z, detail, this.sample));
@@ -910,7 +926,7 @@ export class Combat {
       this.lockCheck -= dt;
       if (this.lockCheck <= 0) {
         this.lockCheck = 0.25;
-        this.lockVisible = this.lineOfSight(p.x, p.y - 1, p.z, pilot.x, pilot.y, pilot.z);
+        this.lockVisible = this.lineOfSight(p.x, p.y - 1, p.z, pilot.x, pilot.y, pilot.z) && !this.covered(p.x, p.y - 1, p.z, pilot.x, pilot.y, pilot.z);
       }
       if (!this.lockVisible) {
         L.progress = Math.max(0, L.progress - dt * 2);
@@ -1095,8 +1111,17 @@ export class Combat {
     const dist = Math.hypot(x - p.x, z - p.z);
     if (dist < r.minRange) return { dist, ok: false, why: `Too close: ${(r.minRange / 1000).toFixed(1)} km minimum` };
     if (dist > r.maxRange) return { dist, ok: false, why: `Out of range: ${(r.maxRange / 1000).toFixed(1)} km maximum` };
+    // A match: no shelling where either team's vehicles start.
+    if (this.matchRules && this.world.arena?.inSpawnZone(x, z, NO_FIRE_MARGIN)) return { dist, ok: false, why: 'No fire: spawn area' };
     if ((kind === 'rocket' ? this.rocketsLeft : this.heavyLeft) <= 0) return { dist, ok: false, why: 'None left: resupply' };
     return { dist, ok: true, why: 'In range' };
+  }
+
+  /** Areas artillery may not be aimed at (a match's spawn areas, widened by the margin), x0 z0 x1 z1. */
+  get noFireZones(): [number, number, number, number][] {
+    if (!this.matchRules || !this.world.arena) return [];
+    const m = NO_FIRE_MARGIN;
+    return this.world.arena.spawnZones.map(([x0, z0, x1, z1]) => [x0 - m, z0 - m, x1 + m, z1 + m]);
   }
 
   /** Seconds a round takes to get there (roughly: climb, cruise and dive). */

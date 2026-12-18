@@ -942,7 +942,20 @@ export function buildGroundModel(d: GroundData): VehicleModel {
     kit.cyl(turret, dark, tw2 * 0.45, tw2 * 0.47, 0.12, 0, -0.04, 0, 'y', 24);
     const cupX = mbt ? tw2 * 0.22 : -tw2 * 0.18, cupZ = tr * 0.25;
     // The commander, head up in the cupola over the fighting compartment.
-    crew = { cls: d.class, eye: new THREE.Vector3(cupX, th + 0.1, cupZ), outline: outline.map(([x, z]): [number, number] => [x, z]), th, floorY: mbt ? -1.05 : -0.95, ringR: tw2 * 0.45, gunY: t.gunY };
+    crew = { cls: d.class, eye: new THREE.Vector3(cupX, th + 0.12, cupZ), outline: outline.map(([x, z]): [number, number] => [x, z]), th, floorY: mbt ? -1.05 : -0.95, ringR: tw2 * 0.45, gunY: t.gunY, skin: body };
+    // Inside, the hull is hidden (its deck would cover the basket): the deck and glacis the blocks
+    // look out on are drawn here instead, open over the turret ring.
+    {
+      const hw = (W - 0.66) / 2, deckZ0 = mbt ? zf + 2.0 : zf + 1.6, deckZ1 = mbt ? zr - 0.3 : zr - 0.1;
+      const deck = new THREE.Shape([new THREE.Vector2(-hw, -deckZ0), new THREE.Vector2(hw, -deckZ0), new THREE.Vector2(hw, -deckZ1), new THREE.Vector2(-hw, -deckZ1)]);
+      const hole = new THREE.Path();
+      hole.absarc(0, -t.z, tw2 * 0.5, 0, Math.PI * 2, false);
+      deck.holes.push(hole);
+      kit.geo(cockpit, body, new THREE.ShapeGeometry(deck, 24).rotateX(-Math.PI / 2), 0, yd, 0);
+      const gz0 = mbt ? zf + 0.05 : zf, gy0 = mbt ? ys + 0.12 : ys + 0.2, gl = Math.hypot(deckZ0 - gz0, yd - gy0);
+      kit.geo(cockpit, body, new THREE.PlaneGeometry(hw * 2, gl).rotateX(-Math.PI / 2), 0, (yd + gy0) / 2, (deckZ0 + gz0) / 2, -Math.atan2(yd - gy0, deckZ0 - gz0));
+      for (const sx of [-1, 1]) kit.geo(cockpit, body, new THREE.PlaneGeometry(0.36, L * 0.99).rotateX(-Math.PI / 2), sx * (W / 2 - 0.16), ys + 0.076, 0);
+    }
     kit.cyl(turret, body, 0.38, 0.4, 0.22, cupX, th + 0.11, cupZ, 'y', 16);
     kit.cyl(turret, bodyDark, 0.32, 0.32, 0.06, cupX, th + 0.25, cupZ, 'y', 16);
     for (let k = 0; k < 6; k++) {
@@ -1278,7 +1291,8 @@ export function buildGroundModel(d: GroundData): VehicleModel {
   // From inside a closed turret, its own armour and the hull would hide the compartment; the truck
   // cabins' turrets are hidden for the same reason, and the Humvee's open ring sees everything.
   const turretSkin = turret.children.filter((o) => (o as THREE.Mesh).isMesh);
-  const hideInside = d.class === 'mbt' || d.class === 'ifv' ? [shell, ...turretSkin] : d.class === 'light' || d.class === 'mlrs' ? [] : turretSkin;
+  // In a tank or IFV the outside gun mount reaches back through the turret front, into the crew's space.
+  const hideInside = d.class === 'mbt' || d.class === 'ifv' ? [shell, ...turretSkin, gun] : d.class === 'light' || d.class === 'mlrs' ? [] : turretSkin;
   // A station in the truck's cab stays put; the others turn with the turret (the game keeps crewEye).
   const crewLocal = crew.hull ? undefined : crew.eye.clone();
   let station: CrewStation | null = null;
