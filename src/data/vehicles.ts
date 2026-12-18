@@ -176,8 +176,8 @@ const ifv: GroundData = {
 };
 
 const spaa: GroundData = {
-  id: 'spaa', kind: 'ground', class: 'spaa', tracked: false, name: 'AA truck', designation: 'Twin 35 mm', role: 'Anti-aircraft gun truck',
-  blurb: 'Radar-laid twin 35 mm cannon on a 6×6 truck. Shreds aircraft and light vehicles; keep it away from tanks.',
+  id: 'spaa', kind: 'ground', class: 'spaa', tracked: false, name: 'AA truck', designation: 'Twin 20 mm rotary', role: 'Anti-aircraft gun truck',
+  blurb: 'Twin six-barrel rotary guns on a 6×6 truck. Put the sight near an aircraft and the radar leads it for you. Keep it away from tanks.',
   mass: { empty: 24000, maxTakeoff: 25000, crew: 240, payloadStd: 0 },
   fuel: { capacity: 400, burnRated: 90, idleFraction: 0.25 },
   body: { length: 8.4, width: 2.55, height: 3.4 },
@@ -185,7 +185,7 @@ const spaa: GroundData = {
   engine: { powerKW: 330 },
   perf: { topSpeedKmh: 135, reverseKmh: 35, turn: 32 },
   running: { z: [-2.6, 1.0, 2.5], track: 2.15, y: -0.85, radius: 0.55, stroke: 0.28 },
-  turret: { y: 1.0, z: 0.6, traverse: 90, elevate: 55, elevMin: -5, elevMax: 85, gunY: 0.5, barrel: 3.1 },
+  turret: { y: 1.0, z: 0.6, traverse: 120, elevate: 80, elevMin: -5, elevMax: 85, gunY: 0.5, barrel: 3.1 },
   armor: { front: 15, side: 10, rear: 8, top: 6 },
 };
 

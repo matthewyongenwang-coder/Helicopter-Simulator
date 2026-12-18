@@ -31,6 +31,11 @@ export interface GunSpec {
   pen?: number;
   /** Mounted in a ground vehicle's turret: fires along its barrel (or coaxial with it). */
   onTurret?: boolean;
+  /**
+   * Radar-laid: with an aircraft tracked, a round from a barrel within this many degrees of
+   * the computed lead goes along the lead instead, so a gunner who is close puts rounds on it.
+   */
+  lead?: number;
 }
 
 /** A tank's main gun: one shell type at a time, a reload between shots. */
@@ -256,8 +261,9 @@ Object.assign(LOADOUTS, {
   },
   spaa: {
     gun: {
-      name: 'Twin 35 mm', rate: 18, ammo: 680, speed: 1175, damage: 20, splash: 4, spread: 0.0018,
-      muzzles: [[-1.25, 0, 0], [1.25, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 2, pen: 70, onTurret: true,
+      // Two six-barrel rotary guns: a wall of lighter rounds, laid by the radar onto the lead.
+      name: '20 mm rotary', rate: 50, ammo: 2400, speed: 1100, damage: 11, splash: 3, spread: 0.003,
+      muzzles: [[-1.25, 0, 0], [1.25, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 3, pen: 45, onTurret: true, lead: 4,
     },
     flares: 0, salvo: 0, dispensers: [],
   },
@@ -307,6 +313,42 @@ function gunshipRails(): V3[] {
     }
   }
   return rails;
+}
+
+/**
+ * Matches against other players: shorter reach than the open world, so nobody is locked or
+ * shelled the moment they spawn. Seekers lock out to 1.5 km (2 km for the SAM truck and the
+ * jets), and rocket artillery reaches about the middle of the map from its own base, not
+ * the other team's.
+ */
+export const MATCH_RULES = {
+  lockRange: 1500,
+  longLockRange: 2000,
+  longLock: ['samtruck', 'f16', 'f22', 'f35'],
+  artillery: {
+    rocket: { minRange: 1000, maxRange: 4000 },
+    heavy: { minRange: 2000, maxRange: 4500 },
+  },
+  /** How long a crater lasts inside a team's base or airfield, s. */
+  spawnCraterLife: 20,
+};
+
+/** The loadout as it is in a match (see MATCH_RULES); the open world's is unchanged. */
+export function matchLoadout(id: string, l: Loadout): Loadout {
+  const out: Loadout = { ...l };
+  if (l.missile && l.missile.guidance !== 'saclos') {
+    const reach = MATCH_RULES.longLock.includes(id) ? MATCH_RULES.longLockRange : MATCH_RULES.lockRange;
+    out.missile = { ...l.missile, lockRange: Math.min(l.missile.lockRange, reach) };
+  }
+  if (l.artillery) {
+    const A = MATCH_RULES.artillery;
+    out.artillery = {
+      ...l.artillery,
+      rocket: { ...l.artillery.rocket, ...A.rocket },
+      heavy: { ...l.artillery.heavy, ...A.heavy },
+    };
+  }
+  return out;
 }
 
 /** One-line summary for the menu. */

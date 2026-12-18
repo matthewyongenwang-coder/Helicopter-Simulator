@@ -25,6 +25,8 @@ export interface Crater {
   depth: number;
   /** 0–1: how blackened the ground is (blasts scorch, bullets only stir it). */
   scorch: number;
+  /** When it was dug (the field's clock, s). */
+  born?: number;
 }
 
 /** Height change at distance `d` from a crater's centre (negative is lower). */
@@ -69,9 +71,12 @@ export class CraterField {
   /** Most craters kept; the oldest go first (their tiles are rebuilt without them). */
   limit = 6000;
 
+  /** Seconds on the field's clock (advanced by `tick`), for crater ages. */
+  clock = 0;
+
   /** Dig a crater. Returns it. */
   add(x: number, z: number, r: number, depth: number, scorch: number): Crater {
-    const c: Crater = { x, z, r, depth, scorch };
+    const c: Crater = { x, z, r, depth, scorch, born: this.clock };
     this.craters.push(c);
     this.index(c, true);
     if (this.craters.length > this.limit) this.index(this.craters.shift()!, false);
@@ -143,6 +148,20 @@ export class CraterField {
     const set = new Set<number>();
     for (const c of this.craters) this.forTiles(c, (k) => set.add(k));
     return [...set].map((k) => [Math.floor(k / 65536) - 32768, (k % 65536) - 32768]);
+  }
+
+  /** Fill in every crater `drop` picks (the ground there is as it was). Returns how many went. */
+  removeWhere(drop: (c: Crater) => boolean): number {
+    let n = 0;
+    for (let i = this.craters.length - 1; i >= 0; i--) {
+      const c = this.craters[i];
+      if (!drop(c)) continue;
+      this.craters.splice(i, 1);
+      this.index(c, false);
+      n++;
+    }
+    if (n) this.version++;
+    return n;
   }
 
   clear(): void {

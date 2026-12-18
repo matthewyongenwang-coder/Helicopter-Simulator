@@ -80,6 +80,8 @@ export class Arena {
   /** The ruined district: a centre and radius inside the city. */
   readonly ruins: { x: number; z: number; r: number };
   private flats: Flat[] = [];
+  /** Where teams start: each base and its airfield (rectangles, x0 z0 x1 z1). */
+  private spawnRects: [number, number, number, number][] = [];
   private nA: Noise2D;
   private nB: Noise2D;
   private nRiver: Noise2D;
@@ -114,6 +116,7 @@ export class Arena {
       const rwx = sx * 4600, rwz = z + (r() - 0.5) * 800;
       this.flats.push({ x0: x - 220, z0: z - 260, x1: x + 220, z1: z + 260, y: BASE_Y + 2, blend: 120 });
       this.flats.push({ x0: rwx - 120, z0: rwz - 1100, x1: rwx + 120, z1: rwz + 1100, y: BASE_Y + 4, blend: 260 });
+      this.spawnRects.push([x - 260, z - 300, x + 260, z + 300], [rwx - 160, rwz - 1150, rwx + 160, rwz + 1150]);
       return {
         team,
         name: team === 0 ? 'West base' : 'East base',
@@ -165,6 +168,12 @@ export class Arena {
   /** Inside the ground battle area? (`margin` widens it.) */
   inside(x: number, z: number, margin = 0): boolean {
     return Math.abs(x) <= this.half + margin && Math.abs(z) <= this.half + margin;
+  }
+
+  /** Inside either team's base or airfield, where vehicles start? */
+  inSpawnZone(x: number, z: number): boolean {
+    for (const [x0, z0, x1, z1] of this.spawnRects) if (x >= x0 && x <= x1 && z >= z0 && z <= z1) return true;
+    return false;
   }
 
   /** Team that owns a position by side of the map (spawn halves): 0 west, 1 east. */
