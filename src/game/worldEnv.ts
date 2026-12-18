@@ -90,8 +90,11 @@ export class WorldEnvironment implements Environment {
     }
   }
 
+  /** A ground vehicle is driven: it runs into tree trunks but passes under (and through) their crowns. */
+  groundVehicle = false;
+
   collide(x: number, y: number, z: number, r: number, out: SphereContact): boolean {
-    return this.colliders.count > 0 && this.colliders.sphere(x, y, z, r, out);
+    return this.colliders.count > 0 && this.colliders.sphere(x, y, z, r, out, this.groundVehicle ? ColliderKind.Canopy : -1);
   }
 
   /** The game tells the environment how high the aircraft is, for the wind profile. */

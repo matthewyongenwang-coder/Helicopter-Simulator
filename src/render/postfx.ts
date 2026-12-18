@@ -370,6 +370,8 @@ export interface PostFrame {
   sunColor: THREE.Color;
   /** A white-orange flash over the whole frame, linear. */
   flash: number;
+  /** Share of the ambient occlusion to keep (default all): screen-space occlusion smears inside a closed turret. */
+  ao?: number;
 }
 
 /**
@@ -609,6 +611,7 @@ export class PostFX {
     c.uExposure.value = f.exposure;
     c.uTime.value = this.time;
     c.uFlash.value = f.flash;
+    if (this.ao) c.uAO.value = POST.aoStrength * (f.ao ?? 1);
     c.uRes.value.copy(this.size);
     c.tAdapt.value = this.adapt[this.adaptIndex].texture;
     this.pass(this.comp, null);

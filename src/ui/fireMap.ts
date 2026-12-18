@@ -192,6 +192,21 @@ export class FireMap {
       if (z % 1000 === 0) g.fillText(`${-z / 1000}`, 3, p - 3);
     }
 
+    // Spawn areas: no fire, hatched in red.
+    for (const [zx0, zz0, zx1, zz1] of C.noFireZones) {
+      const a = M.toMap(zx0, zz0), b = M.toMap(zx1, zz1);
+      const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
+      g.fillStyle = 'rgba(255,69,58,0.16)';
+      g.fillRect(x, y, w, h);
+      g.strokeStyle = 'rgba(255,99,88,0.7)';
+      g.lineWidth = 1;
+      g.strokeRect(x, y, w, h);
+      if (w > 40) {
+        g.fillStyle = 'rgba(255,140,130,0.9)';
+        g.fillText('NO FIRE', x + 3, y + 11);
+      }
+    }
+
     // Range: the dead zone around the launcher shaded, and a ring for each limit.
     g.fillStyle = 'rgba(255,69,58,0.14)';
     g.beginPath(); g.arc(me.x, me.y, px(A.rocket.minRange), 0, Math.PI * 2); g.fill();

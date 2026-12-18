@@ -24,6 +24,9 @@ export const ARENA_HALF = 3600;
 export const AIR_HALF = 6500;
 /** Ground level of the field. */
 const BASE_Y = 24;
+/** How far from the middle each team's motor pool stands (the bases are 3 km out), and its set-back from the highway, m. */
+const MOTOR_POOL_X = 2050;
+const MOTOR_POOL_SET_BACK = 55;
 
 export interface Zone {
   id: string;
@@ -43,7 +46,11 @@ export interface TeamBase {
   /** Helipads (x, z, heading) and the runway (threshold x, z, heading, length, half-width). */
   pads: [number, number, number][];
   runway: { x: number; z: number; heading: number; length: number; halfWidth: number };
-  /** The motor pool: centre of its apron, and the heading out of its doors (toward the enemy). */
+  /**
+   * The motor pool: centre of its apron, and the heading out of its doors (toward the enemy).
+   * It stands forward of the base, beside the highway toward the middle of the map, so tanks
+   * and trucks do not spend minutes on the road before they reach the fighting.
+   */
   garage: { x: number; z: number; heading: number };
   /** The flag (capture the flag). */
   flag: { x: number; z: number };
@@ -142,6 +149,26 @@ export class Arena {
     for (const v of [villageA, villageB, townN, townS]) this.roads.push({ highway: false, points: [[v.x, v.z], [v.x * 0.6 + city.x * 0.4, v.z * 0.6 + city.z * 0.4], [city.x + Math.sign(v.x - city.x) * 500, city.z + Math.sign(v.z - city.z) * 300]] });
     for (const b of this.bases) this.roads.push({ highway: false, points: [[b.x, b.z], [(b.x + b.runway.x) / 2, (b.z + b.runway.z - 900) / 2], [b.runway.x - Math.sign(b.runway.x) * 140, b.runway.z - 900]] });
 
+    // Each motor pool: forward along the highway from its base, set back beside the road.
+    for (const b of this.bases) {
+      const hw = this.roads[0].points, sx = b.team === 0 ? -1 : 1;
+      // The highway's first leg out of this base (it is listed west to east).
+      const [p0, p1] = b.team === 0 ? [hw[0], hw[1]] : [hw[hw.length - 1], hw[hw.length - 2]];
+      const t = (Math.abs(p0[0]) - MOTOR_POOL_X) / Math.max(1, Math.abs(p0[0] - p1[0]));
+      const k = Math.max(0, Math.min(0.95, t));
+      const rx = p0[0] + (p1[0] - p0[0]) * k, rz = p0[1] + (p1[1] - p0[1]) * k;
+      // Off to the side of the road nearer the map's middle line, clear of the verge.
+      const dx = p1[0] - p0[0], dz = p1[1] - p0[1], dl = Math.hypot(dx, dz) || 1;
+      let nx = -dz / dl, nz = dx / dl;
+      if (nz * -Math.sign(rz || 1) < 0) { nx = -nx; nz = -nz; }
+      const gx = rx + nx * MOTOR_POOL_SET_BACK, gz = rz + nz * MOTOR_POOL_SET_BACK;
+      b.garage = { x: gx, z: gz, heading: b.heading };
+      this.flats.push({ x0: gx - 75, z0: gz - 65, x1: gx + 75, z1: gz + 65, y: BASE_Y + 2, blend: 90 });
+      this.spawnRects.push([gx - 110, gz - 100, gx + 110, gz + 100]);
+      // A short spur from the highway to the apron.
+      this.roads.push({ highway: false, points: [[rx, rz], [gx - sx * 40, gz]] });
+    }
+
     // Neutral ground: helicopter resupply north and south on the river, and fuel depots for
     // the ground vehicles in the fields between.
     for (const [i, zz] of [[0, -2700], [1, 2700]] as const) this.supplies.push({ id: `sup${i}`, name: zz < 0 ? 'North field' : 'South field', x: rx(zz) + 260, z: zz, r: 55 });
@@ -170,10 +197,15 @@ export class Arena {
     return Math.abs(x) <= this.half + margin && Math.abs(z) <= this.half + margin;
   }
 
-  /** Inside either team's base or airfield, where vehicles start? */
-  inSpawnZone(x: number, z: number): boolean {
-    for (const [x0, z0, x1, z1] of this.spawnRects) if (x >= x0 && x <= x1 && z >= z0 && z <= z1) return true;
+  /** Inside (or within `margin` of) either team's base, airfield or motor pool, where vehicles start? */
+  inSpawnZone(x: number, z: number, margin = 0): boolean {
+    for (const [x0, z0, x1, z1] of this.spawnRects) if (x >= x0 - margin && x <= x1 + margin && z >= z0 - margin && z <= z1 + margin) return true;
     return false;
+  }
+
+  /** The areas where vehicles start (x0, z0, x1, z1), for the map. */
+  get spawnZones(): readonly (readonly [number, number, number, number])[] {
+    return this.spawnRects;
   }
 
   /** Team that owns a position by side of the map (spawn halves): 0 west, 1 east. */

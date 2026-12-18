@@ -890,6 +890,43 @@ export class CombatView {
     this.shake(x, base + height / 2, z, Math.min(2.5, 0.4 + height / 25));
   }
 
+  /**
+   * A tree comes down: leaves and twigs shaken out of the crown, splinters off the stump, a
+   * puff of dust along where it lands, and smoke rising off the broken stump for a while
+   * (a tree blown over by a blast may catch fire).
+   */
+  treeDown(x: number, y: number, z: number, scale: number, conifer: boolean, dx: number, dz: number, blast: boolean): void {
+    const fx = this.fx, r = this.rnd, s = scale;
+    const crownY = y + 7 * s;
+    for (let i = 0; i < 26; i++) {
+      const a = r() * Math.PI * 2, sp = 1 + 4 * r();
+      const g = conifer ? 0.16 + 0.06 * r() : 0.22 + 0.1 * r();
+      fx.smoke(x + Math.cos(a) * 2.5 * s * r(), crownY + (r() - 0.3) * 3 * s, z + Math.sin(a) * 2.5 * s * r(), Math.cos(a) * sp + dx * 3, 0.5 + 2 * r(), Math.sin(a) * sp + dz * 3,
+      2.5 + 2.5 * r(), 0.25, 0.9 + r(), g * 0.8, g * 1.35, g * 0.55, 0.85, 0.9, -1.2);
+    }
+    // Dust where the crown hits the ground, a moment later in the air's eyes.
+    const lx = x + dx * 7 * s, lz = z + dz * 7 * s;
+    for (let i = 0; i < 18; i++) {
+      const a = r() * Math.PI * 2, sp = 2 + 5 * r(), t = r();
+      const c = 0.42 + 0.12 * r();
+      fx.smoke(x + (lx - x) * t * 1.6, y + 0.6, z + (lz - z) * t * 1.6, Math.cos(a) * sp, 0.6 + 1.5 * r(), Math.sin(a) * sp, 4 + 4 * r(), 1.2, 4.5 + 2 * r(), c, c * 0.93, c * 0.82, 0.55, 0.7, 0.3);
+    }
+    for (let i = 0; i < 8; i++) {
+      if (this.debris.length >= MAX_DEBRIS) this.debris.shift();
+      const a = r() * Math.PI * 2, sp = 2 + 5 * r();
+      const g = 0.32 + 0.1 * r();
+      this.debris.push({
+        x, y: y + 0.6, z, vx: Math.cos(a) * sp, vy: 2 + 4 * r(), vz: Math.sin(a) * sp,
+        ax: r() * 6, ay: r() * 6, az: r() * 6, spin: 4 + r() * 8,
+        size: 0.08 + r() * 0.22, age: 0, life: 40 + 30 * r(), burning: false, resting: false,
+        color: this.c3.setRGB(g, g * 0.78, g * 0.55).getHex(), flat: 0.25,
+      });
+    }
+    // Smoke rising off the stump, and fire if a blast tore it down.
+    this.fires.push({ x, y: y + 0.6, z, until: this.time + 22 + 22 * r(), rate: 1.4, size: 0.35 + 0.25 * s, acc: 0, column: false, smoulder: true });
+    if (blast && r() < 0.5) this.addFire(x + (r() - 0.5), y + 0.4, z + (r() - 0.5), 15 + 25 * r(), 0.4 + 0.3 * s);
+  }
+
   /** A round into the ground: a spurt of earth that falls back. */
   groundHit(x: number, y: number, z: number, earth: THREE.Color): void {
     const fx = this.fx, r = this.rnd;
