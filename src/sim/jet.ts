@@ -41,6 +41,8 @@ export class Jet extends RigidBody {
   fbwOn = true;
   /** Nose-authority gain of fly-by-wire off over fly-by-wire on (1 when on). */
   fbwGain = 1;
+  /** How far behind the CG the main wheels are, m (the weight pitches the nose down about them). */
+  private readonly mainArm: number;
   /** Total drag coefficient this frame (for telemetry and tests). */
   cd = 0;
   /** Gear leg compression per wheel, m. */
@@ -74,6 +76,8 @@ export class Jet extends RigidBody {
     this.k = (m * G) / (n * d.gear.stroke * 0.5);
     this.c = 2 * 0.5 * Math.sqrt(this.k * (m / n));
     this.gearCompression = d.gear.points.map(() => 0);
+    const mains = d.gear.points.filter((pt) => pt[2] > 0);
+    this.mainArm = mains.length ? mains.reduce((a, pt) => a + pt[2], 0) / mains.length : 0.3;
     this.rest = -Math.min(...d.gear.points.map((p) => p[1])) - d.gear.stroke * 0.5;
     // Mass sits in the fuselage: smaller radii of gyration than a uniform box.
     this.boxInertia(m, d.body.length, d.body.width, d.body.height * 0.6, 0.6);
@@ -228,7 +232,9 @@ export class Jet extends RigidBody {
 
     // Flight control system: rate commands, held inside the g and alpha limits.
     const auth = h.vectoring ? clamp(0.55 + V / (h.controlSpeed * 2), 0.55, 1) : clamp((V - 15) / h.controlSpeed, 0.04, 1);
-    const air = !this.tel.onGround || V > 40;
+    const air = !this.tel.onGround || V > GROUND_CONTROL_SPEED;
+    // Pitch control comes in smoothly on the runway: none at a standstill, full at GROUND_CONTROL_SPEED.
+    const pitchGate = this.tel.onGround ? smoothstep(0, GROUND_CONTROL_SPEED, V) : 1;
     this.stickRoll = ease(this.stickRoll, input.roll, dt, 2.8, 4.5);
     this.stickPitch = ease(this.stickPitch, input.pitch, dt, 7, 9);
     this.stickYaw = ease(this.stickYaw, input.yaw, dt, 6, 8);
@@ -260,18 +266,29 @@ export class Jet extends RigidBody {
     const om = this.omega;
     // Roll is held softer than pitch, so the wings come round smoothly rather than snapping.
     const kq = 11 * authP, kr = 7 * auth, ky = 6 * auth;
+    let Mctl = this.Ixx * kq * pitchGate * (qc - om.x);
+    {
+      const vRot = h.rotateKmh / 3.6;
+      const hold = 1 - smoothstep(1, 15, this.tel.radarAlt - this.rest); // 1 on the runway, 0 once climbing
+      if (hold > 0.001) {
+        const cap = (ROT_MARGIN * m * G * this.mainArm * (V / vRot) ** 2) / hold;
+        Mctl = clamp(Mctl, -cap, cap);
+      }
+    }
+    this.M.x += Mctl;
+    // The tail and body align the nose with the flight path in pitch; with no control power left (very slow)
+    // the nose drops toward the airflow.
+    {
+      const alignFadeP = 1 - smoothstep(0, w.alphaStall * ALIGN_FADE_END, aDeg);
+      this.M.x += pitchGate * (-a * qd * w.area * w.span * ALIGN_PITCH * alignFadeP - a * qd * w.area * 1.2 * (1 - authP));
+    }
     if (air) {
-      this.M.x += this.Ixx * kq * (qc - om.x);
       this.M.z += this.Izz * kr * (pc - om.z);
       this.M.y += this.Iyy * ky * (yc - om.y);
       // Alignment with the flight path, weaker as angle of attack grows (zero past 60% of the stall angle).
       const alignFade = 1 - smoothstep(0, w.alphaStall * ALIGN_FADE_END, aDeg);
       // Weathervane: the fin turns the nose into the airflow.
       this.M.y += -this.beta * qd * w.area * w.span * 0.09 * alignFade;
-      // The tail and body do the same in pitch.
-      this.M.x += -a * qd * w.area * w.span * ALIGN_PITCH * alignFade;
-      // With no control power left (very slow), the nose drops toward the airflow.
-      this.M.x += -a * qd * w.area * 1.2 * (1 - authP);
     }
     this.cmd.wx = qc;
     this.cmd.wz = pc;
@@ -396,6 +413,15 @@ function fbwOffGain(thrustFrac: number, V: number, controlSpeed: number): number
  */
 const ALIGN_PITCH = 0.025;
 const ALIGN_FADE_END = 0.6;
+/** On the runway the flight controls bite fully from this speed, m/s; below it pitch control ramps in smoothly. */
+const GROUND_CONTROL_SPEED = 40;
+/**
+ * On the runway the pitch torque the controls can make grows like dynamic pressure (V squared), as control surfaces
+ * do: ROT_MARGIN times the weight moment about the main wheels at rotate speed. So the nose comes up as speed builds
+ * (about 0.7 x rotate speed for 2.0) instead of the computer's huge torque lifting it at the first nonzero speed.
+ * Handed over to the full computer torque over the first 15 m of climb.
+ */
+const ROT_MARGIN = 2.0;
 
 
 /** Move a smoothed stick toward the key input, faster when centring than when deflecting. */
