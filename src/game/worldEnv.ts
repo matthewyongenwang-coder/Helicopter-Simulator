@@ -94,7 +94,7 @@ export class WorldEnvironment implements Environment {
   groundVehicle = false;
 
   collide(x: number, y: number, z: number, r: number, out: SphereContact): boolean {
-    return this.colliders.count > 0 && this.colliders.sphere(x, y, z, r, out, this.groundVehicle ? ColliderKind.Canopy : -1);
+    return (this.colliders.count > 0 || this.colliders.movingCount > 0) && this.colliders.sphere(x, y, z, r, out, this.groundVehicle ? ColliderKind.Canopy : -1);
   }
 
   /** The game tells the environment how high the aircraft is, for the wind profile. */

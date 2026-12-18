@@ -237,7 +237,7 @@ export class Game {
     this.water = new Water(this.engine, this.sky);
     this.water.heightAt = (x, z) => this.env.ground(x, z);
     this.trees = new Trees(this.env.colliders);
-    this.feltKey = opts.map === 'arena' ? null : `heli-sim.felled.${opts.seed}`;
+    this.feltKey = opts.map === 'arena' ? null : `heli-sim.felled2.${opts.seed}`; // 2: tree grid step changed, so old keys name other trees
     this.loadFelled();
     this.props = new PropSystem(this.engine, this.pool, {
       onStructures: (key, cell) => {
