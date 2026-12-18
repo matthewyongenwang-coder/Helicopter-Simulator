@@ -12,8 +12,7 @@ export interface GraphicsPreset {
   antialias: boolean;
   shadows: boolean;
   shadowMapSize: number;
-  /** Prop view radii (milestone 3). */
-  treeRadius: number;
+  /** Prop view radii (milestone 3). Trees are not here: every setting gets the same ones (PROPS.treeRadius). */
   buildingRadius: number;
   detailRadius: number;
   /** Water wave octaves and cloud detail. */
@@ -43,7 +42,6 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     antialias: false,
     shadows: false,
     shadowMapSize: 1024,
-    treeRadius: 700,
     buildingRadius: 4500,
     detailRadius: 600,
     waterDetail: 3,
@@ -65,7 +63,6 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     antialias: true,
     shadows: true,
     shadowMapSize: 2048,
-    treeRadius: 1100,
     buildingRadius: 7000,
     detailRadius: 900,
     waterDetail: 5,
@@ -87,7 +84,6 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     antialias: true,
     shadows: true,
     shadowMapSize: 4096,
-    treeRadius: 1500,
     buildingRadius: 9500,
     detailRadius: 1200,
     waterDetail: 6,

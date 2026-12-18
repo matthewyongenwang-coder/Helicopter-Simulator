@@ -418,7 +418,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       };
       return m;
     };
-    const tr = q.treeRadius;
+    const tr = PROPS.treeRadius;
     this.mTree = treeMat(tr * 0.8, tr, -2, -1);
     this.mFarTree = treeMat(PROPS.farTreeRadius * 0.8, PROPS.farTreeRadius, tr * 0.8, tr);
 
@@ -475,7 +475,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       this.lastZ = z;
       const q = this.engine.quality;
       this.stream(this.structures, PROPS.structureCell, q.buildingRadius, 'structures');
-      this.stream(this.forests, PROPS.forestCell, q.treeRadius, 'forest');
+      this.stream(this.forests, PROPS.forestCell, PROPS.treeRadius, 'forest');
     }
     if (this.frame % 8 === 0) this.refreshVisibility();
     this.updateFalling();
