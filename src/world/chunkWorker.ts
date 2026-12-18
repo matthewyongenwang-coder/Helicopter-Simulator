@@ -8,7 +8,7 @@ export type WorkerRequest =
   | { type: 'init'; seed: number; map?: MapKind }
   | { type: 'terrain'; id: number; x0: number; z0: number; size: number; cells: number; craters?: Float32Array }
   | { type: 'structures'; id: number; cx: number; cz: number }
-  | { type: 'forest'; id: number; cx: number; cz: number; density: number }
+  | { type: 'forest'; id: number; cx: number; cz: number }
   | { type: 'map'; id: number; x0: number; z0: number; size: number; px: number };
 
 export type TerrainResponse = {
@@ -55,7 +55,7 @@ function run(world: World, m: Exclude<WorkerRequest, { type: 'init' }>): void {
     for (const v of Object.values(cell)) if (ArrayBuffer.isView(v)) buffers.push(v.buffer);
     post({ type: 'structures', id: m.id, cell }, buffers);
   } else if (m.type === 'forest') {
-    const cell = buildForestCell(world, m.cx, m.cz, m.density);
+    const cell = buildForestCell(world, m.cx, m.cz);
     post({ type: 'forest', id: m.id, cell }, [cell.trees.buffer]);
   } else if (m.type === 'map') {
     const rgba = buildMapTile(world, m.x0, m.z0, m.size, m.px);

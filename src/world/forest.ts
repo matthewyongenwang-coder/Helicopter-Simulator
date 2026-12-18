@@ -48,11 +48,14 @@ export function scatterTrees(world: World, x0: number, z0: number, size: number,
   }
 }
 
-/** Individual trees for one forest cell near the camera. */
-export function buildForestCell(world: World, cx: number, cz: number, density = 1): ForestCell {
+/**
+ * Individual trees for one forest cell near the camera. Every graphics setting gets the
+ * same trees: they are cover and obstacles, so in a match everyone must see the same ones.
+ */
+export function buildForestCell(world: World, cx: number, cz: number): ForestCell {
   const size = PROPS.forestCell;
   const x0 = cx * size, z0 = cz * size;
   const out: number[] = [];
-  scatterTrees(world, x0, z0, size, PROPS.treeSpacing, 0x7ee5, density, out);
+  scatterTrees(world, x0, z0, size, PROPS.treeSpacing, 0x7ee5, 1, out);
   return { cx, cz, x0, z0, trees: new Float32Array(out) };
 }

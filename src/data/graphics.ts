@@ -12,9 +12,8 @@ export interface GraphicsPreset {
   antialias: boolean;
   shadows: boolean;
   shadowMapSize: number;
-  /** Prop view radii and density scale (milestone 3). */
+  /** Prop view radii (milestone 3). */
   treeRadius: number;
-  treeDensity: number;
   buildingRadius: number;
   detailRadius: number;
   /** Water wave octaves and cloud detail. */
@@ -45,7 +44,6 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     shadows: false,
     shadowMapSize: 1024,
     treeRadius: 700,
-    treeDensity: 0.45,
     buildingRadius: 4500,
     detailRadius: 600,
     waterDetail: 3,
@@ -68,7 +66,6 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     shadows: true,
     shadowMapSize: 2048,
     treeRadius: 1100,
-    treeDensity: 0.75,
     buildingRadius: 7000,
     detailRadius: 900,
     waterDetail: 5,
@@ -91,7 +88,6 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     shadows: true,
     shadowMapSize: 4096,
     treeRadius: 1500,
-    treeDensity: 1,
     buildingRadius: 9500,
     detailRadius: 1200,
     waterDetail: 6,
