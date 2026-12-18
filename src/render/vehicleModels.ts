@@ -35,6 +35,8 @@ export interface VehicleModel extends HeliModel {
   bombs?: THREE.Object3D[];
   /** Radar antennas that turn while the engine runs. */
   spinners?: THREE.Object3D[];
+  /** Rotary gun barrel clusters: they spin up about their own axis (z) while the gun fires. */
+  gatlings?: THREE.Object3D[];
   /** Ground: the interior view's eye in turret axes, and in body axes as the turret turns (kept by the game). */
   crewLocal?: THREE.Vector3;
   crewEye?: THREE.Vector3;
@@ -738,6 +740,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
   const soot = sootMaterial();
   const wheels: NonNullable<VehicleModel['wheels']> = [];
   const spinners: THREE.Object3D[] = [];
+  const gatlings: THREE.Object3D[] = [];
   const turret = new THREE.Group();
   const gun = new THREE.Group();
   turret.position.set(0, t.y, t.z);
@@ -1123,7 +1126,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
 
       if (d.class === 'spaa') {
         // Turret with chamfered faces, a search radar turning on its mast at the back,
-        // the tracking radar at the front, and a 35 mm gun pod either side.
+        // the tracking radar at the front, and a six-barrel rotary gun either side.
         kit.geo(turret, body, plateGeo([[-0.85, -1.1], [0.85, -1.1], [1.0, -0.6], [1.0, 1.1], [-1.0, 1.1], [-1.0, -0.6]], 1.0));
         kit.cyl(turret, dark, 0.9, 0.95, 0.12, 0, -0.04, 0, 'y', 24);
         kit.box(turret, bodyDark, 1.7, 0.05, 1.9, 0, 1.03, 0.05);
@@ -1140,13 +1143,26 @@ export function buildGroundModel(d: GroundData): VehicleModel {
         turret.add(radar);
         spinners.push(radar);
         for (const sx of [-1, 1]) {
-          const x = sx * 1.25;
+          const x = sx * 1.25, L = t.barrel;
+          // Receiver and drive housing, the ammunition feed chute curling in from the turret side.
           kit.box(gun, body, 0.38, 0.55, 1.4, x, 0, 0.4);
           kit.box(gun, bodyDark, 0.4, 0.2, 0.6, x, 0.36, 0.5);
-          kit.cyl(gun, steel, 0.05, 0.07, t.barrel, x, 0, -t.barrel / 2 + 0.2, 'z', 10);
-          kit.cyl(gun, steel, 0.08, 0.08, 0.3, x, 0, -t.barrel + 0.35, 'z', 10);
-          kit.box(gun, dark, 0.05, 0.1, 0.25, x, 0.12, -t.barrel + 0.35);
-          kit.box(gun, dark, 0.22, 0.14, 0.3, x, 0.36, -0.35);
+          kit.box(gun, dark, 0.22, 0.14, 0.3, x, 0.36, -0.15);
+          kit.rod(gun, dark, 0.07, [x - sx * 0.19, 0.05, 0.7], [x - sx * 0.6, -0.1, 0.9]);
+          kit.cyl(gun, dark, 0.15, 0.15, 0.12, x, 0, -0.3, 'z', 16);
+          // The barrel cluster: six barrels round a spindle, held by a mid clamp and a muzzle clamp.
+          const rot = new THREE.Group();
+          rot.position.set(x, 0, 0);
+          kit.cyl(rot, steel, 0.12, 0.13, 0.22, 0, 0, -0.45, 'z', 16);
+          kit.cyl(rot, dark, 0.03, 0.03, L - 0.5, 0, 0, -(L + 0.1) / 2, 'z', 8);
+          for (let i = 0; i < 6; i++) {
+            const a = (i * Math.PI) / 3;
+            kit.cyl(rot, steel, 0.024, 0.026, L - 0.5, Math.cos(a) * 0.08, Math.sin(a) * 0.08, -(L + 0.1) / 2, 'z', 8);
+          }
+          kit.cyl(rot, dark, 0.115, 0.115, 0.07, 0, 0, -L * 0.55, 'z', 16);
+          kit.cyl(rot, dark, 0.11, 0.11, 0.1, 0, 0, -L + 0.28, 'z', 16);
+          gun.add(rot);
+          gatlings.push(rot);
         }
         kit.cyl(gun, dark, 0.06, 0.06, 2.5, 0, 0, 0.4, 'x', 10);
         muzzleZ = -t.barrel + 0.2;
@@ -1271,7 +1287,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
     eye: new THREE.Vector3(0, t.y + 1.2, t.z),
     crewLocal, crewEye: crewLocal ? crewLocal.clone().add(turret.position) : crew.eye.clone(), hideInside,
     ...lt, exhaust: new THREE.Vector3(0, H * 0.3 + run.y, L / 2), materials, missiles: [],
-    turret, gun, wheels, spinners,
+    turret, gun, wheels, spinners, gatlings,
     updateCockpit: (f: CockpitFrame) => {
       if (!station) {
         station = new CrewStation(crew, { y: t.y, z: t.z });

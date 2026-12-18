@@ -1,4 +1,4 @@
-import { COMPOUNDS, ENEMY, FLARES, LOADOUTS, PVP, SEEKER, type ArtilleryRound, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
+import { COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, type ArtilleryRound, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
@@ -56,6 +56,8 @@ export interface CombatInput {
   barrel?: { x: number; y: number; z: number; dx: number; dy: number; dz: number } | null;
   /** Artillery: the launcher is laid on the target's bearing and raised, so a round may leave. */
   artyLaid?: boolean;
+  /** A radar-laid gun's computed lead on a tracked aircraft (unit direction, raised for drop), or null. */
+  lead?: { dx: number; dy: number; dz: number } | null;
 }
 
 /** Another pilot's aircraft as this game sees it (where it is drawn), for aiming and hits. */
@@ -335,6 +337,8 @@ export class Combat {
   readonly lock: LockState = { pilot: null, part: null, compound: null, progress: 0, locked: false };
 
   loadout: Loadout = LOADOUTS.medium;
+  /** A match against other players: shorter seeker and artillery reach (MATCH_RULES). */
+  matchRules = false;
   gunAmmo = 0;
   missilesLeft = 0;
   /** Artillery: rounds left, the point picked on the map, rounds still to leave in this fire mission, and splashes to show. */
@@ -415,7 +419,8 @@ export class Combat {
 
   /** Load the weapons for an aircraft and clear everything in the air (a fresh spawn). */
   arm(aircraftId: string): void {
-    this.loadout = LOADOUTS[aircraftId] ?? { flares: 30, salvo: 4, dispensers: [[-1, -0.5, 1.5], [1, -0.5, 1.5]] };
+    const base = LOADOUTS[aircraftId] ?? { flares: 30, salvo: 4, dispensers: [[-1, -0.5, 1.5], [1, -0.5, 1.5]] };
+    this.loadout = this.matchRules ? matchLoadout(aircraftId, base) : base;
     this.gunAmmo = this.loadout.gun?.ammo ?? 0;
     this.shellsLeft = this.loadout.cannon?.shells.map((q) => q.ammo) ?? [];
     this.shell = 0;
@@ -1230,8 +1235,14 @@ export class Combat {
     const rl = Math.hypot(rx, rz) || 1;
     rx /= rl; rz /= rl;
     const ox = b.x + rx * mz[0] + b.dx * mz[2], oy = b.y + mz[1], oz = b.z + rz * mz[0] + b.dz * mz[2];
+    // Radar-laid: a barrel close to the lead fires on the lead.
+    let fx = b.dx, fy = b.dy, fz = b.dz;
+    const ld = input.lead;
+    if (gun.lead && ld && fx * ld.dx + fy * ld.dy + fz * ld.dz > Math.cos((gun.lead * Math.PI) / 180)) {
+      fx = ld.dx; fy = ld.dy; fz = ld.dz;
+    }
     const sp = gun.spread;
-    const gx = b.dx + this.gauss() * sp, gy = b.dy + this.gauss() * sp, gz = b.dz + this.gauss() * sp;
+    const gx = fx + this.gauss() * sp, gy = fy + this.gauss() * sp, gz = fz + this.gauss() * sp;
     const gl = Math.hypot(gx, gy, gz);
     this.gunAmmo--;
     this.bullets.push({

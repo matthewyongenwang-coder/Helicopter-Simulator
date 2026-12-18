@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
 import { isGround, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { MATCH_RULES } from '../data/weapons';
 import type { VehicleFeed } from '../render/cockpit';
 import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
 import { GroundVehicle } from '../sim/ground';
@@ -80,6 +81,8 @@ export interface StartPoint extends SpawnPoint {
 
 /** How far to look for runways and motor pools to offer as starts. */
 const START_RANGE = { heli: 30000, jet: 40000, ground: 25000 } as const;
+/** A match: helicopters start hovering this high over their pad, jets this high (m) and fast (m/s) over the runway. */
+const MATCH_AIR_START = { heli: 60, jet: 600, jetSpeed: 220 } as const;
 
 export interface SpawnLoad {
   fuelFraction?: number;
@@ -417,6 +420,7 @@ export class Game {
     this.charred = false;
     this.castsShadow = true;
     this.effects.reset();
+    this.combat.matchRules = !!this.match;
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
@@ -463,7 +467,16 @@ export class Game {
       const spot = this.match.spawnFor(this.team, data, Math.floor(Math.random() * 12));
       // The team's own pads, runway and motor pool are its supply points; no other home.
       this.supply.home = null;
-      this.spawn(data, spot, 0, 0);
+      // Ground blasted at the base is made good before anyone starts on it.
+      this.clearSpawnCraters(true);
+      // Aircraft start already flying (helicopters in a hover over the pad, jets in the climb
+      // out over the runway, toward the enemy): no sitting on the ground to be picked off.
+      const kind = kindOf(data);
+      if (kind === 'heli') this.spawn(data, spot, MATCH_AIR_START.heli, 0);
+      else if (kind === 'jet') {
+        const b = this.match.arena.bases[this.team];
+        this.spawn(data, { ...spot, heading: b.heading }, MATCH_AIR_START.jet + (Math.random() - 0.5) * 120, MATCH_AIR_START.jetSpeed);
+      } else this.spawn(data, spot, 0, 0);
       this.lastPad = spot;
       return;
     }
@@ -524,6 +537,12 @@ export class Game {
   private frameInner(dt: number): void {
     const h = this.sim.body;
     const live = !this.paused && this.ready && this.mode === 'fly';
+    this.craters.clock += dt;
+    this.craterSweep -= dt;
+    if (this.craterSweep <= 0) {
+      this.craterSweep = 1;
+      this.clearSpawnCraters(false);
+    }
     if (live) {
       this.env.setAgl(h.tel.radarAlt);
       if (h instanceof Jet && h.autoland.engaged && !h.autoland.runway) this.findRunway(h);
@@ -814,10 +833,12 @@ export class Game {
       // The anti-aircraft truck's radar: an aircraft near the sight line is tracked and led.
       const air = isGround(spec) && spec.class === 'spaa' ? this.radarTrack(ray, b) : null;
       if (air) {
+        // Rounds leave with the truck's own motion, so lead on the aircraft's motion relative to it.
+        const rvx = air.vx - p.vx, rvy = air.vy - p.vy, rvz = air.vz - p.vz;
         let px = air.x, py = air.y, pz = air.z;
-        for (let k = 0; k < 3; k++) {
+        for (let k = 0; k < 4; k++) {
           const t = Math.hypot(px - b.x, py - b.y, pz - b.z) / speed;
-          px = air.x + air.vx * t; py = air.y + air.vy * t; pz = air.z + air.vz * t;
+          px = air.x + rvx * t; py = air.y + rvy * t; pz = air.z + rvz * t;
         }
         ax = px; ay = py; az = pz;
       }
@@ -827,6 +848,10 @@ export class Game {
       const tof = Math.hypot(dx, dy, dz) / speed;
       dy += 0.5 * 9.81 * tof * tof;
       h.aimDir = this.aimDir.set(dx, dy, dz).normalize();
+      inp.lead = air ? this.leadDir : null;
+      if (air) {
+        this.leadDir.dx = this.aimDir.x; this.leadDir.dy = this.aimDir.y; this.leadDir.dz = this.aimDir.z;
+      }
       const reach = Math.max(30, Math.min(2500, Math.hypot(ax - b.x, ay - b.y, az - b.z)));
       const bm = this.barrelMark;
       bm.x = b.x + b.dx * reach; bm.y = b.y + b.dy * reach - 0.5 * 9.81 * tof * tof; bm.z = b.z + b.dz * reach;
@@ -834,6 +859,7 @@ export class Game {
       }
     } else {
       inp.barrel = null;
+      inp.lead = null;
       this.barrelMark.on = false;
     }
     if (live) c.update(dt, p, inp, true);
@@ -862,6 +888,20 @@ export class Game {
     const m = this.model.missiles;
     const fired = m.length - c.missilesLeft;
     for (let i = 0; i < m.length; i++) m[i].visible = i >= fired;
+  }
+
+  private craterSweep = 1;
+  private gatlingSpin = 0;
+
+  /**
+   * In a match, craters inside a team's base or airfield (where vehicles start) fill back in
+   * after a while, so a new spawn is never thrown off broken ground. `all`: every one there, now.
+   */
+  private clearSpawnCraters(all: boolean): void {
+    const A = this.match?.arena;
+    if (!A) return;
+    const now = this.craters.clock, life = MATCH_RULES.spawnCraterLife;
+    this.craters.removeWhere((c) => (all || now - (c.born ?? 0) > life) && A.inSpawnZone(c.x, c.z));
   }
 
   /** Rounds dent the ground and blasts at or near it dig craters, with earth thrown up round them. */
@@ -968,6 +1008,12 @@ export class Game {
       });
       // Search radars turn while there is power.
       if (b.engine === 'running' && !b.destroyed) for (const s of m.spinners ?? []) s.rotation.y += dt * 2.6;
+      // Rotary guns spin up while firing and run down after.
+      if (m.gatlings?.length) {
+        const firing = this.combatInput.gun && this.combat.gunAmmo > 0 && !b.destroyed;
+        this.gatlingSpin += ((firing ? 60 : 0) - this.gatlingSpin) * Math.min(1, dt * (firing ? 8 : 1.5));
+        for (const g of m.gatlings) g.rotation.z += this.gatlingSpin * dt;
+      }
     }
     if (b.destroyed && !this.charred) {
       this.charred = true;
@@ -1126,12 +1172,16 @@ export class Game {
   }
 
   /** An aircraft within 6° of the sight line and 4 km, nearest the line first. */
+  /** The radar's lead for the gun this frame (see CombatInput.lead). */
+  private readonly leadDir = { dx: 0, dy: 0, dz: -1 };
+
+  /** The anti-aircraft radar: the aircraft nearest the sight line, within 10° of it and 3 km. */
   private radarTrack(ray: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }, b: { x: number; y: number; z: number }) {
-    let best: (typeof this.combat.pilots)[number] | null = null, bestDot = Math.cos((6 * Math.PI) / 180);
+    let best: (typeof this.combat.pilots)[number] | null = null, bestDot = Math.cos((10 * Math.PI) / 180);
     for (const q of this.combat.pilots) {
       if (!q.alive || !q.air) continue;
       const dx = q.x - ray.ox, dy = q.y - ray.oy, dz = q.z - ray.oz, d = Math.hypot(dx, dy, dz);
-      if (d < 20 || Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z) > 4000) continue;
+      if (d < 20 || Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z) > 3000) continue;
       const dot = (dx * ray.dx + dy * ray.dy + dz * ray.dz) / d;
       if (dot > bestDot) {
         bestDot = dot;
