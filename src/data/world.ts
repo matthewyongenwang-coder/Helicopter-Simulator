@@ -187,8 +187,9 @@ export const PROPS = {
   structureCell: 1024,
   /** Forest cells: individual trees close to the camera. */
   forestCell: 256,
-  treeSpacing: 10.5,
-  farTreeSpacing: 34,
+  /** Grid step of the near trees (one candidate per cell, kept by the local tree cover), m. */
+  treeSpacing: 9,
+  farTreeSpacing: 30,
   farTreeRadius: 3600,
   /** Power lines: pylon spacing and offset from the road they follow, m. */
   pylonSpacing: 260,

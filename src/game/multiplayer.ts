@@ -55,6 +55,10 @@ export interface Peer {
   rotorN: number;
   /** Rotor disc radius for collisions, m. */
   discR: number;
+  /** Half the hull's width, height and length: the box others bump into, m. */
+  hx: number;
+  hy: number;
+  hz: number;
   swapTimer: number;
   /** Was wrecked as of the last pose (null before the first), to blow it up as it happens. */
   wasDestroyed: boolean | null;
@@ -100,6 +104,8 @@ export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?:
 
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
 const DRAW_RANGE = 6000;
+/** Other players' hulls are solid within this distance, m. */
+const SOLID_RANGE = 400;
 /** Seconds without a pose before a player counts as away (a hidden tab), for who runs the match. */
 const HOST_AWAY = 3;
 /** Seconds after a join before the collapses are sent a second time. */
@@ -249,6 +255,7 @@ export class Multiplayer {
     this.syncWeather(dt);
     this.sendPose(dt);
     this.drawPeers(dt, now - INTERP_DELAY);
+    this.solidPeers();
     this.collide(dt);
     this.watchOwnAircraft(now);
     this.pickTeam(dt);
@@ -385,6 +392,7 @@ export class Multiplayer {
   dispose(): void {
     this.client.close();
     this.clearPeers();
+    this.game.env.colliders.clearMoving();
     const c = this.game.combat;
     c.recordShots = false;
     c.firedRounds.length = 0;
@@ -647,14 +655,18 @@ export class Multiplayer {
     const myR = sizeOf(g.aircraft) * 0.84;
     const ground = h.tel.onGround;
     for (const p of this.peers.values()) {
-      if (!p.shown || (ground && p.onGround)) continue;
+      const peerGround = Object.hasOwn(VEHICLES, p.vehicle) && isGround(VEHICLES[p.vehicle]);
+      // Ground vehicles meet as hulls (solidPeers): only a rotor or a fast knock wrecks here.
+      if (!p.shown || (ground && p.onGround) || (h.kind === 'ground' && peerGround)) continue;
       const dx = h.pos.x - p.x, dy = h.pos.y - p.y, dz = h.pos.z - p.z;
       const d = Math.hypot(dx, dy, dz), r = myR + p.discR;
       if (d >= r || d < 1e-3) continue;
       const nx = dx / d, ny = dy / d, nz = dz / d;
       const t = p.target;
       const closing = -((h.vel.x - t.vx) * nx + (h.vel.y - t.vy) * ny + (h.vel.z - t.vz) * nz);
-      if (closing > PVP.crashSpeed || h.rotorN > 0.4 || p.rotorN > 0.4) {
+      // A ground vehicle's rotorN is its engine speed, not blades.
+      const mySpin = h.kind !== 'ground' && h.rotorN > 0.4, theirSpin = !peerGround && p.rotorN > 0.4;
+      if (closing > PVP.crashSpeed || mySpin || theirSpin) {
         h.takeHit(2, `Mid-air collision with ${p.name}`, 1);
         return;
       }
@@ -662,6 +674,27 @@ export class Multiplayer {
       const push = Math.min(4, (r - d) * 3) * dt * 10;
       h.vel.x += nx * push;
       h.vel.z += nz * push;
+    }
+  }
+
+  /**
+   * Everyone else's hull, as a box the flight model bumps into (sphere contacts only, so
+   * rounds and floors are untouched): tanks and parked aircraft stop against each other
+   * instead of passing through. A hull this one's centre is already inside (a spawn on
+   * top of someone, or a lag jump) is left out until they are apart, rather than flung.
+   */
+  private solidPeers(): void {
+    const g = this.game, c = g.env.colliders, h = g.sim.body;
+    c.clearMoving();
+    if (g.mode !== 'fly' || !g.ready) return;
+    for (const p of this.peers.values()) {
+      if (!p.shown) continue;
+      const dx = h.pos.x - p.x, dy = h.pos.y - p.y, dz = h.pos.z - p.z;
+      if (dx * dx + dz * dz > SOLID_RANGE * SOLID_RANGE) continue;
+      const cos = Math.cos(p.heading), sin = Math.sin(p.heading);
+      const lx = dx * cos + dz * sin, lz = -dx * sin + dz * cos;
+      if (Math.abs(lx) < p.hx && Math.abs(lz) < p.hz && Math.abs(dy) < p.hy) continue;
+      c.addMoving(p.x, p.y, p.z, p.hx, p.hy, p.hz, p.heading);
     }
   }
 
@@ -675,7 +708,7 @@ export class Multiplayer {
     }
     const peer: Peer = {
       id: p.id, name, buf: new PoseBuffer(), view: null, x: 0, y: 0, z: 0, heading: 0, shown: false, destroyed: false,
-      onGround: false, rotorN: 0, discR: 5, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
+      onGround: false, rotorN: 0, discR: 5, hx: 1, hy: 1, hz: 2, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
       team: 0, known: false, poseAt: -Infinity, vehicle: 'medium',
     };
@@ -850,6 +883,7 @@ export class Multiplayer {
       const kind = kindOf(spec);
       peer.rotorN = kind === 'ground' ? 0.5 : Math.max(0, Math.min(1.2, sample.r));
       peer.discR = sizeOf(spec) * 0.84;
+      peer.hx = spec.body.width / 2; peer.hy = spec.body.height / 2; peer.hz = spec.body.length / 2;
       peer.team = sample.f & Flag.TeamEast ? 1 : 0;
       peer.vehicle = spec.id;
       const tg = peer.target;

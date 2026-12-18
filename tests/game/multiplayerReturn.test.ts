@@ -66,7 +66,7 @@ function harness(mode: 'ctf' | 'koth' = 'ctf', buildings?: BuildingDamage) {
     effects: { blowUp() {}, trail() {} },
     sky: { daylight: 1 },
     sim: { body: { pos: { x: 0, y: 0, z: 0 }, tel: { radarAlt: 0 }, destroyed: false } },
-    env: { ground: () => 0 },
+    env: { ground: () => 0, colliders: new ColliderSet() },
     buildings,
   };
   const client = new NetClient('ws://test', 'CTF-AAAA-BBB', 'Host');
@@ -100,7 +100,7 @@ describe('a host returning from a long hidden spell, through Multiplayer.update'
       effects: { blowUp() {}, trail() {} },
       sky: { daylight: 1 },
       sim: { body: { pos: { x: 0, y: 0, z: 0 }, tel: { radarAlt: 0 }, destroyed: false } },
-      env: { ground: () => 0 },
+      env: { ground: () => 0, colliders: new ColliderSet() },
     };
     const client = new NetClient('ws://test', 'CTF-AAAA-BBB', 'Host');
     const mp = new Multiplayer(game as unknown as Game, client);

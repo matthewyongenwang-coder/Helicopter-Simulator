@@ -223,50 +223,88 @@ export class ColliderSet {
         if (!list) continue;
         for (let n = 0; n < list.length; n++) {
           const e = list[n], d = e.cell.data, o = e.o;
-          const hx = d[o + 3], hy = d[o + 4], hz = d[o + 5];
-          if (hy <= 0.01 || d[o + 8] === skip) continue;
-          const ly = y - d[o + 1];
-          if (Math.abs(ly) > hy + r) continue;
-          const dx = x - (e.cell.x0 + d[o]), dz = z - (e.cell.z0 + d[o + 2]);
-          const cos = d[o + 6], sin = d[o + 7];
-          const lx = dx * cos + dz * sin, lz = -dx * sin + dz * cos;
-          if (Math.abs(lx) > hx + r || Math.abs(lz) > hz + r) continue;
-          // Closest point on the box, in box axes.
-          const qx = lx < -hx ? -hx : lx > hx ? hx : lx;
-          const qy = ly < -hy ? -hy : ly > hy ? hy : ly;
-          const qz = lz < -hz ? -hz : lz > hz ? hz : lz;
-          let nx = lx - qx, ny = ly - qy, nz = lz - qz;
-          const dist = Math.hypot(nx, ny, nz);
-          let depth: number;
-          if (dist > 1e-6) {
-            if (dist >= r) continue;
-            depth = r - dist;
-            nx /= dist; ny /= dist; nz /= dist;
-          } else {
-            // Centre is inside the box: push out through the nearest face.
-            const px = hx - Math.abs(lx), py = hy - Math.abs(ly), pz = hz - Math.abs(lz);
-            nx = ny = nz = 0;
-            if (px <= py && px <= pz) {
-              nx = Math.sign(lx) || 1;
-              depth = px + r;
-            } else if (py <= pz) {
-              ny = Math.sign(ly) || 1;
-              depth = py + r;
-            } else {
-              nz = Math.sign(lz) || 1;
-              depth = pz + r;
-            }
-          }
-          if (depth > out.depth) {
-            out.depth = depth;
-            out.nx = nx * cos - nz * sin;
-            out.ny = ny;
-            out.nz = nx * sin + nz * cos;
-            found = true;
-          }
+          if (d[o + 4] <= 0.01 || d[o + 8] === skip) continue;
+          if (boxContact(x, y, z, r, e.cell.x0 + d[o], d[o + 1], e.cell.z0 + d[o + 2], d[o + 3], d[o + 4], d[o + 5], d[o + 6], d[o + 7], out)) found = true;
         }
       }
     }
+    const m = this.moving;
+    for (let o = 0; o < this.movingCount * MOVING_STRIDE; o += MOVING_STRIDE) {
+      if (boxContact(x, y, z, r, m[o], m[o + 1], m[o + 2], m[o + 3], m[o + 4], m[o + 5], m[o + 6], m[o + 7], out)) found = true;
+    }
     return found;
   }
+
+  // ---- Boxes that move: other players ------------------------------------------------
+
+  /** World centre, half sizes and yaw (cos, sin) of each, set afresh every frame. */
+  private moving = new Float64Array(MOVING_STRIDE * 16);
+  movingCount = 0;
+
+  clearMoving(): void {
+    this.movingCount = 0;
+  }
+
+  /**
+   * A box that is solid for sphere() only until the next clearMoving(). Segments (rounds)
+   * and topAt (floors) never see it: other players are hit through combat, not as walls.
+   * `yaw` turns the box's length (hz) to a heading measured like the game's (0 = −z).
+   */
+  addMoving(x: number, yc: number, z: number, hx: number, hy: number, hz: number, yaw: number): void {
+    if ((this.movingCount + 1) * MOVING_STRIDE > this.moving.length) {
+      const bigger = new Float64Array(this.moving.length * 2);
+      bigger.set(this.moving);
+      this.moving = bigger;
+    }
+    const o = this.movingCount++ * MOVING_STRIDE, m = this.moving;
+    m[o] = x; m[o + 1] = yc; m[o + 2] = z;
+    m[o + 3] = hx; m[o + 4] = hy; m[o + 5] = hz;
+    m[o + 6] = Math.cos(yaw); m[o + 7] = Math.sin(yaw);
+  }
+}
+
+const MOVING_STRIDE = 8;
+
+/**
+ * A sphere against one oriented box (world centre, half sizes, yaw as cos/sin). When the
+ * sphere reaches in deeper than `out` already holds, fills `out` and returns true.
+ */
+function boxContact(x: number, y: number, z: number, r: number, cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, cos: number, sin: number, out: SphereContact): boolean {
+  const ly = y - cy;
+  if (Math.abs(ly) > hy + r) return false;
+  const dx = x - cx, dz = z - cz;
+  const lx = dx * cos + dz * sin, lz = -dx * sin + dz * cos;
+  if (Math.abs(lx) > hx + r || Math.abs(lz) > hz + r) return false;
+  // Closest point on the box, in box axes.
+  const qx = lx < -hx ? -hx : lx > hx ? hx : lx;
+  const qy = ly < -hy ? -hy : ly > hy ? hy : ly;
+  const qz = lz < -hz ? -hz : lz > hz ? hz : lz;
+  let nx = lx - qx, ny = ly - qy, nz = lz - qz;
+  const dist = Math.hypot(nx, ny, nz);
+  let depth: number;
+  if (dist > 1e-6) {
+    if (dist >= r) return false;
+    depth = r - dist;
+    nx /= dist; ny /= dist; nz /= dist;
+  } else {
+    // Centre is inside the box: push out through the nearest face.
+    const px = hx - Math.abs(lx), py = hy - Math.abs(ly), pz = hz - Math.abs(lz);
+    nx = ny = nz = 0;
+    if (px <= py && px <= pz) {
+      nx = Math.sign(lx) || 1;
+      depth = px + r;
+    } else if (py <= pz) {
+      ny = Math.sign(ly) || 1;
+      depth = py + r;
+    } else {
+      nz = Math.sign(lz) || 1;
+      depth = pz + r;
+    }
+  }
+  if (depth <= out.depth) return false;
+  out.depth = depth;
+  out.nx = nx * cos - nz * sin;
+  out.ny = ny;
+  out.nz = nx * sin + nz * cos;
+  return true;
 }
