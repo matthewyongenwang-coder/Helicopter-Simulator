@@ -189,6 +189,8 @@ export const PROPS = {
   forestCell: 256,
   /** Grid step of the near trees (one candidate per cell, kept by the local tree cover), m. */
   treeSpacing: 9,
+  /** Near trees reach this far on every graphics setting: they hide players and block locks, so everyone must have the same ones out to lock range. */
+  treeRadius: 1500,
   farTreeSpacing: 30,
   farTreeRadius: 3600,
   /** Power lines: pylon spacing and offset from the road they follow, m. */
