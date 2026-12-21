@@ -4,6 +4,10 @@ import type { Engine } from './engine';
 
 export type CameraMode = 'chase' | 'cockpit' | 'orbit';
 
+/** Bomb run chase view: clearance of the strike point above the jet, and the steepest the boom goes (radians). */
+const BOMB_VIEW_CLEAR = 0.16;
+const BOMB_VIEW_MAX = 0.8;
+
 /**
  * The three views. Free look turns the view on top of any of them and springs
  * back when released; the spring starts from wherever the view is, so grabbing
@@ -47,6 +51,14 @@ export class CameraRig {
   bodyChase = false;
   /** The direction the jet chase camera looks along (game heading), smoothed. */
   private chaseYaw = 0;
+  /**
+   * Jets on a bomb run: how far below the horizon (radians, seen from the jet) the bombs would
+   * strike, or null. The chase camera then climbs above that line, so the strike point shows
+   * ahead of the nose instead of hidden behind the tail.
+   */
+  bombDip: number | null = null;
+  /** Extra boom elevation for a bomb run, eased in and out. */
+  private bombLift = 0;
   private readonly v2 = new THREE.Vector3();
   private readonly fwdV = new THREE.Vector3();
   private readonly upV = new THREE.Vector3();
@@ -265,6 +277,7 @@ export class CameraRig {
    */
   private jetChase(dt: number, pos: Vec3, q: Quat, size: number, sx: number, sy: number): void {
     const cam = this.engine.camera, w = this.world;
+    const snapped = this.snap;
     this.q.set(q.x, q.y, q.z, q.w);
     const f = this.fwdV.set(0, 0, -1).applyQuaternion(this.q);
     const u = this.upV.set(0, 1, 0).applyQuaternion(this.q);
@@ -288,7 +301,11 @@ export class CameraRig {
     // Free look swings the boom round and up or down, keeping its reach.
     const yaw = this.chaseYaw + Math.PI - this.lookYaw;
     const reach = Math.hypot(dist, height);
-    const elev = THREE.MathUtils.clamp(Math.atan2(height, dist) - this.lookPitch, -1.25, 1.5);
+    const base = Math.atan2(height, dist);
+    // Bomb run: rise until the strike point sits a clear 9° above the jet on screen, no steeper than about 45°.
+    const lift = this.bombDip === null ? 0 : Math.max(0, Math.min(BOMB_VIEW_MAX, this.bombDip + BOMB_VIEW_CLEAR) - base);
+    this.bombLift = snapped ? lift : this.bombLift + (lift - this.bombLift) * (1 - Math.exp(-dt * 2.2));
+    const elev = THREE.MathUtils.clamp(base + this.bombLift - this.lookPitch, -1.25, 1.5);
     const hr = Math.cos(elev) * reach;
     w.x = pos.x + Math.sin(yaw) * hr;
     w.z = pos.z - Math.cos(yaw) * hr;
