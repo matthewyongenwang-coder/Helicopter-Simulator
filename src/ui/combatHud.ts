@@ -40,6 +40,8 @@ const SVG = 'http://www.w3.org/2000/svg';
 const MARKERS = 8;
 /** Inbound missiles marked at once, nearest first. */
 const MISSILE_MARKS = 4;
+/** Bombs in the air marked at once. */
+const FALL_MARKS = 4;
 const TICKS = 8;
 
 function svg(tag: string, attrs: Record<string, string | number>): SVGElement {
@@ -69,6 +71,14 @@ export class CombatHud {
   private cardBar = el('i', {});
   private panel = el('div', { class: 'hud-weapons hud-panel' });
   private toast = el('div', { class: 'toast', role: 'status' });
+  /** The bomb sight: a pipper where a bomb let go now would land, and a line to it from the nose. */
+  private pipper = el('div', { class: 'bombsight', 'aria-hidden': 'true' });
+  private pipperArrow = el('i', { class: 'arrow' });
+  private pipperLabel = el('span', { class: 'num' });
+  private fallLine: SVGElement;
+  private fallSvg: SVGElement;
+  /** Where each bomb already falling will strike, with its countdown. */
+  private fallMarks: { root: HTMLElement; label: HTMLElement }[] = [];
   private supplyMark = el('div', { class: 'marker supply', 'aria-hidden': 'true' }, el('b', {}));
   private supplyLabel = el('span', { class: 'num' });
   private supplyCard = el('div', { class: 'supply-card hud-panel', 'aria-live': 'polite' });
@@ -119,6 +129,20 @@ export class CombatHud {
       this.missileMarks.push({ root: m, label, arrow });
       root.append(m);
     }
+    const ps = svg('svg', { viewBox: '-20 -20 40 40', width: 40, height: 40 });
+    ps.append(svg('circle', { class: 'ring', r: 11 }), svg('circle', { class: 'dot', r: 1.8 }));
+    for (const a of [0, 90, 180, 270]) ps.append(svg('line', { x1: 0, y1: -11, x2: 0, y2: -16, transform: `rotate(${a})` }));
+    this.pipper.append(ps, this.pipperArrow, this.pipperLabel);
+    this.fallSvg = svg('svg', { class: 'fall-line', 'aria-hidden': 'true' });
+    this.fallLine = svg('line', {});
+    this.fallSvg.append(this.fallLine);
+    for (let i = 0; i < FALL_MARKS; i++) {
+      const label = el('span', { class: 'num' });
+      const m = el('div', { class: 'marker bombfall', 'aria-hidden': 'true' }, el('b', {}), label);
+      this.fallMarks.push({ root: m, label });
+      root.append(m);
+    }
+    root.append(this.fallSvg, this.pipper);
     this.card.append(el('div', { class: 'head' }, this.cardName, this.cardStatus), this.cardMeta, el('div', { class: 'bar' }, this.cardBar));
     this.supplyMark.append(this.supplyLabel);
     this.supplyCard.append(this.supplyName, this.supplyMeta, el('div', { class: 'bar' }, this.supplyBar));
@@ -150,11 +174,18 @@ export class CombatHud {
         this.cardFor = e.compound;
         this.cardTimer = 4;
       }
+      else if (e.type === 'bombHit') {
+        if (e.kills > 1) this.say(`Direct hit · ${e.kills} targets destroyed`, 'ok');
+        else if (e.kills === 1) this.say(`Direct hit · ${e.killed} destroyed`, 'ok');
+        else if (e.hit) this.say('Bomb hit · target damaged', 'ok');
+        else if (e.miss !== null) this.say(`Bomb missed · ${e.miss} m off target`, 'warn');
+        else this.say('Bomb down · nothing in the blast', 'info');
+      }
       else if (e.type === 'compoundRespawned') {
         if (e.compound.dist < 9000) this.say(`${e.compound.site.name} reoccupied`, 'warn');
       }
       else if (e.type === 'empty') {
-        const msg = e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'missile' ? (c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
+        const msg = e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'bombs' ? 'No bombs left' : e.weapon === 'missile' ? (c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
         // Point the way to a reload, once in a while.
         const hint = this.emptyHint <= 0 && (e.weapon !== 'missile' || !!c.loadout.missile);
         if (hint) this.emptyHint = 20;
@@ -197,6 +228,7 @@ export class CombatHud {
     this.updateLock(f);
     this.updateMarkers(f);
     this.updateMissileMarks(f);
+    this.updateBombSight(f);
     this.updateCard(f, dt);
     this.updatePanel(f);
     this.updateSupply(f);
@@ -336,6 +368,79 @@ export class CombatHud {
   }
 
   /**
+   * The bomb sight. The pipper sits on the ground where a bomb released now would burst,
+   * with the fall time under it; it turns red and names the target when one is inside the
+   * blast, which is the moment to let go. A faint line runs to it from the reticle so it is
+   * easy to find and to steer onto a target. Off screen it rides the edge, pointing the way.
+   * Bombs already falling keep a small marker on their strike point, counting down.
+   */
+  private updateBombSight(f: CombatHudFrame): void {
+    const S = f.combat.bombSight;
+    const W = window.innerWidth, H = window.innerHeight, pad = 40;
+    const s = S.on && f.alive ? f.project(S.x, S.y, S.z) : null;
+    // Where the pipper is drawn, so a falling bomb's mark on the same spot can give way to it.
+    let px = -1e4, py = -1e4;
+    if (!s) {
+      this.pipper.style.display = this.fallSvg.style.display = 'none';
+    } else {
+      let x = s.x, y = s.y;
+      const off = !s.front || x < pad || x > W - pad || y < pad || y > H - pad;
+      if (off) {
+        let dx = x - W / 2, dy = y - H / 2;
+        if (!s.front) {
+          dx = -dx;
+          dy = -dy;
+        }
+        const k = Math.min((W / 2 - pad) / Math.max(1e-3, Math.abs(dx)), (H / 2 - pad) / Math.max(1e-3, Math.abs(dy)));
+        x = W / 2 + dx * k;
+        y = H / 2 + dy * k;
+        this.pipperArrow.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
+      }
+      px = x;
+      py = y;
+      const hot = !!S.target && !off;
+      this.pipper.style.display = '';
+      this.pipper.style.transform = `translate(${x}px, ${y}px)`;
+      this.pipper.classList.toggle('edge', off);
+      this.pipper.classList.toggle('hot', hot);
+      const t = `${S.t.toFixed(1)} s`;
+      this.pipperLabel.textContent = hot ? `Release · ${S.target}` : t;
+      // Reticle to pipper.
+      const rx = ((1 + f.aimNdcX) / 2) * W, ry = ((1 - f.aimNdcY) / 2) * H;
+      const len = Math.hypot(x - rx, y - ry);
+      this.fallSvg.style.display = len > 48 ? '' : 'none';
+      if (len > 48) {
+        // Stop short of both marks so the line never crosses them.
+        const ux = (x - rx) / len, uy = (y - ry) / len;
+        this.fallLine.setAttribute('x1', (rx + ux * 32).toFixed(1));
+        this.fallLine.setAttribute('y1', (ry + uy * 32).toFixed(1));
+        this.fallLine.setAttribute('x2', (x - ux * 22).toFixed(1));
+        this.fallLine.setAttribute('y2', (y - uy * 22).toFixed(1));
+        this.fallSvg.classList.toggle('hot', hot);
+      }
+    }
+
+    const now = f.combat.time;
+    let n = 0;
+    if (f.alive) {
+      for (const b of f.combat.bullets) {
+        if (n >= FALL_MARKS) break;
+        const F = b.fall;
+        if (!F || b.remote) continue;
+        const p = f.project(F.x, F.y, F.z);
+        if (!p.front || p.x < 0 || p.x > W || p.y < 0 || p.y > H) continue;
+        // Flying straight on, a bomb stays under the aircraft and its mark sits on the pipper.
+        if (Math.hypot(p.x - px, p.y - py) < 40) continue;
+        const m = this.fallMarks[n++];
+        m.root.style.display = '';
+        m.root.style.transform = `translate(${p.x}px, ${p.y}px)`;
+        m.label.textContent = `${Math.max(0, F.at - now).toFixed(1)} s`;
+      }
+    }
+    for (; n < FALL_MARKS; n++) this.fallMarks[n].root.style.display = 'none';
+  }
+
+  /**
    * The compound card at the top of the screen: up while the reticle is on a
    * compound or a missile is locked to one, for a moment after, and for a few
    * seconds once it falls. "Raiding" while it stands, "Secured" once it is down.
@@ -394,7 +499,9 @@ export class CombatHud {
 
   private updatePanel(f: CombatHudFrame): void {
     const c = f.combat, L = c.loadout, k = f.keys;
-    const key = `${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
+    let falling = 0;
+    if (L.bombs) for (const b of c.bullets) if (b.fall && !b.remote) falling++;
+    const key = `${falling}|${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
     if (key === this.lastPanel) return;
     this.lastPanel = key;
     const rows: HTMLElement[] = [];
@@ -409,7 +516,7 @@ export class CombatHud {
       });
     }
     if (L.gun) rows.push(row(L.cannon ? 'Coax MG' : L.gun.name, String(c.gunAmmo), L.cannon ? `Right click · ${k.fireMissile}` : `Click · ${k.fireGun}`, c.gunAmmo < L.gun.ammo * 0.15));
-    if (L.bombs) rows.push(row('Bombs', String(c.bombsLeft), k.dropBomb, c.bombsLeft === 0));
+    if (L.bombs) rows.push(row(falling ? `Bombs · ${falling} falling` : 'Bombs', String(c.bombsLeft), k.dropBomb, c.bombsLeft === 0));
     if (L.missile) {
       // A big rack gets slimmer pips so the row keeps its width.
       const pips = el('b', { class: L.missile.rails.length > 12 ? 'pips dense' : 'pips' });
