@@ -1,6 +1,6 @@
 import { GAME_MODES, type GameModeId } from '../data/modes';
 import { kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
-import { HEAVY_START_X, type Arena, type Zone } from '../world/arena';
+import { FIGHTER_START_X, HEAVY_START_X, type Arena, type Zone } from '../world/arena';
 import { along } from '../world/bases';
 import type { SpawnPoint } from './game';
 
@@ -152,10 +152,23 @@ export class Match {
    * Spread north to south by slot so a few of them never start in one another.
    */
   heavyStart(team: Team, slot: number): SpawnPoint {
+    return this.airStart(team, HEAVY_START_X, (slot % 5) - 2, 250);
+  }
+
+  /**
+   * Where a fighter jet starts for a team: already flying, 6 km out from the middle on the
+   * team's own side (1.4 km behind its runway), heading for the enemy, so it has a run in
+   * before the fight. Twelve slots in a line north to south, 160 m apart.
+   */
+  fighterStart(team: Team, slot: number): SpawnPoint {
+    return this.airStart(team, FIGHTER_START_X, (slot % 12) - 5.5, 160);
+  }
+
+  /** A start in the air `distance` m out on the team's side, `row` steps of `spacing` m north or south of its runway. */
+  private airStart(team: Team, distance: number, row: number, spacing: number): SpawnPoint {
     const b = this.arena.bases[team];
     const sx = team === 0 ? -1 : 1;
-    const row = (slot % 5) - 2;
-    return { x: sx * HEAVY_START_X, z: b.runway.z + row * 250, heading: b.heading, name: `${b.name} approach`, kind: 'runway' };
+    return { x: sx * distance, z: b.runway.z + row * spacing, heading: b.heading, name: `${b.name} approach`, kind: 'runway' };
   }
 
   // ---- Running the match (the host only) ------------------------------------------

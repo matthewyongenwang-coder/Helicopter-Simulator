@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GROUND, isHeavyAircraft, JETS } from '../../src/data/vehicles';
 import { AIRCRAFT } from '../../src/data/aircraft';
 import { FlagState, Match, type MatchPlayer } from '../../src/game/match';
-import { Arena, HEAVY_START_X } from '../../src/world/arena';
+import { Arena, FIGHTER_START_X, HEAVY_START_X } from '../../src/world/arena';
 import { World } from '../../src/world/world';
 
 const arena = new Arena(0x1234567);
@@ -122,6 +122,23 @@ describe('match', () => {
       }
       // Spread out, so several heavies never start inside one another.
       for (let i = 1; i < points.length; i++) expect(Math.abs(points[i].z - points[i - 1].z)).toBeGreaterThanOrEqual(200);
+    }
+  });
+
+  it('fighter jets start 6 km out on their own side, flying in, behind their runway and inside the boundary', () => {
+    expect(FIGHTER_START_X).toBe(6000);
+    const m = new Match('tdm', arena);
+    for (const team of [0, 1] as const) {
+      const sx = team === 0 ? -1 : 1;
+      const b = arena.bases[team];
+      const points = Array.from({ length: 12 }, (_, slot) => m.fighterStart(team, slot));
+      for (const s of points) {
+        expect(s.x).toBe(sx * 6000);
+        expect(Math.abs(s.x)).toBeGreaterThan(Math.abs(b.runway.x));
+        expect(Math.sign(Math.sin(s.heading))).toBe(-sx);
+        expect(Math.max(Math.abs(s.x), Math.abs(s.z))).toBeLessThan(arena.airHalf);
+      }
+      for (let i = 1; i < points.length; i++) expect(Math.abs(points[i].z - points[i - 1].z)).toBeGreaterThanOrEqual(150);
     }
   });
 });

@@ -82,7 +82,7 @@ export interface StartPoint extends SpawnPoint {
 
 /** How far to look for runways and motor pools to offer as starts. */
 const START_RANGE = { heli: 30000, jet: 40000, ground: 25000 } as const;
-/** A match: helicopters start hovering this high over their pad, jets this high (m) and fast (m/s) over the runway. */
+/** A match: helicopters start hovering this high over their pad, fighter jets this high (m) and fast (m/s), out behind the base. */
 const MATCH_AIR_START = { heli: 60, jet: 600, jetSpeed: 220 } as const;
 /** A match: heavy aircraft start this high (m above the ground) and at this fraction of their top speed. */
 const MATCH_HEAVY_START = { altitude: 1300, speedFraction: 0.75 } as const;
@@ -494,8 +494,8 @@ export class Game {
       this.supply.home = null;
       // Ground blasted at the base is made good before anyone starts on it.
       this.clearSpawnCraters(true);
-      // Aircraft start already flying (helicopters in a hover over the pad, jets in the climb
-      // out over the runway, toward the enemy): no sitting on the ground to be picked off.
+      // Aircraft start already flying (helicopters in a hover over the pad, jets out behind
+      // the base, heading for the enemy): no sitting on the ground to be picked off.
       const kind = kindOf(data);
       if (isHeavyAircraft(data)) {
         // Bombers and gunships start far out, flying in: they need the room, and the trip in.
@@ -504,8 +504,9 @@ export class Game {
         this.spawn(data, start, MATCH_HEAVY_START.altitude, speed);
       } else if (kind === 'heli') this.spawn(data, spot, MATCH_AIR_START.heli, 0);
       else if (kind === 'jet') {
-        const b = this.match.arena.bases[this.team];
-        this.spawn(data, { ...spot, heading: b.heading }, MATCH_AIR_START.jet + (Math.random() - 0.5) * 120, MATCH_AIR_START.jetSpeed);
+        // Fighters start out behind the base, flying in: a run in before the fight.
+        const start = this.match.fighterStart(this.team, Math.floor(Math.random() * 12));
+        this.spawn(data, start, MATCH_AIR_START.jet + (Math.random() - 0.5) * 120, MATCH_AIR_START.jetSpeed);
       } else this.spawn(data, spot, 0, 0);
       this.lastPad = spot;
       return;
