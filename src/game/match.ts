@@ -1,6 +1,6 @@
 import { GAME_MODES, type GameModeId } from '../data/modes';
 import { kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
-import type { Arena, Zone } from '../world/arena';
+import { HEAVY_START_X, type Arena, type Zone } from '../world/arena';
 import { along } from '../world/bases';
 import type { SpawnPoint } from './game';
 
@@ -143,6 +143,19 @@ export class Match {
     }
     const p = b.pads[slot % b.pads.length];
     return { x: p[0], z: p[1], heading: p[2], name: `${b.name} pad ${(slot % b.pads.length) + 1}`, kind: 'pad' };
+  }
+
+  /**
+   * Where a heavy aircraft (bomber, gunship) starts for a team: already flying, 8 km out from
+   * the middle on the team's own side, heading for the enemy. It is a long way in, so it takes
+   * a while to reach the fight, and it has room to line up before anyone can get to it.
+   * Spread north to south by slot so a few of them never start in one another.
+   */
+  heavyStart(team: Team, slot: number): SpawnPoint {
+    const b = this.arena.bases[team];
+    const sx = team === 0 ? -1 : 1;
+    const row = (slot % 5) - 2;
+    return { x: sx * HEAVY_START_X, z: b.runway.z + row * 250, heading: b.heading, name: `${b.name} approach`, kind: 'runway' };
   }
 
   // ---- Running the match (the host only) ------------------------------------------

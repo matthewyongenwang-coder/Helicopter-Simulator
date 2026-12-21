@@ -22,6 +22,10 @@ import { smoothstep, type TerrainSample } from './terrain';
 /** Half the side of the ground battle area, and of the air boundary, m. */
 export const ARENA_HALF = 3600;
 export const AIR_HALF = 6500;
+/** Heavy aircraft start this far out from the middle of the map (on their own side), m. */
+export const HEAVY_START_X = 8000;
+/** Their air boundary: wider than everyone else's, so they can start out there and turn round. */
+export const HEAVY_AIR_HALF = 10000;
 /** Ground level of the field. */
 const BASE_Y = 24;
 /** How far from the middle each team's motor pool stands (the bases are 3 km out), and its set-back from the highway, m. */
@@ -75,6 +79,7 @@ interface Flat {
 export class Arena {
   readonly half = ARENA_HALF;
   readonly airHalf = AIR_HALF;
+  readonly heavyAirHalf = HEAVY_AIR_HALF;
   readonly settlements: Settlement[] = [];
   readonly bases: [TeamBase, TeamBase];
   readonly roads: ArenaRoad[] = [];

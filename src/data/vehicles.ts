@@ -128,6 +128,8 @@ export const isGround = (v: VehicleSpec): v is GroundData => kindOf(v) === 'grou
 export const isHeli = (v: VehicleSpec): v is HeliData => kindOf(v) === 'heli';
 /** A side-firing gunship (the AC-130): flown like a jet, fought from its sensor. */
 export const isGunship = (v: VehicleSpec): v is JetData & { gunship: NonNullable<JetData['gunship']> } => isJet(v) && !!v.gunship;
+/** A heavy aircraft (the B-52, the AC-130): too big and fast for the battlefield, so in a match it starts far out. */
+export const isHeavyAircraft = (v: VehicleSpec): v is JetData => isJet(v) && (!!v.handling.heavy || !!v.gunship);
 
 // ---- Jets ---------------------------------------------------------------------------
 
