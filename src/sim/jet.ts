@@ -2,6 +2,7 @@ import type { JetData } from '../data/vehicles';
 import type { SpawnOptions } from './body';
 import { clamp, DEG, G, smoothstep, Vec3 } from './math';
 import { JetAutoland } from './jetAutoland';
+import { GunshipOrbit } from './gunshipOrbit';
 import { RigidBody } from './rigid';
 import { SurfaceKind, type ControlInput, type Environment } from './types';
 
@@ -66,6 +67,8 @@ export class Jet extends RigidBody {
   private stickPitch = 0;
   private stickYaw = 0;
   readonly autoland = new JetAutoland();
+  /** A gunship's pylon-turn autopilot round a locked point (the game engages it). */
+  readonly orbit = new GunshipOrbit();
   /** What the wheels and brakes see this step: the pilot's input, or the autoland's. */
   private readonly ctl: ControlInput = { pitch: 0, roll: 0, yaw: 0, collective: 0, engineToggle: false, autohoverToggle: false, brakeToggle: false, gearToggle: false, airbrake: false };
 
@@ -82,7 +85,7 @@ export class Jet extends RigidBody {
     // Mass sits in the fuselage: smaller radii of gyration than a uniform box.
     this.boxInertia(m, d.body.length, d.body.width, d.body.height * 0.6, 0.6);
     const L = d.body.length, span = d.wing.span;
-    this.hull = [
+    this.hull = d.hull ? d.hull.map(([x, y, z, r]) => ({ x, y, z, r })) : [
       { x: 0, y: -0.6, z: -L * 0.42, r: 0.45 },
       { x: 0, y: -0.7, z: -L * 0.1, r: 0.6 },
       { x: 0, y: -0.2, z: L * 0.3, r: 0.45 },
@@ -113,6 +116,7 @@ export class Jet extends RigidBody {
     this.fbwOn = true;
     this.fbwGain = 1;
     this.autoland.disengage();
+    this.orbit.disengage();
     this.autohover.engaged = this.autohover.active = false;
     if (o.airborne) {
       this.pos.set(o.x, o.y, o.z);
@@ -140,15 +144,20 @@ export class Jet extends RigidBody {
     // Autoland: X engages it (the game finds the runway); any stick or throttle input takes over again.
     const al = this.autoland;
     if (input.fbwToggle && h.fbwToggle && !this.destroyed) this.fbwOn = !this.fbwOn;
+    const orb = this.orbit;
     if (input.autohoverToggle && !this.destroyed) {
-      if (al.engaged) al.disengage();
+      // A gunship in its orbit: X breaks the orbit (a second press starts the autoland).
+      if (orb.engaged) orb.disengage();
+      else if (al.engaged) al.disengage();
       else if (!this.tel.onGround && this.engine === 'running') al.engage(this.throttle);
     }
-    if (al.engaged && (input.pitch !== 0 || input.roll !== 0 || input.collective !== 0)) al.disengage();
+    const handsOn = input.pitch !== 0 || input.roll !== 0 || input.collective !== 0;
+    if (al.engaged && handsOn) al.disengage();
+    if (orb.engaged && (handsOn || al.engaged)) orb.disengage();
     // The landing computer flies through the limiters: engaging it (or any V press while it flies) puts them back on.
     if (al.engaged) this.fbwOn = true;
-    const ap = al.update(this, dt);
-    this.autohover.engaged = al.engaged;
+    const ap = al.update(this, dt) ?? orb.update(this, dt);
+    this.autohover.engaged = al.engaged || orb.engaged;
     this.autohover.active = ap !== null;
     if (input.brakeToggle) this.brake = !this.brake;
     // Never up with weight on the wheels: checked now, not from the last tick (a fresh jet has had none).
@@ -183,7 +192,7 @@ export class Jet extends RigidBody {
     this.throttle = ap ? ap.throttle : clamp(this.throttle + input.collective * dt * 0.55, 0, 1);
     const target = running ? Math.max(0.12, this.throttle) : this.engine === 'starting' ? 0.12 * (this.startClock / 3.5) : 0;
     this.spool += (target - this.spool) * Math.min(1, dt / (target > this.spool ? d.engine.spool : d.engine.spool * 0.6));
-    this.afterburner = running && !h.heavy && this.throttle > 0.95 && this.spool > 0.9;
+    this.afterburner = running && !h.heavy && d.engine.abKN > d.engine.dryKN && this.throttle > 0.95 && this.spool > 0.9;
     this.rotorN = this.spool;
 
     // Air data.
@@ -226,8 +235,16 @@ export class Jet extends RigidBody {
       this.F.addScaled(this.right, -qd * w.area * 0.35 * this.beta);
     }
     // Thrust, thinning with altitude.
-    const lapse = Math.pow(rho / 1.225, 0.75) * (1 + 0.25 * Math.min(1.2, this.mach));
-    const T = running || this.engine === 'starting' ? (this.afterburner ? d.engine.abKN : d.engine.dryKN * this.spool) * 1000 * lapse : 0;
+    const prop = d.engine.prop;
+    const lapse = Math.pow(rho / 1.225, 0.75) * (prop ? 1 : 1 + 0.25 * Math.min(1.2, this.mach));
+    let T = 0;
+    if (running || this.engine === 'starting') {
+      if (prop) {
+        // Turboprops: shaft power through the propellers, so thrust falls away as speed builds.
+        const P = prop.kw * 1000 * this.spool * lapse;
+        T = Math.min(prop.staticKN * 1000 * this.spool * lapse, (prop.efficiency * P) / Math.max(V, 1));
+      } else T = (this.afterburner ? d.engine.abKN : d.engine.dryKN * this.spool) * 1000 * lapse;
+    }
     this.F.addScaled(this.fwd, T);
 
     // Flight control system: rate commands, held inside the g and alpha limits.
@@ -298,7 +315,7 @@ export class Jet extends RigidBody {
     const t = this.tel;
     t.airspeed = V;
     t.thrust = T;
-    t.torque = T / (d.engine.abKN * 1000);
+    t.torque = prop ? this.spool : T / (d.engine.abKN * 1000);
     t.collective = this.throttle;
     t.rotorRpm = this.spool;
     t.power = T * V;

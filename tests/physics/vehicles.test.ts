@@ -65,7 +65,7 @@ describe('ground vehicles', () => {
 });
 
 describe('jets', () => {
-  for (const id of Object.keys(JETS)) {
+  for (const id of Object.keys(JETS).filter((k) => !JETS[k].gunship)) {
     it(`${id}: holds its line hands off, climbs on the stick, goes faster in afterburner`, () => {
       const env = new FlatEnvironment();
       const sim = new Simulation(JETS[id], env, { x: 0, y: 3000, z: 0, heading: 0, airborne: true, speed: 230 });
@@ -114,7 +114,7 @@ describe('jets', () => {
     });
   }
 
-  for (const id of Object.keys(JETS)) {
+  for (const id of Object.keys(JETS).filter((k) => !JETS[k].gunship)) {
     // Fighters loop; a heavy bomber is not cleared for it (2.5 g).
     it.skipIf(!!JETS[id].handling.heavy)(`${id}: a full pull from cruise comes all the way round a loop without stalling`, () => {
       const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 1500, z: 0, heading: 0, airborne: true, speed: 230 });

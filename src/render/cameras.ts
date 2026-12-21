@@ -49,6 +49,23 @@ export class CameraRig {
    * kept level, and swings round only as the jet turns (not as it rolls or loops).
    */
   bodyChase = false;
+  /**
+   * Gunships: the camera key steps chase → flight deck → sensor. The sensor is a stabilised
+   * turret under the nose: until the area is locked it is slaved to the guns out of the left
+   * side; in its own view the mouse slews it; once locked it stares at a point on the ground,
+   * which the mouse moves across the ground, so the view stays on the target as the aircraft circles.
+   */
+  gunship = false;
+  /** The sensor turret, in body axes. */
+  readonly sensorAt = new THREE.Vector3();
+  /** The sensor's position (world) and line of sight (unit), this frame. */
+  readonly sensorPos = { x: 0, y: 0, z: 0 };
+  readonly sensorDir = new THREE.Vector3(0, -1, 0);
+  /** The ground point the sensor stares at (an area lock), or null. */
+  stare: { x: number; y: number; z: number } | null = null;
+  /** Sensor field of view, degrees: wide, medium, narrow. */
+  static readonly SENSOR_FOV = [44, 16, 5.5];
+  sensorFov = 16;
   /** The direction the jet chase camera looks along (game heading), smoothed. */
   private chaseYaw = 0;
   /**
@@ -80,7 +97,21 @@ export class CameraRig {
 
   /** The interior is in view: a cockpit, or a ground vehicle's crew station (not its sight). */
   get inside(): boolean {
-    return this.mode === 'cockpit' && !(this.freeAim && this.sight);
+    return this.mode === 'cockpit' && !((this.freeAim || this.gunship) && this.sight);
+  }
+
+  /** The gunship's sensor view is up. */
+  get sensor(): boolean {
+    return this.gunship && this.mode === 'cockpit' && this.sight;
+  }
+
+  /** Step the sensor's zoom (+1 narrower, −1 wider), round the three fields of view. */
+  zoomSensor(step: number): void {
+    const F = CameraRig.SENSOR_FOV;
+    let i = F.findIndex((f) => f <= this.sensorFov + 0.01);
+    if (i < 0) i = F.length - 1;
+    i = step > 0 ? (i + 1) % F.length : (i + F.length - 1) % F.length;
+    this.sensorFov = F[i];
   }
 
   /** Jump straight to the target on the next update (after a spawn or a mode change). */
@@ -90,7 +121,7 @@ export class CameraRig {
   }
 
   next(): CameraMode {
-    if (this.freeAim && this.mode === 'cockpit' && !this.sight) this.sight = true;
+    if ((this.freeAim || this.gunship) && this.mode === 'cockpit' && !this.sight) this.sight = true;
     else {
       this.mode = this.mode === 'chase' ? 'cockpit' : 'chase';
       this.sight = false;
@@ -114,6 +145,10 @@ export class CameraRig {
    * and mouse up looks up, in every camera. Positive `lookYaw` is a turn to the left.
    */
   lookBy(dx: number, dy: number): void {
+    if (this.sensor) {
+      this.slew(dx, dy);
+      return;
+    }
     if (this.freeAim) {
       // Slower in the magnified sight, as if through the optics.
       const k = this.mode === 'cockpit' && this.sight ? 0.0042 * (this.sightFov / 62) : 0.0042;
@@ -148,6 +183,11 @@ export class CameraRig {
       cam.updateProjectionMatrix();
     }
 
+    if (this.gunship) this.aimSensor(dt, pos, q, heading);
+    if (this.sensor) {
+      this.sensorView();
+      return;
+    }
     if (this.freeAim) {
       this.aimed(dt, pos, q, rotorRadius, eye, sx, sy);
       return;
@@ -214,6 +254,76 @@ export class CameraRig {
       cam.fov = 62;
       cam.updateProjectionMatrix();
     }
+  }
+
+  /**
+   * Slew the sensor by a mouse movement: the line of sight turns (slower when zoomed in). Locked,
+   * the stare point moves to where the turned line meets the ground plane under it.
+   */
+  private slew(dx: number, dy: number): void {
+    const k = 0.0042 * (this.sensorFov / 62);
+    const d = this.sensorDir;
+    let yaw = Math.atan2(d.x, -d.z), pitch = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1));
+    yaw += dx * k;
+    pitch = THREE.MathUtils.clamp(pitch - dy * k, -1.55, 0.35);
+    const st = this.stare;
+    if (st) {
+      const p = this.sensorPos;
+      const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = -Math.cos(yaw) * Math.cos(pitch);
+      // Below a shallow depression the line runs off to the horizon: keep the point within 12 km.
+      const t = fy < -0.02 ? Math.min(12000, (p.y - st.y) / -fy) : 12000;
+      st.x = p.x + fx * t;
+      st.z = p.z + fz * t;
+      st.y = Math.max(0, this.ground(st.x, st.z));
+      return;
+    }
+    this.aimYaw = yaw;
+    this.aimPitch = pitch;
+  }
+
+  /**
+   * Where the sensor is and what it looks at. Locked, at the stare point; in its own view, along
+   * the world angles the mouse sets; otherwise slaved to the guns' line out of the left side.
+   */
+  private aimSensor(dt: number, pos: Vec3, q: Quat, heading: number): void {
+    this.q.set(q.x, q.y, q.z, q.w);
+    this.v.copy(this.sensorAt).applyQuaternion(this.q);
+    const p = this.sensorPos;
+    p.x = pos.x + this.v.x;
+    p.y = pos.y + this.v.y;
+    p.z = pos.z + this.v.z;
+    const d = this.sensorDir, st = this.stare;
+    if (st) {
+      d.set(st.x - p.x, st.y - p.y, st.z - p.z).normalize();
+      this.aimYaw = Math.atan2(d.x, -d.z);
+      this.aimPitch = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1));
+      return;
+    }
+    if (!this.sensor) {
+      // Slaved: abeam to the left and well down, the way the guns point.
+      const wantYaw = heading - Math.PI / 2, wantPitch = -0.5;
+      const k = 1 - Math.exp(-dt * 4);
+      this.aimYaw += Math.atan2(Math.sin(wantYaw - this.aimYaw), Math.cos(wantYaw - this.aimYaw)) * k;
+      this.aimPitch += (wantPitch - this.aimPitch) * k;
+    }
+    const y = this.aimYaw, pt = this.aimPitch;
+    d.set(Math.sin(y) * Math.cos(pt), Math.sin(pt), -Math.cos(y) * Math.cos(pt));
+  }
+
+  /** The sensor's own picture: from the turret, along its line of sight, the horizon level. */
+  private sensorView(): void {
+    const cam = this.engine.camera, p = this.sensorPos, d = this.sensorDir;
+    const w = this.world;
+    w.x = p.x; w.y = p.y; w.z = p.z;
+    this.engine.toScene(p.x, p.y, p.z, cam.position);
+    this.engine.toScene(p.x + d.x * 100, p.y + d.y * 100, p.z + d.z * 100, this.v);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(this.v);
+    if (cam.fov !== this.sensorFov) {
+      cam.fov = this.sensorFov;
+      cam.updateProjectionMatrix();
+    }
+    this.snap = false;
   }
 
   /** Free-aim views for ground vehicles: a camera over the vehicle facing the aim, or the gunner's sight. */

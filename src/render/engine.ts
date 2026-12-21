@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GRAPHICS, TERRAIN_LOD, type GraphicsPreset, type QualityName } from '../data/graphics';
 import { installAtmosphere } from './atmosphere';
 import { NightVision } from './nightVision';
+import { ThermalSensor } from './thermal';
 import { PostFX } from './postfx';
 
 // Sun-lit haze for every fogged material: must be in place before any is compiled.
@@ -31,6 +32,8 @@ export class Engine {
   readonly originUniform = { value: new THREE.Vector2() };
   readonly timeUniform = { value: 0 };
   readonly nightVision: NightVision;
+  /** The gunship's sensor picture (drawn instead of the scene while its view is up). */
+  readonly sensor: ThermalSensor;
   /** HDR bloom, sun shafts and grading (null on low quality). */
   postfx: PostFX | null = null;
   /** Share of the screen-space ambient occlusion to draw (less inside a closed compartment). */
@@ -67,6 +70,7 @@ export class Engine {
     this.camera = new THREE.PerspectiveCamera(62, 1, reversed ? 0.35 : 1.2, 60000);
     this.scene.add(this.camera);
     this.nightVision = new NightVision(this.renderer, this.quality.antialias ? 4 : 0);
+    this.sensor = new ThermalSensor(this.renderer, this.quality.antialias ? 4 : 0);
     this.setupPost();
     this.resize();
   }
@@ -133,6 +137,10 @@ export class Engine {
     const flash = this.flash;
     this.flash *= Math.exp(-dt * 4);
     for (const fn of this.preRender) fn();
+    if (this.sensor.on) {
+      this.sensor.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure);
+      return;
+    }
     if (this.nightVision.enabled) {
       this.nightVision.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure);
       return;

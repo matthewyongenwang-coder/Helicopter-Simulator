@@ -1532,5 +1532,599 @@ export class CrewStation {
   }
 }
 
+// ─── Gunship flight deck ─────────────────────────────────────────────────────
+
+/** The battery: each gun's rounds as a bar, the selected one boxed; whether it bears, the flight time and range. */
+const gunsPage: Draw = (g, f) => {
+  const v = f.veh, guns = v.guns ?? [], sel = v.gunSel ?? 0;
+  frame(g, 'FCS  BATTERY');
+  guns.forEach((q, i) => {
+    const y = 52 + i * 34, on = i === sel;
+    if (on) {
+      g.strokeStyle = CYAN;
+      g.lineWidth = 2;
+      g.strokeRect(8, y - 15, 240, 30);
+    }
+    bar(g, 14, y, 228, q.short, q.max > 0 ? q.rounds / q.max : 0, String(q.rounds), q.rounds === 0 ? RED : q.rounds < q.max * 0.2 ? AMBER : GREEN, 46, 56);
+  });
+  g.font = `bold 15px ${FONT}`;
+  g.textBaseline = 'middle';
+  g.textAlign = 'left';
+  const bears = !!v.bears;
+  g.fillStyle = bears ? GREEN : AMBER;
+  g.fillText(bears ? 'IN ARC' : 'NO ARC', 14, 206);
+  g.fillStyle = WHITE;
+  g.textAlign = 'right';
+  g.fillText(`TOF ${(v.tof ?? 0).toFixed(1)}s`, 242, 206);
+  g.textAlign = 'left';
+  g.fillText(`SLR ${((v.range ?? 0) / 1000).toFixed(2)} km`, 14, 232);
+  g.textAlign = 'right';
+  g.fillStyle = CYAN;
+  g.fillText((guns[sel]?.short ?? '').toUpperCase(), 242, 232);
+};
+
+/** The orbit from above: the circle round the locked point, the aircraft on it, the status. */
+const orbitPage: Draw = (g, f) => {
+  const v = f.veh, t = f.tel;
+  frame(g, v.orbit === 'orbit' ? 'ORBIT  PYLON' : v.orbit === 'inbound' ? 'ORBIT  JOIN' : 'ORBIT  OFF', v.orbit && v.orbit !== 'off' ? GREEN : DIM);
+  const cx = 128, cy = 136, R = v.orbitR ?? 1500;
+  // Scale so the circle fills most of the page, and a far-off aircraft is pinned to the edge.
+  const k = 78 / R;
+  g.strokeStyle = DIM;
+  g.lineWidth = 1.5;
+  g.setLineDash([6, 6]);
+  g.beginPath();
+  g.arc(cx, cy, 78, 0, Math.PI * 2);
+  g.stroke();
+  g.setLineDash([]);
+  if (!v.orbit || v.orbit === 'off') {
+    g.fillStyle = WHITE;
+    g.font = `bold 14px ${FONT}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('LOCK AN AREA', cx, cy - 8);
+    g.fillStyle = DIM;
+    g.fillText('TO FLY THE ORBIT', cx, cy + 12);
+    return;
+  }
+  g.strokeStyle = GREEN;
+  g.lineWidth = 2.5;
+  g.beginPath();
+  g.arc(cx, cy, 78, 0, Math.PI * 2);
+  g.stroke();
+  // The locked point: a cross in a box.
+  g.strokeStyle = AMBER;
+  g.strokeRect(cx - 6, cy - 6, 12, 12);
+  g.beginPath();
+  g.moveTo(cx - 12, cy); g.lineTo(cx + 12, cy); g.moveTo(cx, cy - 12); g.lineTo(cx, cy + 12);
+  g.stroke();
+  // The aircraft (north up), clamped inside the page.
+  let ax = (v.orbitDx ?? 0) * k, az = (v.orbitDz ?? 0) * k;
+  const r = Math.hypot(ax, az);
+  if (r > 104) { ax *= 104 / r; az *= 104 / r; }
+  g.save();
+  g.translate(cx + ax, cy + az);
+  g.rotate(t.heading);
+  g.fillStyle = WHITE;
+  g.beginPath();
+  g.moveTo(0, -10); g.lineTo(7, 8); g.lineTo(0, 4); g.lineTo(-7, 8); g.closePath();
+  g.fill();
+  // The guns' line out of the left side.
+  g.strokeStyle = CYAN;
+  g.lineWidth = 1.5;
+  g.setLineDash([4, 4]);
+  g.beginPath();
+  g.moveTo(-6, 0); g.lineTo(-40, 0);
+  g.stroke();
+  g.setLineDash([]);
+  g.restore();
+  g.font = `bold 13px ${FONT}`;
+  g.fillStyle = WHITE;
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.fillText(`R ${(R / 1000).toFixed(1)}`, 12, 236);
+  g.textAlign = 'right';
+  g.fillText(`SLR ${((v.range ?? 0) / 1000).toFixed(1)}`, 244, 236);
+};
+
+/** Countermeasures: flares and chaff left, the warning system's state and its salvos. */
+const defPage: Draw = (g, f) => {
+  const v = f.veh;
+  frame(g, 'DEF  AAR-47');
+  bar(g, 14, 58, 228, 'FLR', (v.flares ?? 0) / Math.max(1, v.flaresMax ?? 1), String(v.flares ?? 0), (v.flares ?? 0) < 60 ? AMBER : GREEN, 46, 56);
+  bar(g, 14, 88, 228, 'CHF', (v.chaff ?? 0) / Math.max(1, v.chaffMax ?? 1), String(v.chaff ?? 0), (v.chaff ?? 0) < 30 ? AMBER : GREEN, 46, 56);
+  g.font = `bold 15px ${FONT}`;
+  g.textBaseline = 'middle';
+  g.textAlign = 'left';
+  g.fillStyle = GREEN;
+  g.fillText('MWS  AUTO', 14, 124);
+  g.textAlign = 'right';
+  g.fillStyle = WHITE;
+  g.fillText(`SALVO ${v.autoSalvos ?? 0}`, 242, 124);
+  const blink = Math.floor(f.tel.time * 4) % 2 === 0;
+  g.textAlign = 'center';
+  g.font = `bold 30px ${FONT}`;
+  if (v.threat) {
+    g.fillStyle = blink ? RED : AMBER;
+    g.fillText('MISSILE', 128, 184);
+    g.font = `bold 14px ${FONT}`;
+    g.fillText('FLARES  FLARES', 128, 220);
+  } else {
+    g.fillStyle = DIM;
+    g.fillText('CLEAR', 128, 184);
+  }
+};
+
+/** Four engines: torque, turbine temperature and propeller speed for each. */
+const turbopropPage: Draw = (g, f) => {
+  const t = f.tel, v = f.veh;
+  frame(g, 'ENG  T56');
+  const run = f.engine === 'running';
+  const pw = run ? v.power ?? 0 : 0, rpm = run ? v.props ?? 0 : 0;
+  const rows: [string, (i: number) => number, (x: number) => string][] = [
+    ['TQ', (i) => pw * (0.97 + 0.03 * Math.sin(i * 1.7 + t.time * 0.4)), (x) => `${Math.round(x * 100)}`],
+    ['TIT', (i) => (run ? 0.45 + pw * 0.48 + 0.01 * i : 0), (x) => `${Math.round(x * 1080)}`],
+    ['RPM', () => rpm, (x) => `${Math.round(x * 100)}`],
+  ];
+  g.font = `bold 13px ${FONT}`;
+  g.textBaseline = 'middle';
+  rows.forEach(([label, val, text], r) => {
+    const y0 = 50 + r * 64;
+    g.fillStyle = WHITE;
+    g.textAlign = 'left';
+    g.fillText(label, 10, y0 + 22);
+    for (let i = 0; i < 4; i++) {
+      const x = 56 + i * 50, x1 = val(i);
+      g.strokeStyle = '#4a5a60';
+      g.lineWidth = 1.5;
+      g.strokeRect(x, y0, 40, 44);
+      g.fillStyle = label === 'TIT' && x1 > 0.93 ? AMBER : GREEN;
+      g.fillRect(x + 2, y0 + 42 - 40 * clamp(x1, 0, 1), 36, 40 * clamp(x1, 0, 1));
+      g.fillStyle = WHITE;
+      g.textAlign = 'center';
+      g.fillText(text(x1), x + 20, y0 + 54);
+    }
+  });
+  g.textAlign = 'left';
+  g.fillStyle = t.fuelFraction < 0.15 ? AMBER : GREEN;
+  g.fillText(`FUEL ${Math.round(t.fuel)} kg`, 12, 244);
+};
+
+/** The fire-control officer's repeater of the sensor: its field, the crosshair, the gun and range. */
+const sensorRepeat: Draw = (g, f) => {
+  const v = f.veh, t = f.tel;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#121414';
+  g.fillRect(0, 0, 256, 256);
+  // A ground scene in white-hot: soft blobs that drift as the aircraft circles.
+  const a = t.heading;
+  for (let i = 0; i < 14; i++) {
+    const r = 40 + ((i * 53) % 90), s = a + i * 0.45;
+    const x = 128 + Math.cos(s) * r * 0.9, y = 128 + Math.sin(s) * r * 0.55;
+    const hot = i % 5 === 0;
+    g.fillStyle = hot ? 'rgba(250,250,250,0.9)' : 'rgba(150,155,150,0.35)';
+    g.fillRect(x, y, hot ? 7 : 14 + (i % 3) * 6, hot ? 5 : 8);
+  }
+  g.strokeStyle = '#f2f2f2';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(20, 128); g.lineTo(110, 128); g.moveTo(146, 128); g.lineTo(236, 128);
+  g.moveTo(128, 20); g.lineTo(128, 110); g.moveTo(128, 146); g.lineTo(128, 236);
+  g.stroke();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    g.beginPath();
+    g.moveTo(128 + sx * 30, 128 + sy * 18); g.lineTo(128 + sx * 30, 128 + sy * 30); g.lineTo(128 + sx * 18, 128 + sy * 30);
+    g.stroke();
+  }
+  g.fillStyle = '#f2f2f2';
+  g.font = `bold 13px ${FONT}`;
+  g.textAlign = 'left';
+  g.textBaseline = 'top';
+  g.fillText('IR  WHT', 10, 10);
+  g.textAlign = 'right';
+  const q = v.guns?.[v.gunSel ?? 0];
+  g.fillText(q ? `${q.short}  ${q.rounds}` : '', 246, 10);
+  g.textBaseline = 'bottom';
+  g.textAlign = 'left';
+  g.fillText(`SLR ${((v.range ?? 0) / 1000).toFixed(2)}`, 10, 246);
+  g.textAlign = 'right';
+  g.fillText(v.orbit === 'orbit' ? 'TRK  LOCK' : v.orbit === 'inbound' ? 'TRK  JOIN' : 'TRK  SLAVE', 246, 246);
+};
+
+/**
+ * The pilot's side-firing sight at the left window: the gun pipper on the sight line (body
+ * angles from the eye), the orbit cue, the gun selected, rounds and slant range. The pilot
+ * flies the pylon turn to keep the pipper on the target.
+ */
+function sidePage(elC: number, ppr: number): Draw {
+  return (g, f) => {
+    const v = f.veh, S = 512, cx = 256, cy = 256;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, S, S);
+    g.strokeStyle = g.fillStyle = GREEN;
+    g.shadowColor = 'rgba(80,255,140,0.8)';
+    g.shadowBlur = 6;
+    g.lineWidth = 3;
+    g.lineCap = 'round';
+    // Fixed reference: the sight's boresight cross and a depression scale down the left.
+    g.beginPath();
+    g.moveTo(cx - 40, cy); g.lineTo(cx - 14, cy); g.moveTo(cx + 14, cy); g.lineTo(cx + 40, cy);
+    g.moveTo(cx, cy - 40); g.lineTo(cx, cy - 14); g.moveTo(cx, cy + 14); g.lineTo(cx, cy + 40);
+    g.stroke();
+    g.font = `bold 18px ${FONT}`;
+    g.textBaseline = 'middle';
+    g.textAlign = 'right';
+    for (let d = -40; d <= 10; d += 10) {
+      const y = cy - (d / D - elC) * ppr;
+      if (y < 40 || y > S - 40) continue;
+      g.beginPath();
+      g.moveTo(52, y); g.lineTo(72, y);
+      g.stroke();
+      g.fillText(String(-d), 46, y);
+    }
+    // The pipper: where the sight line meets the ground, as the pilot sees it.
+    const az = v.sightAz ?? 0, el = v.sightEl ?? 0;
+    if (v.range && v.range > 0) {
+      const px = cx + Math.tan(az) * ppr, py = cy - Math.tan(el - elC) * ppr;
+      const inside = px > 30 && px < S - 30 && py > 30 && py < S - 30;
+      if (inside) {
+        g.lineWidth = 3.5;
+        g.beginPath();
+        g.arc(px, py, 22, 0, Math.PI * 2);
+        g.stroke();
+        g.beginPath();
+        g.arc(px, py, 3, 0, Math.PI * 2);
+        g.fill();
+        // Range bar round the pipper: the arc unwinds as the slant range shortens to 1 km.
+        const frac = clamp((v.range - 1000) / 4000, 0, 1);
+        g.lineWidth = 5;
+        g.beginPath();
+        g.arc(px, py, 30, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+        g.stroke();
+      } else {
+        // Off the glass: an arrow at the edge toward it.
+        const a = Math.atan2(py - cy, px - cx);
+        const ex = cx + Math.cos(a) * 200, ey = cy + Math.sin(a) * 200;
+        g.save();
+        g.translate(ex, ey);
+        g.rotate(a);
+        g.beginPath();
+        g.moveTo(16, 0); g.lineTo(-10, -12); g.lineTo(-10, 12); g.closePath();
+        g.fill();
+        g.restore();
+      }
+    }
+    // Text: gun and rounds, orbit status, slant range; warnings.
+    const q = v.guns?.[v.gunSel ?? 0];
+    g.font = `bold 22px ${FONT}`;
+    g.textAlign = 'left';
+    g.textBaseline = 'top';
+    g.fillText(q ? `${q.short} mm  ${q.rounds}` : '', 90, 30);
+    g.textAlign = 'right';
+    g.fillText(v.orbit === 'orbit' ? 'ORBIT' : v.orbit === 'inbound' ? 'JOIN' : 'MAN', S - 30, 30);
+    g.textBaseline = 'bottom';
+    g.textAlign = 'left';
+    g.fillText(`SLR ${((v.range ?? 0) / 1000).toFixed(2)}`, 90, S - 30);
+    g.textAlign = 'right';
+    const blink = Math.floor(f.tel.time * 3) % 2 === 0;
+    if (v.threat && blink) g.fillText('MISSILE', S - 30, S - 30);
+    else g.fillText(v.bears ? 'IN ARC' : 'NO ARC', S - 30, S - 30);
+    g.shadowBlur = 0;
+  };
+}
+
+/**
+ * The AC-130's flight deck, in body axes. Pilot left and co-pilot right under six windscreen
+ * panes, the eyebrow windows over them, side windows (the pilot's reaching low for the side
+ * sight) and the chin windows by the rudder pedals. A wide glareshield over a panel of six
+ * displays and the standby dials; yokes that move with the controls; a centre pedestal with the
+ * four power levers, condition levers and trim wheels; an overhead of engine, fuel and electrical
+ * panels with the four fire handles. Behind: the flight engineer's seat, the fire-control
+ * officer's station on the left with the sensor repeater and the orbit, and the crew rest on
+ * the right, closed by the bulkhead to the gun deck.
+ */
+export class GunshipDeck {
+  readonly group: THREE.Group;
+  private kit: Kit;
+  private yokes: { col: THREE.Group; wheel: THREE.Group }[] = [];
+  private levers: THREE.Group[] = [];
+  private pedals: THREE.Group[] = [];
+  private sp = 0;
+  private sr = 0;
+  private thr = 0;
+  private yaw = 0;
+
+  constructor(eye: THREE.Vector3) {
+    const kit = (this.kit = new Kit(4, { panel: 0x3a3f44, trim: 0x4b5157, wall: 0x6d7276, frame: 0x34383c, floor: 0x26292b, seat: 0x3e4134, cushion: 0x31342b, strap: 0x6c674b }, 0.1));
+    this.group = kit.group;
+    const M = kit.M, put = kit.put.bind(kit), strut = kit.strut.bind(kit);
+    const floor = -0.45, roof = 1.4, W = 1.82, zAft = -7.2, zFoot = -11.6;
+    const wsB = V(0, 0.5, -11.7), wsT = V(0, 1.25, -11.2), brT = V(0, roof, -10.75);
+
+    // ─── Shell: floor, roof, side walls with their windows, the aft bulkhead and its doorway ──
+    put(box(W * 2, 0.04, zAft - zFoot), M.floor, tr(0, floor - 0.02, (zAft + zFoot) / 2));
+    for (let z = -11.2; z < zAft; z += 0.5) put(box(W * 2 - 0.1, 0.006, 0.03), M.steel, tr(0, floor + 0.003, z));
+    put(box(W * 2, 0.04, zAft - brT.z), M.wall, tr(0, roof + 0.02, (zAft + brT.z) / 2));
+    for (const sx of [-1, 1]) {
+      const x = sx * W;
+      wallPieces(kit, [x, -11.15], [x, -9.62], floor, roof, M.wall, [0.03, 0.95, sx < 0 ? 0.1 : 0.42, 1.1]);
+      wallPieces(kit, [x, -9.62], [x, zAft], floor, roof, M.wall, [0.07, 0.43, 0.42, 1.1]);
+      // Ribs and stringers on the walls and ceiling.
+      for (const z of [-9.62, -8.4, -7.6]) {
+        put(box(0.06, roof - floor, 0.05), M.trim, tr(x - sx * 0.04, (roof + floor) / 2, z));
+        put(box(W * 2, 0.05, 0.05), M.trim, tr(0, roof - 0.03, z));
+      }
+      put(box(0.04, 0.04, zAft + 11.15), M.trim, tr(x - sx * 0.04, 1.25, (zAft - 11.15) / 2));
+      // Sun visor over each pilot's windscreen.
+      put(box(0.5, 0.012, 0.22), M.shield, tr(sx * 0.62, 1.2, -11.0, 0.35));
+    }
+    // Bulkhead either side of the doorway and over it; the gun deck dark beyond.
+    const dw = 0.36, dh = floor + 1.62;
+    for (const sx of [-1, 1]) put(box(W - dw, roof - floor, 0.05), M.wall, tr(sx * (W + dw) / 2, (roof + floor) / 2, zAft));
+    put(box(dw * 2, roof - dh, 0.05), M.wall, tr(0, (roof + dh) / 2, zAft));
+    put(box(1.4, roof - floor, 0.02), M.shield, tr(0, (roof + floor) / 2, zAft + 0.9));
+    for (const sx of [-1, 1]) put(box(0.02, roof - floor, 0.9), M.shield, tr(sx * 0.7, (roof + floor) / 2, zAft + 0.45));
+    put(box(0.8, 0.05, 0.06), M.frame, tr(0, floor + 1.64, zAft - 0.05));
+    for (const sx of [-1, 1]) put(box(0.05, 1.64, 0.06), M.frame, tr(sx * 0.38, floor + 0.82, zAft - 0.05));
+
+    // ─── Windscreen: six panes, posts, the eyebrow windows, the chin windows ─
+    const slope = wsT.clone().sub(wsB), sl = slope.length(), up = slope.clone().normalize();
+    const edges = [-W, -1.15, -0.55, 0, 0.55, 1.15, W];
+    for (let i = 0; i < 6; i++) {
+      const x0 = edges[i], x1 = edges[i + 1], c = V((x0 + x1) / 2, (wsB.y + wsT.y) / 2, (wsB.z + wsT.z) / 2);
+      kit.mesh(new THREE.PlaneGeometry(x1 - x0, sl), M.glass, basis(c, V(1, 0, 0), up), 11);
+    }
+    for (const x of edges) strut(V(x, wsB.y, wsB.z), V(x, wsT.y, wsT.z), x === 0 ? 0.035 : 0.025, M.frame);
+    strut(V(-W, wsT.y, wsT.z), V(W, wsT.y, wsT.z), 0.03, M.frame);
+    // Eyebrow band, its four little windows.
+    const bs = brT.clone().sub(wsT), bl = bs.length(), bu = bs.clone().normalize();
+    const bc = (x: number) => V(x, (wsT.y + brT.y) / 2, (wsT.z + brT.z) / 2);
+    for (const [x0, x1] of [[-W, -1.35], [-0.8, -0.9], [-0.3, 0.3], [0.8, 0.9], [1.35, W]] as const) {
+      const a = Math.min(x0, x1), b = Math.max(x0, x1);
+      put(box(b - a, bl, 0.03), M.wall, basis(bc((a + b) / 2), V(1, 0, 0), bu));
+    }
+    for (const sx of [-1, 1]) {
+      for (const [a, b] of [[0.3, 0.8], [0.9, 1.35]]) {
+        const xm = sx * (a + b) / 2;
+        kit.mesh(new THREE.PlaneGeometry(b - a, bl * 0.7), M.glass, basis(bc(xm), V(1, 0, 0), bu), 11);
+        put(box(b - a, bl * 0.15, 0.03), M.wall, basis(bc(xm).addScaledVector(bu, bl * 0.42), V(1, 0, 0), bu));
+        put(box(b - a, bl * 0.15, 0.03), M.wall, basis(bc(xm).addScaledVector(bu, -bl * 0.42), V(1, 0, 0), bu));
+      }
+    }
+    // The nose under the glareshield, its chin windows by the pedals.
+    wallPieces(kit, [-W, zFoot], [0, zFoot], floor, wsB.y, M.wall, [0.368, 0.808, -0.35, 0.1]);
+    wallPieces(kit, [0, zFoot], [W, zFoot], floor, wsB.y, M.wall, [0.192, 0.632, -0.35, 0.1]);
+    for (const sx of [-1, 1]) put(box(0.03, wsB.y - floor, 0.45), M.wall, tr(sx * W, (wsB.y + floor) / 2, -11.37));
+
+    // ─── Glareshield and the main panel ─────────────────────────────────────
+    put(box(W * 2 - 0.06, 0.06, 0.62), M.shield, tr(0, 0.47, -11.4));
+    put(cylX(0.022, 0.022, W * 2 - 0.1, 10), M.shield, tr(0, 0.45, -11.08));
+    const tilt = 0.12, PH = 0.66, PW = 3.2;
+    const PM = basis(V(0, 0.43, -11.08), V(1, 0, 0), V(0, Math.cos(tilt), -Math.sin(tilt)));
+    const on = (x: number, y: number, z = 0) => PM.clone().multiply(tr(x, y, z));
+    put(box(PW, PH, 0.05), M.panel, on(0, -PH / 2, -0.025));
+    // Displays: pilot's PFD and orbit, the engines in the middle, the map and the co-pilot's PFD; guns and defence below.
+    kit.screen(drawPFD, 0.24, 0.24, on(-0.82, -0.19), { keys: true });
+    kit.screen(orbitPage, 0.24, 0.24, on(-0.44, -0.19), { keys: true });
+    kit.screen(turbopropPage, 0.24, 0.24, on(0, -0.19), { keys: true });
+    kit.screen(mapPage, 0.24, 0.24, on(0.44, -0.19), { keys: true });
+    kit.screen(drawPFD, 0.24, 0.24, on(0.82, -0.19), { keys: true });
+    kit.screen(gunsPage, 0.2, 0.2, on(-0.68, -0.5), { keys: true });
+    kit.screen(defPage, 0.2, 0.2, on(0.68, -0.5), { keys: true });
+    kit.screen(textPage((f) => [['UHF 243.00', 'VHF 121.50'], [`IFF ${f.veh.orbit === 'orbit' ? 'M4 ON' : 'M3 4000'}`, `HDG ${String(Math.round(mod(f.tel.heading * D, 360))).padStart(3, '0')}`]], 2.2, AMBER), 0.22, 0.1, on(0, -0.44), { bezel: 0.014 });
+    kit.face('annun', 0.5, 0.05, on(0, -0.035, 0.002));
+    kit.face('autopilot', 0.22, 0.11, on(0, -0.58, 0.002));
+    for (const sx of [-1, 1]) {
+      kit.dial('asi', 0.042, on(sx * 1.2, -0.12));
+      kit.dial('att', 0.05, on(sx * 1.2, -0.27));
+      kit.dial('alt', 0.042, on(sx * 1.2, -0.42));
+      kit.dial(sx < 0 ? 'vsi' : 'hdg', 0.038, on(sx * 1.42, -0.2));
+      kit.dial(sx < 0 ? 'turn' : 'fuel', 0.038, on(sx * 1.42, -0.37));
+      kit.dial('tq', 0.036, on(sx * 0.3, -0.5));
+    }
+    // Panel screws, and the master caution and warning lamps on the glareshield lip for each pilot.
+    for (let i = 0; i <= 12; i++) for (const y of [-0.012, -PH + 0.012]) put(cylZ(0.005, 0.005, 0.004, 8), M.metal, on(-PW / 2 + 0.03 + (i * (PW - 0.06)) / 12, y, 0.002));
+    for (const sx of [-1, 1]) {
+      kit.lamp(0.07, 0.03, tr(sx * 0.95, 0.44, -11.06), 0xffa600, (f) => !!f.tel.warnings || f.tel.fuelFraction < 0.15);
+      kit.lamp(0.07, 0.03, tr(sx * 0.85, 0.44, -11.06), 0xff2a14, (f) => (f.engine === 'failed' || f.tel.health < 0.35 || !!f.veh.threat) && Math.floor(f.tel.time * 2.5) % 2 === 0);
+      kit.lamp(0.05, 0.03, tr(sx * 0.32, 0.44, -11.06), 0x40ff70, (f) => f.veh.orbit === 'orbit');
+      kit.lamp(0.05, 0.03, tr(sx * 0.22, 0.44, -11.06), 0x40d8ff, (f) => !!f.veh.bears);
+    }
+    // Gear handle on the co-pilot's side of the panel, its three greens and the red in-transit light.
+    put(box(0.08, 0.12, 0.02), M.knob, on(1.05, -0.56, 0.01));
+    put(cylX(0.03, 0.03, 0.03, 16), M.cream, on(1.05, -0.53, 0.06));
+    put(box(0.014, 0.014, 0.05), M.metal, on(1.05, -0.56, 0.035));
+    const down = (f: InteriorFeed) => (f.veh.gearPos ?? 0) > 0.98;
+    for (let i = 0; i < 3; i++) kit.lamp(0.016, 0.016, on(1.13, -0.51 - i * 0.025, 0.008), 0x40ff60, down);
+    kit.lamp(0.02, 0.016, on(1.13, -0.6, 0.008), 0xff2a14, (f) => { const p = f.veh.gearPos ?? 0; return p > 0.02 && p < 0.98; });
+
+    // ─── The pilot's side-firing sight at the left window ───────────────────
+    const elC = -15 / D, dist = 0.75;
+    const hc = V(eye.x - Math.cos(elC) * dist, eye.y + Math.sin(elC) * dist, eye.z);
+    const n = V(Math.cos(elC), -Math.sin(elC), 0);
+    const right = V(0, 0, -1), hup = n.clone().cross(right);
+    const hs = 0.34;
+    put(box(0.16, 0.06, 0.2), M.shield, basis(hc.clone().addScaledVector(hup, -hs / 2 - 0.05).addScaledVector(n, -0.04), right, hup));
+    for (const s of [-1, 1]) strut(hc.clone().addScaledVector(hup, -hs / 2 - 0.03).addScaledVector(right, s * 0.07), hc.clone().addScaledVector(hup, -hs / 2 + 0.06).addScaledVector(right, s * 0.07).addScaledVector(n, 0.02), 0.005, M.metal, kit.group, 6);
+    strut(hc.clone().addScaledVector(hup, -hs / 2 - 0.06).addScaledVector(n, -0.06), V(-W + 0.03, hc.y - hs / 2 - 0.14, hc.z), 0.012, M.frame);
+    kit.mesh(new THREE.PlaneGeometry(0.22, 0.2), M.glass, basis(hc.clone().addScaledVector(hup, -0.04), right, hup), 11);
+    kit.hud(sidePage(elC, (dist * 512) / hs), hs, basis(hc, right, hup));
+
+    // ─── Centre pedestal: power levers, condition levers, trim wheels, radios ─
+    const pz0 = -11.05, pz1 = -9.7, pTop = 0.22, pAft = 0.05;
+    put(box(0.56, pTop - floor, 0.6), M.panel, tr(0, (pTop + floor) / 2, pz0 + 0.3));
+    put(box(0.56, pAft - floor, pz1 - pz0 - 0.6), M.panel, tr(0, (pAft + floor) / 2, (pz0 + 0.6 + pz1) / 2));
+    put(box(0.5, 0.02, 0.5), M.knob, tr(0, pTop + 0.01, pz0 + 0.3));
+    for (let i = 0; i < 4; i++) {
+      // Power levers: each in its slot, a big grey knob; the throttle moves them all.
+      const x = -0.15 + i * 0.1;
+      put(box(0.03, 0.012, 0.36), M.shield, tr(x, pTop + 0.022, pz0 + 0.3));
+      const lev = new THREE.Group();
+      lev.position.set(x, pTop + 0.02, pz0 + 0.33);
+      kit.group.add(lev);
+      this.levers.push(lev);
+      put(box(0.018, 0.2, 0.024), M.metal, tr(0, 0.1, 0), lev);
+      put(box(0.06, 0.05, 0.05), M.key, tr(0, 0.21, -0.01), lev);
+      // Condition levers behind, red knobs; fire handles in a row on the pedestal's front.
+      put(box(0.016, 0.1, 0.016), M.metal, tr(x + 0.03, pTop + 0.06, pz0 + 0.55, 0.3));
+      put(box(0.035, 0.03, 0.03), M.red, tr(x + 0.03, pTop + 0.11, pz0 + 0.535));
+    }
+    for (const sx of [-1, 1]) {
+      // Pitch trim wheels down each side of the pedestal.
+      put(cylX(0.11, 0.11, 0.03, 24), M.knob, tr(sx * 0.3, pTop - 0.06, pz0 + 0.35));
+      for (let k = 0; k < 12; k++) put(box(0.034, 0.01, 0.014), M.key, tr(sx * 0.3, pTop - 0.06 + Math.cos(k * 0.52) * 0.11, pz0 + 0.35 + Math.sin(k * 0.52) * 0.11));
+    }
+    // Flap lever and its quadrant, right of the power levers.
+    put(box(0.025, 0.012, 0.22), M.shield, tr(0.22, pTop + 0.022, pz0 + 0.3));
+    put(box(0.014, 0.1, 0.014), M.metal, tr(0.22, pTop + 0.07, pz0 + 0.38));
+    put(box(0.05, 0.022, 0.04), M.cream, tr(0.22, pTop + 0.12, pz0 + 0.38));
+    kit.consoleFaces(['radio', 'xpdr', 'autopilot', 'radio'], 0, pAft + 0.0005, 0.42, pz0 + 0.62, pz1);
+
+    // ─── Overhead: engine, fuel and electrical panels; the fire handles ─────
+    const OH = (x: number, z: number, y = roof - 0.04) => basis(V(x, y, z), V(1, 0, 0), V(0, 0, 1));
+    put(box(1.5, 0.08, 1.6), M.panel, tr(0, roof - 0.04, -10.15));
+    const ohFaces: [FaceKind, number, number][] = [['engine', -0.48, -10.75], ['engine', 0.0, -10.75], ['breakers', 0.48, -10.75], ['lights', -0.48, -10.3], ['placard', 0, -10.3], ['radio', 0.48, -10.3], ['breakers', -0.48, -9.75], ['xpdr', 0.0, -9.75], ['breakers', 0.48, -9.75]];
+    for (const [k, x, z] of ohFaces) {
+      const [, , pw, ph] = FACES[k];
+      const w = 0.42, h = (w * ph) / pw;
+      kit.face(k, w, Math.min(h, 0.42), OH(x, z, roof - 0.081));
+    }
+    for (let i = 0; i < 4; i++) {
+      // Engine fire T-handles, lit when an engine is out.
+      const x = -0.3 + i * 0.2;
+      put(box(0.1, 0.03, 0.035), M.red, tr(x, roof - 0.11, -11.0));
+      put(box(0.015, 0.03, 0.015), M.metal, tr(x, roof - 0.09, -11.0));
+      kit.lamp(0.06, 0.012, tr(x, roof - 0.13, -11.0), 0xff2a14, (f) => f.engine === 'failed' || f.tel.health < 0.25);
+    }
+    // Standby compass on the windscreen centre post.
+    put(box(0.08, 0.06, 0.07), M.knob, tr(0, 1.17, -11.2));
+    put(cylX(0.025, 0.025, 0.04, 14), M.cream, tr(0, 1.17, -11.16));
+
+    // ─── Yokes and rudder pedals ────────────────────────────────────────────
+    for (const sx of [-1, 1]) {
+      const x = sx * 0.62;
+      const col = new THREE.Group();
+      col.position.set(x, floor + 0.05, -11.0);
+      kit.group.add(col);
+      put(box(0.09, 0.1, 0.12), M.knob, tr(0, 0, 0), col);
+      put(box(0.06, 0.56, 0.06), M.knob, tr(0, 0.3, 0.02, -0.12), col);
+      const wheel = new THREE.Group();
+      wheel.position.set(0, 0.6, 0.08);
+      col.add(wheel);
+      put(cylZ(0.035, 0.035, 0.05, 12), M.knob, tr(0, 0, 0), wheel);
+      // The ram's-horn wheel: a bar with grips rising at each end, buttons under the thumbs.
+      put(box(0.34, 0.035, 0.035), M.knob, tr(0, -0.02, 0.02), wheel);
+      for (const s of [-1, 1]) {
+        put(box(0.045, 0.14, 0.045), M.rubber, tr(s * 0.17, 0.04, 0.02, 0, 0, -s * 0.2), wheel);
+        put(cylY(0.008, 0.008, 0.01, 8), M.red, tr(s * 0.16, 0.115, 0.02), wheel);
+        put(box(0.014, 0.01, 0.014), M.key, tr(s * 0.13, 0.0, 0.045), wheel);
+      }
+      put(box(0.08, 0.05, 0.012), M.cream, tr(0, 0.025, 0.045), wheel);
+      this.yokes.push({ col, wheel });
+      for (const s of [-1, 1]) {
+        const p = new THREE.Group();
+        const z0 = -11.42;
+        p.position.set(x + s * 0.16, floor + 0.14, z0);
+        p.userData = { z0, side: s };
+        kit.group.add(p);
+        this.pedals.push(p);
+        put(box(0.1, 0.19, 0.022), M.knob, tr(0, 0, 0, -0.5), p);
+        put(box(0.02, 0.02, 0.2), M.metal, tr(0, -0.08, 0.1), p);
+      }
+    }
+
+    // ─── Pilot and co-pilot seats ───────────────────────────────────────────
+    const seat = (x: number, z: number, yaw: number, sy: number) => {
+      const S = (lx: number, ly: number, lz: number, rx = 0) => {
+        const c = Math.cos(yaw), s = Math.sin(yaw);
+        return tr(x + lx * c + lz * s, ly, z - lx * s + lz * c, rx, yaw, 0);
+      };
+      put(box(0.32, sy - floor - 0.05, 0.32), M.steel, S(0, (sy + floor) / 2 - 0.03, 0));
+      put(box(0.52, 0.09, 0.5), M.seat, S(0, sy, 0));
+      put(box(0.47, 0.06, 0.46), M.cushion, S(0, sy + 0.07, -0.01));
+      put(box(0.52, 0.78, 0.09), M.seat, S(0, sy + 0.44, 0.27, 0.12));
+      put(box(0.46, 0.66, 0.05), M.cushion, S(0, sy + 0.44, 0.215, 0.12));
+      put(box(0.3, 0.2, 0.1), M.seat, S(0, sy + 0.92, 0.33, 0.12));
+      for (const s of [-1, 1]) {
+        put(box(0.06, 0.05, 0.36), M.seat, S(s * 0.29, sy + 0.25, 0.02));
+        put(box(0.04, 0.2, 0.04), M.steel, S(s * 0.29, sy + 0.13, 0.17));
+        put(box(0.05, 0.6, 0.012), M.strap, S(s * 0.1, sy + 0.45, 0.17, 0.12));
+        put(box(0.05, 0.012, 0.3), M.strap, S(s * 0.14, sy + 0.11, -0.05));
+      }
+      put(cylY(0.04, 0.04, 0.012, 16), M.metal, S(0, sy + 0.12, -0.12));
+      // Seat rails on the floor.
+      for (const s of [-1, 1]) put(box(0.03, 0.03, 0.7), M.steel, S(s * 0.14, floor + 0.015, 0));
+    };
+    seat(-0.62, -10.12, 0, -0.03);
+    seat(0.62, -10.12, 0, -0.03);
+    // Flight engineer's seat, raised, behind and between them.
+    seat(0.05, -9.25, 0, 0.1);
+
+    // ─── Fire-control officer's station on the left, aft ───────────────────
+    const fx = -W + 0.32, fz = -8.6;
+    put(box(0.6, 0.04, 1.2), M.panel, tr(fx, 0.25, fz));
+    put(box(0.5, 0.7, 0.05), M.panel, tr(fx, -0.1, fz + 0.58));
+    put(box(0.5, 0.7, 0.05), M.panel, tr(fx, -0.1, fz - 0.58));
+    // On the left wall, facing into the deck and tilted back by `t`.
+    const wallM = (x: number, y: number, z: number, t = 0) => basis(V(x, y, z), V(0, 0, -1), V(Math.sin(t), Math.cos(t), 0));
+    kit.screen(sensorRepeat, 0.32, 0.32, wallM(-W + 0.06, 0.66, fz - 0.22, 0.1), { keys: true });
+    kit.screen(orbitPage, 0.26, 0.26, wallM(-W + 0.06, 0.62, fz + 0.32, 0.1), { keys: true });
+    kit.screen(gunsPage, 0.2, 0.2, wallM(-W + 0.06, 1.04, fz + 0.32, 0.1));
+    kit.consoleFaces(['keys', 'sincgars'], fx + 0.05, 0.272, 0.3, fz - 0.55, fz + 0.55);
+    // A track-ball and a hand controller on the desk, the officer's stool.
+    put(cylY(0.03, 0.035, 0.02, 14), M.knob, tr(fx + 0.15, 0.28, fz + 0.2));
+    put(new THREE.SphereGeometry(0.025, 12, 8), M.key, tr(fx + 0.15, 0.3, fz + 0.2));
+    put(box(0.07, 0.04, 0.1), M.knob, tr(fx + 0.12, 0.29, fz - 0.3));
+    put(box(0.04, 0.1, 0.04), M.rubber, tr(fx + 0.12, 0.35, fz - 0.31, -0.15));
+    seat(-0.75, fz, Math.PI / 2, -0.05);
+
+    // ─── Crew rest, oxygen and the safety kit on the right, aft ─────────────
+    put(box(0.6, 0.3, 1.4), M.seat, tr(W - 0.32, floor + 0.15, -8.2));
+    put(box(0.56, 0.1, 1.36), M.cushion, tr(W - 0.32, floor + 0.35, -8.2));
+    // Oxygen bottles strapped to the wall over the bunk.
+    for (let i = 0; i < 3; i++) {
+      put(cylY(0.09, 0.09, 0.62, 14), M.olive, tr(W - 0.15, 0.75, -7.6 - i * 0.22));
+      put(box(0.2, 0.03, 0.2), M.strap, tr(W - 0.15, 0.85, -7.6 - i * 0.22));
+    }
+    put(cylY(0.07, 0.07, 0.45, 14), M.red, tr(W - 0.12, 0.1, -9.3));
+    put(box(0.08, 0.06, 0.06), M.knob, tr(W - 0.12, 0.36, -9.3));
+    // Headsets and oxygen masks on hooks by each seat; checklists on the side walls.
+    for (const sx of [-1, 1]) {
+      put(new THREE.TorusGeometry(0.075, 0.012, 6, 18, Math.PI), M.knob, tr(sx * (W - 0.05), 1.0, -9.8, 0, Math.PI / 2, 0));
+      for (const s of [-1, 1]) put(cylX(0.035, 0.035, 0.03, 12), M.knob, tr(sx * (W - 0.05), 0.92, -9.8 + s * 0.075));
+      put(box(0.02, 0.09, 0.07), M.olive, tr(sx * (W - 0.03), 0.8, -9.7));
+      put(box(0.01, 0.22, 0.16), M.cream, tr(sx * (W - 0.03), 0.3, -10.75));
+      // Grab handles along the ceiling.
+      strut(V(sx * 0.9, roof - 0.08, -9.2), V(sx * 0.9, roof - 0.08, -8.6), 0.012, M.metal);
+    }
+    // Dome lights and a red night light.
+    kit.glow(cylY(0.07, 0.07, 0.01, 16), 0xfff2d8, tr(0, roof - 0.005, -8.6), 1.2);
+    kit.glow(cylY(0.05, 0.05, 0.01, 12), 0xff3020, tr(-0.9, roof - 0.005, -9.8), 0.9);
+    kit.glow(cylY(0.05, 0.05, 0.01, 12), 0xff3020, tr(0.9, roof - 0.005, -9.8), 0.9);
+
+    kit.finish();
+  }
+
+  /** Move the yokes, pedals and power levers with the controls, and refresh the displays. */
+  update(f: CockpitFrame): void {
+    const v = f.veh ?? {}, k = Math.min(1, f.dt * 10);
+    this.sp += (clamp(f.stickPitch * 0.5, -0.2, 0.2) - this.sp) * k;
+    this.sr += (clamp(f.stickRoll * 0.9, -0.9, 0.9) - this.sr) * k;
+    for (const y of this.yokes) {
+      y.col.rotation.x = -this.sp;
+      y.wheel.rotation.z = this.sr;
+    }
+    this.thr += ((v.throttle ?? 0) - this.thr) * Math.min(1, f.dt * 6);
+    for (const l of this.levers) l.rotation.x = 0.5 - this.thr * 1.0;
+    this.yaw += (clamp(v.yaw ?? 0, -1, 1) - this.yaw) * k;
+    for (const p of this.pedals) p.position.z = p.userData.z0 - p.userData.side * this.yaw * 0.06;
+    this.kit.update(f);
+  }
+
+  dispose(): void {
+    this.kit.dispose();
+  }
+}
+
 /** The builder and pages, for interiors kept in their own modules (the B-52's flight deck). */
 export { Kit as InteriorKit, tr, pose, basis, box, cylX, cylY, cylZ, V, frame, bar, textPage, mapPage, jetSystems, rwrPage, GREEN, AMBER, CYAN, WHITE, RED, DIM, FONT };

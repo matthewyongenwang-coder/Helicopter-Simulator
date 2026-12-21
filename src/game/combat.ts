@@ -1,5 +1,5 @@
 import { ColliderKind } from '../world/structures';
-import { COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, type ArtilleryRound, type BombKind, type BombSpec, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
+import { BATTERY_ARC, CHAFF, COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, type ArtilleryRound, type BombKind, type BombSpec, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
@@ -187,6 +187,8 @@ export interface Bullet {
   pen?: number;
   /** A tank shell (bigger tracer and impact), or a bomb (bursts on whatever it meets). */
   shell?: boolean;
+  /** A gunship's explosive round: the size of its burst (overrides the size from its splash). */
+  blast?: number;
   bomb?: boolean;
   /** A bomb of this aircraft's: where it will come down, and the combat time it gets there. */
   fall?: BombFall;
@@ -344,6 +346,12 @@ export type CombatEvent =
   | { type: 'compoundRespawned'; compound: CompoundState }
   | { type: 'missileLaunch'; enemy: boolean; x: number; y: number; z: number; remote?: boolean; at?: number }
   | { type: 'flare'; x: number; y: number; z: number; remote?: boolean }
+  /** A gunship's battery fired: which gun (its index), from where and along which line. */
+  | { type: 'batteryFire'; gun: number; size: number; x: number; y: number; z: number; dx: number; dy: number; dz: number }
+  /** A bundle of chaff bursting into a cloud. */
+  | { type: 'chaff'; x: number; y: number; z: number }
+  /** A gunship's area lock taken (on), let go, or tried with nothing under the sight (none). */
+  | { type: 'areaLock'; on: boolean; none?: boolean; x: number; y: number; z: number }
   | { type: 'playerHit'; amount: number; fromX: number; fromZ: number; missile: boolean }
   | { type: 'nearMiss' }
   | { type: 'hitConfirm'; kill: boolean }
@@ -394,6 +402,8 @@ export class Combat {
   readonly bullets: Bullet[] = [];
   readonly missiles: Missile[] = [];
   readonly flares: Flare[] = [];
+  /** Chaff clouds in the air (radar decoys; they drift and fall slowly). */
+  readonly chaff: Flare[] = [];
   events: CombatEvent[] = [];
   readonly aim: AimState = { x: 0, y: 0, z: 0, dist: 0, part: null, compound: null };
   readonly lock: LockState = { pilot: null, part: null, compound: null, progress: 0, locked: false };
@@ -414,6 +424,13 @@ export class Combat {
   /** Recent impacts (combat time), for the fire map. */
   readonly artySplashes: { x: number; z: number; t: number; heavy: boolean }[] = [];
   flaresLeft = 0;
+  chaffLeft = 0;
+  /** A gunship's battery: rounds left in each gun, the gun selected, and whether it bears on the sight line. */
+  batteryAmmo: number[] = [];
+  gunSel = 0;
+  readonly battery = { bears: false, tof: 0, range: 0, rounds: 0 };
+  /** Countermeasure salvos fired by the missile-warning system (for the HUD). */
+  autoSalvos = 0;
   /** Main gun: rounds left of each shell type, the one loaded, and seconds until it is ready. */
   shellsLeft: number[] = [];
   shell = 0;
@@ -495,6 +512,10 @@ export class Combat {
   /** This frame's barrel, for launchers on a turret. */
   private barrel: CombatInput['barrel'] = null;
   private flareAcc = 0;
+  private chaffAcc = 0;
+  private batAcc: number[] = [];
+  /** Missiles chasing the aircraft that the warning system has already answered. */
+  private autoSeen = 0;
   private missileAcc = 0;
   private shellAcc = 0;
   private sample = newSample();
@@ -527,6 +548,14 @@ export class Combat {
     this.artyMasked = false;
     this.artySplashes.length = 0;
     this.flaresLeft = this.loadout.flares;
+    this.chaffLeft = this.loadout.chaff ?? 0;
+    this.batteryAmmo = this.loadout.battery?.map((g) => g.ammo) ?? [];
+    this.batAcc = this.batteryAmmo.map(() => 0);
+    this.gunSel = 0;
+    this.battery.bears = false;
+    this.autoSeen = 0;
+    this.autoSalvos = 0;
+    this.chaff.length = 0;
     this.bullets.length = 0;
     this.missiles.length = 0;
     this.flares.length = 0;
@@ -558,7 +587,8 @@ export class Combat {
     const L = this.loadout;
     return this.gunAmmo >= (L.gun?.ammo ?? 0) && this.missilesLeft >= (L.missile?.rails.length ?? 0) && this.flaresLeft >= L.flares &&
       (L.bombs ?? []).every((b, i) => this.bombStock[i] >= b.count) && (L.cannon?.shells ?? []).every((q, i) => this.shellsLeft[i] >= q.ammo) &&
-      this.rocketsLeft >= (L.artillery?.rocket.count ?? 0) && this.heavyLeft >= (L.artillery?.heavy.count ?? 0);
+      this.rocketsLeft >= (L.artillery?.rocket.count ?? 0) && this.heavyLeft >= (L.artillery?.heavy.count ?? 0) &&
+      this.chaffLeft >= (L.chaff ?? 0) && (L.battery ?? []).every((g, i) => this.batteryAmmo[i] >= g.ammo);
   }
 
   /**
@@ -579,6 +609,21 @@ export class Combat {
       this.flareAcc -= n;
       this.flaresLeft = Math.min(L.flares, this.flaresLeft + n);
     }
+    const ch = L.chaff ?? 0;
+    if (this.chaffLeft < ch) {
+      this.chaffAcc += (ch / flareTime) * dt;
+      const n = Math.floor(this.chaffAcc);
+      this.chaffAcc -= n;
+      this.chaffLeft = Math.min(ch, this.chaffLeft + n);
+    }
+    // The gunship's guns fill together, each at its own rate (the howitzer's shells a few at a time).
+    L.battery?.forEach((g, i) => {
+      if (this.batteryAmmo[i] >= g.ammo) return;
+      this.batAcc[i] += (g.ammo / gunTime) * dt;
+      const n = Math.floor(this.batAcc[i]);
+      this.batAcc[i] -= n;
+      this.batteryAmmo[i] = Math.min(g.ammo, this.batteryAmmo[i] + n);
+    });
     // Shells and bombs come aboard one at a time, like missiles.
     const shells = L.cannon?.shells ?? [];
     const short = shells.findIndex((q, i) => this.shellsLeft[i] < q.ammo);
@@ -1183,20 +1228,23 @@ export class Combat {
       } else if (this.missileTimer <= 0) this.fireMissile(p);
     }
 
+    if (L.battery) this.updateBattery(dt, p, input);
+
     this.flareCool -= dt;
     if (input.flares && p.alive) {
       if (this.flaresLeft <= 0) this.events.push({ type: 'empty', weapon: 'flares' });
-      else if (this.flareCool <= 0) {
-        const n = Math.min(L.salvo, this.flaresLeft);
-        this.flaresLeft -= n;
-        this.flareQueue += n;
-        this.flareCool = 0.8;
-        // The first pair goes now, and every missile chasing the aircraft weighs it up.
-        this.releaseFlares(p);
-        const decoy = this.flares[this.flares.length - 1];
-        for (const m of this.missiles) {
-          if (m.enemy && m.target.kind === 'player' && decoy) this.tryDecoy(m, decoy, ENEMY.sam.decoy * this.perk.flareChance, p.x, p.y, p.z, p.vx, p.vy, p.vz);
-        }
+      else if (this.flareCool <= 0) this.salvo(p);
+    }
+    // A missile-warning system answers every new missile with a salvo of its own.
+    if (L.autoDispense && p.alive) {
+      let n = 0;
+      for (const m of this.missiles) if (chasesPlayer(m)) n++;
+      n += this.extraIncoming;
+      if (n < this.autoSeen) this.autoSeen = n;
+      if (n > this.autoSeen && this.flareCool <= 0 && this.flaresLeft > 0) {
+        this.autoSeen = n;
+        this.autoSalvos++;
+        this.salvo(p);
       }
     }
     if (this.flareQueue > 0) {
@@ -1410,6 +1458,99 @@ export class Combat {
     this.events.push({ type: 'cannonFire', x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz });
   }
 
+  // ---- Gunship battery ----------------------------------------------------------------
+
+  /** Step to the next gun of the battery (one with rounds left, if any has). */
+  selectGun(i?: number): void {
+    const B = this.loadout.battery;
+    if (!B) return;
+    if (i !== undefined) {
+      this.gunSel = Math.max(0, Math.min(B.length - 1, i));
+      return;
+    }
+    for (let k = 1; k <= B.length; k++) {
+      const j = (this.gunSel + k) % B.length;
+      if (this.batteryAmmo[j] > 0 || k === B.length) {
+        this.gunSel = j;
+        return;
+      }
+    }
+  }
+
+  /**
+   * The fire-control solution for a battery gun on the aim point: the direction (world, unit)
+   * that puts a round there, allowing for the aircraft's own velocity, which the round keeps,
+   * and the drop over its flight. Returns the time of flight, or 0 with no aim point.
+   */
+  private solve(p: PlayerState, gi: number, out: number[]): number {
+    const g = this.loadout.battery![gi], a = this.aim;
+    if (a.dist <= 0) return 0;
+    const o = this.rotate(p, g.muzzle[0], g.muzzle[1], g.muzzle[2], this.v);
+    const ox = p.x + o[0], oy = p.y + o[1], oz = p.z + o[2];
+    let t = Math.hypot(a.x - ox, a.y - oy, a.z - oz) / g.speed;
+    let wx = 0, wy = 0, wz = 0;
+    for (let k = 0; k < 5; k++) {
+      wx = a.x - ox - p.vx * t;
+      wy = a.y - oy - p.vy * t + 0.5 * G * t * t;
+      wz = a.z - oz - p.vz * t;
+      t = Math.hypot(wx, wy, wz) / g.speed;
+    }
+    const l = Math.hypot(wx, wy, wz) || 1;
+    out[0] = ox; out[1] = oy; out[2] = oz;
+    out[3] = wx / l; out[4] = wy / l; out[5] = wz / l;
+    return t;
+  }
+
+  private readonly sol = [0, 0, 0, 0, 0, 0];
+
+  /** The battery: switch guns, keep the solution on the sight line, and fire the selected gun. */
+  private updateBattery(dt: number, p: PlayerState, input: CombatInput): void {
+    const B = this.loadout.battery!;
+    if (input.switchAmmo) this.selectGun();
+    const g = B[this.gunSel], S = this.battery, sol = this.sol;
+    const tof = this.solve(p, this.gunSel, sol);
+    S.tof = tof;
+    S.range = this.aim.dist;
+    S.rounds = this.batteryAmmo[this.gunSel];
+    // Bears: out of the left side, below the arc's top.
+    const b = this.rotate(p, sol[3], sol[4], sol[5], this.u, true);
+    S.bears = tof > 0 && -b[0] >= BATTERY_ARC.side && b[1] <= BATTERY_ARC.up;
+    if (input.gun && p.alive) {
+      if (this.batteryAmmo[this.gunSel] <= 0) {
+        if (this.gunTimer <= 0) this.events.push({ type: 'empty', weapon: 'gun' });
+        this.gunTimer = 0.6;
+      }
+      this.gunTimer -= dt;
+      while (this.gunTimer <= 0 && this.batteryAmmo[this.gunSel] > 0 && S.bears) {
+        this.fireBattery(p, g, sol);
+        this.gunTimer += 1 / g.rate;
+      }
+      if (!S.bears) this.gunTimer = Math.max(this.gunTimer, 0);
+    } else {
+      this.gunTimer = Math.max(0, this.gunTimer - dt);
+    }
+  }
+
+  private fireBattery(p: PlayerState, g: NonNullable<Loadout['battery']>[number], sol: number[]): void {
+    const s = g.spread;
+    const gx = sol[3] + this.gauss() * s, gy = sol[4] + this.gauss() * s, gz = sol[5] + this.gauss() * s;
+    const gl = Math.hypot(gx, gy, gz);
+    const left = --this.batteryAmmo[this.gunSel];
+    const shell = g.blast > 0;
+    this.bullets.push({
+      x: sol[0], y: sol[1], z: sol[2],
+      vx: (gx / gl) * g.speed + p.vx, vy: (gy / gl) * g.speed + p.vy, vz: (gz / gl) * g.speed + p.vz,
+      life: g.speed < 600 ? 16 : 9, owner: Owner.Player, damage: g.damage, splash: g.splash, pen: g.pen,
+      shell: shell || undefined, blast: shell ? g.blast : undefined,
+      tracer: left % g.tracerEvery === 0, nearMissed: true,
+    });
+    if (this.recordShots) {
+      const q = this.bullets[this.bullets.length - 1];
+      this.firedRounds.push(q.x, q.y, q.z, q.vx, q.vy, q.vz, this.time, shell ? 2 : q.tracer ? 1 : 0);
+    }
+    this.events.push({ type: 'batteryFire', gun: this.gunSel, size: g.blast || 0.2, x: sol[0], y: sol[1], z: sol[2], dx: sol[3], dy: sol[4], dz: sol[5] });
+  }
+
   /**
    * Step the selector to the next bomb type. By hand it goes to the next type whatever is
    * left of it; when a type runs out, to the next one that still has bombs.
@@ -1515,7 +1656,7 @@ export class Combat {
   private burst(b: Bullet, x: number, y: number, z: number, mark = this.events.length): void {
     // Another pilot's bomb: what it does comes from their game, with its blast.
     if (b.remote && b.bomb) return;
-    const size = b.size ?? (b.bomb ? 3 : Math.min(1.4, 0.35 + b.splash * 0.09));
+    const size = b.size ?? (b.bomb ? 3 : b.blast ?? Math.min(1.4, 0.35 + b.splash * 0.09));
     this.events.push({ type: 'explosion', x, y, z, size });
     if (b.remote) return;
     if (b.bomb && b.owner === Owner.Player && !b.bomblet) {
@@ -1687,19 +1828,66 @@ export class Combat {
     }
   }
 
+  /**
+   * One press of the dispenser: a salvo of flares (and chaff, where carried) queued out of the
+   * pods. The first flares go now, and every missile chasing the aircraft weighs them up; chaff
+   * gives each a second chance to lose the lock.
+   */
+  private salvo(p: PlayerState): void {
+    const L = this.loadout;
+    const n = Math.min(L.salvo, this.flaresLeft);
+    this.flaresLeft -= n;
+    this.flareQueue += n;
+    this.flareCool = 0.8;
+    this.releaseFlares(p);
+    const decoy = this.flares[this.flares.length - 1];
+    const cloud = this.releaseChaff(p);
+    for (const m of this.missiles) {
+      if (!(m.enemy && m.target.kind === 'player')) continue;
+      if (decoy && this.tryDecoy(m, decoy, ENEMY.sam.decoy * this.perk.flareChance, p.x, p.y, p.z, p.vx, p.vy, p.vz)) continue;
+      if (cloud) this.tryDecoy(m, cloud, CHAFF.decoy, p.x, p.y, p.z, p.vx, p.vy, p.vz);
+    }
+  }
+
+  /** Chaff with a salvo: bundles burst into clouds round the tail. The last one, as a decoy, or null. */
+  private releaseChaff(p: PlayerState): Flare | null {
+    const L = this.loadout;
+    const n = Math.min(L.chaffSalvo ?? 0, this.chaffLeft);
+    if (n <= 0) return null;
+    this.chaffLeft -= n;
+    let last: Flare | null = null;
+    for (let k = 0; k < n; k++) {
+      const side = k % 2 ? 1 : -1;
+      const o = this.rotate(p, side * (1.5 + this.rand()), -1 + this.rand(), 6 + this.rand() * 8, this.v);
+      const v = this.rotate(p, side * (4 + this.rand() * 10), -2 + this.rand() * 6, 6 + this.rand() * 14, this.u);
+      const f: Flare = { x: p.x + o[0], y: p.y + o[1], z: p.z + o[2], vx: p.vx * 0.3 + v[0], vy: v[1], vz: p.vz * 0.3 + v[2], age: -k * 0.04, life: CHAFF.life + this.rand() * 3 };
+      this.chaff.push(f);
+      last = f;
+      if (k % 4 === 0) this.events.push({ type: 'chaff', x: f.x, y: f.y, z: f.z });
+    }
+    return last;
+  }
+
   private releaseFlares(p: PlayerState): void {
     const L = this.loadout;
-    for (let k = 0; k < 2 && this.flareQueue > 0; k++) {
+    const burst = L.flareBurst ?? 2;
+    // A big cascade goes out up and away in a fan (the "angel wings"); the usual pair goes out and down.
+    const angel = burst > 2;
+    for (let k = 0; k < burst && this.flareQueue > 0; k++) {
       const d = L.dispensers[this.dispenser++ % L.dispensers.length];
       const side = Math.sign(d[0]) || 1;
       const o = this.rotate(p, d[0], d[1], d[2], this.v);
-      const v = this.rotate(p, side * (12 + this.rand() * 8), -5 - this.rand() * 6, 5 + this.rand() * 6, this.u);
+      const r = this.rand();
+      const v = angel
+        ? this.rotate(p, side * (9 + r * 16), 3 + (1 - r) * 15 + this.rand() * 4, 2 + this.rand() * 9, this.u)
+        : this.rotate(p, side * (12 + this.rand() * 8), -5 - this.rand() * 6, 5 + this.rand() * 6, this.u);
       const x = p.x + o[0], y = p.y + o[1], z = p.z + o[2];
-      this.flares.push({ x, y, z, vx: p.vx + v[0], vy: p.vy + v[1], vz: p.vz + v[2], age: 0, life: 3.6 + this.rand() * 1.2 });
+      this.flares.push({ x, y, z, vx: p.vx + v[0], vy: p.vy + v[1], vz: p.vz + v[2], age: 0, life: (angel ? 4.6 : 3.6) + this.rand() * 1.4 });
       this.flareQueue--;
-      this.events.push({ type: 'flare', x, y, z });
+      // One pop per pair is plenty for the sound and the flash.
+      if (k % 2 === 0) this.events.push({ type: 'flare', x, y, z });
     }
-    this.flareTimer = 0.14;
+    this.flareTimer = L.flareTick ?? 0.14;
   }
 
   private updateFlares(dt: number): void {
@@ -1719,6 +1907,22 @@ export class Combat {
       f[n++] = q;
     }
     f.length = n;
+    // Chaff hangs in the air: it slows almost at once and settles, spreading as it goes.
+    const c = this.chaff, kc = Math.exp(-2.2 * dt);
+    let m = 0;
+    for (let i = 0; i < c.length; i++) {
+      const q = c[i];
+      q.age += dt;
+      if (q.age >= q.life) continue;
+      q.vx *= kc;
+      q.vz *= kc;
+      q.vy = q.vy * kc - 0.6 * dt;
+      q.x += q.vx * dt;
+      q.y += q.vy * dt;
+      q.z += q.vz * dt;
+      c[m++] = q;
+    }
+    c.length = m;
   }
 
   // ---- Enemy fire ----------------------------------------------------------------

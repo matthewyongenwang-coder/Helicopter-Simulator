@@ -696,6 +696,13 @@ export class CombatView {
       fx.glow(f.x, f.y, f.z, (r() - 0.5) * 6, (r() - 0.5) * 6, (r() - 0.5) * 6, 0.25, 0.5, 0.1, 1, 0.65, 0.3, 0.9, 1, -6);
       if (r() < 0.7) fx.smoke(f.x, f.y, f.z, f.vx * 0.15, f.vy * 0.15, f.vz * 0.15, 2.2 + r(), 0.5, 3.4, 0.95, 0.95, 0.95, 0.34, 0.9, 0.6);
     }
+    // Chaff: a glittering haze of foil that hangs where it burst and slowly falls.
+    for (const c of this.combat.chaff) {
+      if (c.age < 0) continue;
+      const k = 1 - c.age / c.life;
+      if (r() < 0.25) fx.smoke(c.x + (r() - 0.5) * 3, c.y + (r() - 0.5) * 3, c.z + (r() - 0.5) * 3, c.vx * 0.2, -0.4, c.vz * 0.2, 2.5 + r() * 2, 1.5, 6, 0.78, 0.8, 0.84, 0.16 * k, 1.2, 0.1);
+      if (r() < 0.5) fx.glow(c.x + (r() - 0.5) * 5, c.y + (r() - 0.5) * 5, c.z + (r() - 0.5) * 5, 0, -0.5, 0, 0.12, 0.25, 0, 0.9, 0.93, 1, 0.8 * k, 0);
+    }
   }
 
   // ---- Events -------------------------------------------------------------------------
@@ -794,6 +801,33 @@ export class CombatView {
       case 'flare':
         fx.glow(e.x, e.y, e.z, 0, 0, 0, 0.08, 2.5, 0.8, 1, 0.95, 0.85, 1, 0);
         break;
+      case 'chaff':
+        for (let k = 0; k < 4; k++) fx.smoke(e.x, e.y, e.z, (r() - 0.5) * 8, (r() - 0.5) * 4, (r() - 0.5) * 8, 1.5 + r(), 2, 5, 0.8, 0.82, 0.86, 0.3, 1, 0.1);
+        break;
+      case 'batteryFire': {
+        // A gun out of the gunship's side: the howitzer's blast and a cloud of smoke rolling back
+        // along the fuselage, the Bofors' bark, the Gatling's and miniguns' flicker.
+        const { dx, dy, dz } = e, s = e.size;
+        if (s < 0.5) {
+          fx.glow(e.x, e.y, e.z, dx * 8, dy * 8, dz * 8, 0.04, 0.9 + s * 1.5, 0.6, 1, 0.82, 0.45, 1, 0);
+          if (r() < 0.15 + s * 0.4) fx.smoke(e.x, e.y, e.z, dx * 3, dy * 3 + 0.3, dz * 3, 0.9, 0.4, 2.4, 0.82, 0.8, 0.77, 0.22, 1.5, 0.2);
+          break;
+        }
+        fx.glow(e.x, e.y, e.z, dx * 10, dy * 10, dz * 10, 0.08, 1.6 * s, 2.2 * s, 1, 0.78, 0.4, 1, 3);
+        for (let k = 0; k < Math.round(3 + s * 3); k++) {
+          const v = 6 + r() * 26;
+          fx.glow(e.x + dx, e.y + dy, e.z + dz, dx * v + (r() - 0.5) * 7, dy * v + (r() - 0.5) * 7, dz * v + (r() - 0.5) * 7, 0.06 + r() * 0.06, 0.6 * s, 1.4 * s, 1, 0.7, 0.32, 1, 4);
+        }
+        for (let k = 0; k < Math.round(2 + s * 4); k++) {
+          const v = 2 + r() * 10;
+          fx.smoke(e.x + dx * 1.5, e.y + dy * 1.5, e.z + dz * 1.5, dx * v + (r() - 0.5) * 3, dy * v + r(), dz * v + (r() - 0.5) * 3, 1.5 + r() * 2 * s, 0.8 * s, 3 + 3 * s, 0.7, 0.68, 0.65, 0.42, 1.2, 0.2);
+        }
+        if (s > 2) {
+          this.flashLight(e.x, e.y, e.z, 1800);
+          this.shake(e.x, e.y, e.z, 0.35);
+        }
+        break;
+      }
       default:
         break;
     }

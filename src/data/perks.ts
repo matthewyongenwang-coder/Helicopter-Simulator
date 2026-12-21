@@ -121,6 +121,10 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Armoured airframe', text: 'Missile warheads and flak bursts do 25% less damage.', effects: { blastTaken: 0.75 } },
     { name: 'ALQ-172 jammer', text: 'Missiles aimed at you take 40% longer to lock, and flares are 25% more likely to pull one off.', effects: { seekerTime: 1.4, flareChance: 1.25 } },
   ],
+  ac130: [
+    { name: 'Armoured flight deck', text: 'Missile warheads and flak bursts do 45% less damage.', effects: { blastTaken: 0.55 } },
+    { name: 'Angel flares', text: 'Flare salvos are nearly twice as likely to pull a missile off.', effects: { flareChance: 1.9 } },
+  ],
   // ---- Ground ----------------------------------------------------------------------
   mbt: [
     { name: 'Composite armour', text: 'Missiles that get through the armour do 35% less damage.', effects: { blastTaken: 0.65 } },
