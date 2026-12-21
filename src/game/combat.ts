@@ -14,6 +14,10 @@ import { newSolidHit, type SolidHit } from './colliders';
  */
 
 const G = 9.81;
+/** A bomb leaves the rack this much faster downward than the aircraft (m/s). */
+const BOMB_EJECT = 2;
+/** Share of the blast radius that does real damage: inside it the sight calls the target. */
+const BOMB_LETHAL = 0.6;
 
 /** The aircraft as combat sees it, at this frame's render pose. */
 export interface PlayerState {
@@ -176,6 +180,33 @@ export interface Bullet {
   /** A tank shell (bigger tracer and impact), or a bomb (bursts on whatever it meets). */
   shell?: boolean;
   bomb?: boolean;
+  /** A bomb of this aircraft's: where it will come down, and the combat time it gets there. */
+  fall?: BombFall;
+}
+
+/** Where a bomb will strike the ground, and when (combat time). */
+export interface BombFall {
+  x: number;
+  y: number;
+  z: number;
+  at: number;
+}
+
+/**
+ * The bomb sight: where a bomb let go now would come down (continuously computed impact point),
+ * how long it would fall, and what in a compound stands inside its blast there.
+ */
+export interface BombSight {
+  on: boolean;
+  x: number;
+  y: number;
+  z: number;
+  /** Seconds of fall. */
+  t: number;
+  /** Blast radius, m. */
+  radius: number;
+  /** The live target nearest the impact point inside the lethal part of the blast, if any. */
+  target: string | null;
 }
 
 /** Another pilot's missile, flown by their game and followed here from its reported track. */
@@ -273,6 +304,12 @@ export type CombatEvent =
   | { type: 'artyLaunch'; x: number; y: number; z: number; heavy: boolean }
   | { type: 'artyImpact'; x: number; y: number; z: number; heavy: boolean }
   | { type: 'bombRelease'; x: number; y: number; z: number }
+  /**
+   * One of this aircraft's bombs went off: whether it hurt anything, the targets it destroyed
+   * (and the first one's name), and when it hurt nothing, how far it fell from the nearest
+   * target (null: none near).
+   */
+  | { type: 'bombHit'; x: number; y: number; z: number; hit: boolean; kills: number; killed: string | null; miss: number | null }
   | { type: 'enemyFire'; x: number; y: number; z: number; kind: Owner; dist: number; remote?: boolean }
   // `cal`: the round's damage, which sizes the dent it leaves in the ground. `wall`: it struck a
   // building or other structure, facing along this normal.
@@ -290,7 +327,7 @@ export type CombatEvent =
   | { type: 'nearMiss' }
   | { type: 'hitConfirm'; kill: boolean }
   | { type: 'locked' }
-  | { type: 'empty'; weapon: 'gun' | 'missile' | 'flares' };
+  | { type: 'empty'; weapon: 'gun' | 'missile' | 'flares' | 'bombs' };
 
 interface PendingBlast {
   t: number;
@@ -361,6 +398,8 @@ export class Combat {
   shell = 0;
   reloading = 0;
   bombsLeft = 0;
+  /** Where a bomb released now would land (aircraft with bombs aboard). */
+  readonly bombSight: BombSight = { on: false, x: 0, y: 0, z: 0, t: 0, radius: 0, target: null };
   destroyedCount = 0;
   /** Seconds of combat so far: the clock compound rebuilds run on. */
   time = 0;
@@ -407,6 +446,7 @@ export class Combat {
   private queuedRounds: QueuedRound[] = [];
   private gunAcc = 0;
   private bombTimer = 0;
+  private sightTimer = 0;
   /** This frame's barrel, for launchers on a turret. */
   private barrel: CombatInput['barrel'] = null;
   private flareAcc = 0;
@@ -598,6 +638,7 @@ export class Combat {
       this.updateEnemies(dt, p);
     }
     this.bombTimer -= dt;
+    this.updateBombSight(dt, p, live);
     this.updateFlares(dt);
     this.releaseRounds();
     this.updateBullets(dt, p);
@@ -1065,7 +1106,7 @@ export class Combat {
       }
     }
     if (L.bombs && input.bomb && p.alive) {
-      if (this.bombsLeft <= 0) this.events.push({ type: 'empty', weapon: 'missile' });
+      if (this.bombsLeft <= 0) this.events.push({ type: 'empty', weapon: 'bombs' });
       else this.dropBomb(p);
     }
 
@@ -1313,18 +1354,45 @@ export class Combat {
     const B = this.loadout.bombs!;
     this.bombsLeft--;
     const o = this.rotate(p, this.bombsLeft % 2 ? 1.4 : -1.4, -0.9, 0, this.v);
+    const x = p.x + o[0], y = p.y + o[1], z = p.z + o[2], vy = p.vy - BOMB_EJECT;
+    const hit = this.bombImpact(x, y, z, p.vx, vy, p.vz);
     this.bullets.push({
-      x: p.x + o[0], y: p.y + o[1], z: p.z + o[2], vx: p.vx, vy: p.vy - 2, vz: p.vz,
+      x, y, z, vx: p.vx, vy, vz: p.vz,
       life: 90, owner: Owner.Player, damage: B.damage, splash: B.radius, pen: 120, bomb: true, tracer: false, nearMissed: true,
+      fall: hit ? { x: hit[0], y: hit[1], z: hit[2], at: this.time + hit[3] } : undefined,
     });
     this.events.push({ type: 'bombRelease', x: p.x, y: p.y, z: p.z });
   }
 
-  /** A bomb or high-explosive shell bursts: the blast, and anyone caught in it. */
-  private burst(b: Bullet, x: number, y: number, z: number): void {
+  /**
+   * A bomb or high-explosive shell bursts: the blast, and anyone caught in it. `mark`: where
+   * this round's events began (a direct hit is scored before the burst), for a bomb's report.
+   */
+  private burst(b: Bullet, x: number, y: number, z: number, mark = this.events.length): void {
     const size = b.bomb ? 3 : Math.min(1.4, 0.35 + b.splash * 0.09);
     this.events.push({ type: 'explosion', x, y, z, size });
     if (b.remote) return;
+    if (b.bomb && b.owner === Owner.Player) {
+      // Nearest target before the blast takes any of it away, for a miss distance.
+      const near = this.nearestTarget(x, y, z, 600);
+      this.blastAll(b, x, y, z);
+      let hit = false, kills = 0, killed: string | null = null;
+      for (let i = mark; i < this.events.length; i++) {
+        const e = this.events[i];
+        if (e.type === 'hitConfirm') hit = true;
+        else if (e.type === 'partDestroyed' && !e.remote) {
+          kills++;
+          killed ??= e.part.type.name;
+        }
+      }
+      // Ahead of what the blast set off, so a compound falling has the last word.
+      this.events.splice(mark, 0, { type: 'bombHit', x, y, z, hit, kills, killed, miss: hit || !near ? null : Math.round(near.d) });
+      return;
+    }
+    this.blastAll(b, x, y, z);
+  }
+
+  private blastAll(b: Bullet, x: number, y: number, z: number): void {
     this.blast(x, y, z, b.damage * (b.bomb ? 1 : 0.6), b.splash, true);
     for (const q of this.pilots) {
       if (!q.alive) continue;
@@ -1335,6 +1403,79 @@ export class Combat {
         this.events.push({ type: 'hitConfirm', kill: false });
       }
     }
+  }
+
+  /**
+   * Where a bomb let go at this point and velocity strikes the ground: [x, y, z, seconds], or
+   * null if it would fall longer than a bomb lives. It flies the same drag-free arc as in
+   * updateBullets; the ground is sampled along the exact parabola, then the crossing refined.
+   */
+  bombImpact(x: number, y: number, z: number, vx: number, vy: number, vz: number): [number, number, number, number] | null {
+    const at = (t: number) => y + vy * t - 0.5 * G * t * t;
+    const below = (t: number) => at(t) < this.surface(x + vx * t, z + vz * t);
+    if (below(0)) return [x, this.surface(x, z), z, 0];
+    // Steps short enough not to jump a ridge: about 40 m of travel, no more than half a second.
+    const speed = Math.hypot(vx, vz);
+    let lo = 0, hi = 0;
+    for (let k = 0; ; k++) {
+      if (hi >= 90) return null;
+      const h = Math.min(0.5, Math.max(0.05, 40 / Math.max(1, speed + Math.abs(vy - G * hi))));
+      lo = hi;
+      hi += h;
+      if (below(hi)) break;
+      if (k > 2000) return null;
+    }
+    for (let k = 0; k < 14; k++) {
+      const m = (lo + hi) / 2;
+      if (below(m)) hi = m;
+      else lo = m;
+    }
+    const t = hi, px = x + vx * t, pz = z + vz * t;
+    return [px, this.surface(px, pz), pz, t];
+  }
+
+  /** The nearest live compound part or other pilot within `reach` of a point, and its distance. */
+  private nearestTarget(x: number, y: number, z: number, reach: number): { d: number; name: string } | null {
+    let best: { d: number; name: string } | null = null;
+    for (const c of this.active) {
+      if (c.destroyed || Math.hypot(c.site.x - x, c.site.z - z) > c.site.half * 1.6 + reach) continue;
+      for (const q of c.parts) {
+        if (q.dead) continue;
+        const d = this.boxDistance(q, x, y, z);
+        if (d < reach && d < (best?.d ?? Infinity)) best = { d, name: q.type.name };
+      }
+    }
+    for (const q of this.pilots) {
+      if (!q.alive) continue;
+      const d = Math.hypot(q.x - x, q.y - y, q.z - z);
+      if (d < reach && d < (best?.d ?? Infinity)) best = { d, name: 'Enemy vehicle' };
+    }
+    return best;
+  }
+
+  /** Keep the bomb sight on where the next bomb would land, while there are bombs to drop. */
+  private updateBombSight(dt: number, p: PlayerState, live: boolean): void {
+    const S = this.bombSight, B = this.loadout.bombs;
+    if (!B || this.bombsLeft <= 0 || !live || !p.alive) {
+      S.on = false;
+      return;
+    }
+    this.sightTimer -= dt;
+    if (this.sightTimer > 0 && S.on) return;
+    this.sightTimer = 1 / 30;
+    const hit = this.bombImpact(p.x, p.y - 0.9, p.z, p.vx, p.vy - BOMB_EJECT, p.vz);
+    // Too low for a fall to mean anything (taxiing, or just off the runway).
+    if (!hit || hit[3] < 1.2) {
+      S.on = false;
+      return;
+    }
+    S.on = true;
+    S.x = hit[0];
+    S.y = hit[1];
+    S.z = hit[2];
+    S.t = hit[3];
+    S.radius = B.radius;
+    S.target = this.nearestTarget(hit[0], hit[1], hit[2], B.radius * BOMB_LETHAL)?.name ?? null;
   }
 
   private fireMissile(p: PlayerState): void {
@@ -1533,6 +1674,7 @@ export class Combat {
     for (let i = 0; i < list.length; i++) {
       const b = list[i];
       const ax = b.x, ay = b.y, az = b.z;
+      const mark = this.events.length;
       b.vy -= G * dt;
       b.x += b.vx * dt;
       b.y += b.vy * dt;
@@ -1575,13 +1717,13 @@ export class Combat {
           this.pvpHits.push({ id: pilot.id, amount: b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: b.pen ?? 12, fx: ax, fy: ay, fz: az });
           this.events.push({ type: 'hitConfirm', kill: false });
           this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true, cal: b.damage });
-          if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, b.y, b.z);
+          if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, b.y, b.z, mark);
           gone = true;
         } else if (hit) {
           const t = hit.t;
           const hx = ax + (b.x - ax) * t, hy = ay + (b.y - ay) * t, hz = az + (b.z - az) * t;
           this.damagePart(hit.c, hit.q, b.damage, true);
-          if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, hx, hy, hz);
+          if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, hx, hy, hz, mark);
           else if (b.splash > 0) this.blast(hx, hy, hz, b.damage * 0.35, b.splash, true);
           this.events.push({ type: 'impact', shell: b.shell, x: hx, y: hy, z: hz, water: false, hit: true, player: true, cal: b.damage });
           gone = true;
@@ -1612,14 +1754,14 @@ export class Combat {
         if (Math.hypot(h.x - p.x, h.z - p.z) < 3000) this.events.push({ type: 'impact', shell: b.shell, x: h.x, y: h.y, z: h.z, water: false, hit: false, player: b.owner === Owner.Player, cal, wall: [h.nx, h.ny, h.nz] });
         // Another pilot's rounds replayed here are for show: the pilot who fired them damages the building.
         if (!b.remote) this.solids.hit(h, b.bomb || b.shell ? Math.max(cal, b.damage * 0.5) : cal);
-        if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, h.x + h.nx * 0.3, h.y + h.ny * 0.3, h.z + h.nz * 0.3);
+        if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, h.x + h.nx * 0.3, h.y + h.ny * 0.3, h.z + h.nz * 0.3, mark);
         else if (b.owner === Owner.Player && !b.remote && b.splash > 0) this.blast(h.x, h.y, h.z, b.damage * 0.35, b.splash, true);
         gone = true;
       }
       if (!gone && b.y < 1800) {
         const s = this.surface(b.x, b.z);
         if (b.y < s) {
-          if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, s + 0.3, b.z);
+          if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, s + 0.3, b.z, mark);
           else if (Math.hypot(b.x - p.x, b.z - p.z) < 3000) this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: s, z: b.z, water: s <= 0.01, hit: false, player: b.owner === Owner.Player, cal: b.shell ? Math.max(40, b.damage * 0.08) : b.damage || 8 });
           if (b.owner === Owner.Player && !b.remote && b.splash > 0 && !b.bomb && !b.shell) this.blast(b.x, s, b.z, b.damage * 0.35, b.splash, true);
           gone = true;

@@ -4,7 +4,7 @@ import { Owner, type Combat, type CombatEvent, type CompoundState, type PartStat
 import { PartKind } from '../world/compounds';
 import type { Effects } from './effects';
 import type { Engine } from './engine';
-import { merge, missileGeometry, paint } from './ordnance';
+import { bombGeometry, merge, missileGeometry, paint } from './ordnance';
 
 /**
  * Everything combat looks like: the compounds themselves, tracers, missiles
@@ -331,6 +331,14 @@ export class CombatView {
   private missileMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.3 });
   private missileMeshes: THREE.Mesh[] = [];
   private trailAcc = new WeakMap<object, number>();
+  private bombGeo = bombGeometry();
+  private bombMeshes: THREE.Mesh[] = [];
+  /** The bomb sight's footprint on the ground: the blast's reach around the impact point. */
+  private sightRing: THREE.Mesh;
+  private sightCross: THREE.Mesh;
+  private sightMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false });
+  /** Ring outlines by band width (a share of the radius), so the line stays a few pixels wide at any range. */
+  private ringGeos = new Map<number, THREE.BufferGeometry>();
 
   private debris: Debris[] = [];
   private debrisMesh: THREE.InstancedMesh;
@@ -369,11 +377,35 @@ export class CombatView {
     this.debrisMesh.castShadow = true;
     engine.scene.add(this.debrisMesh);
     engine.scene.add(this.light);
+
+    this.sightRing = new THREE.Mesh(this.ringGeo(0.04), this.sightMat);
+    this.sightCross = new THREE.Mesh(merge([
+      new THREE.PlaneGeometry(0.06, 0.5).rotateX(-Math.PI / 2),
+      new THREE.PlaneGeometry(0.5, 0.06).rotateX(-Math.PI / 2),
+    ]), this.sightMat);
+    for (const m of [this.sightRing, this.sightCross]) {
+      m.renderOrder = 40;
+      m.frustumCulled = false;
+      m.visible = false;
+      engine.scene.add(m);
+    }
+  }
+
+  private ringGeo(band: number): THREE.BufferGeometry {
+    const k = Math.round(Math.min(0.5, Math.max(0.01, band)) * 100);
+    let g = this.ringGeos.get(k);
+    if (!g) {
+      g = new THREE.RingGeometry(1 - k / 100, 1, 96, 1).rotateX(-Math.PI / 2);
+      this.ringGeos.set(k, g);
+    }
+    return g;
   }
 
   /** Forget what is in the air (respawn). Compounds and their fires stay. */
   reset(): void {
     for (const m of this.missileMeshes) m.visible = false;
+    for (const m of this.bombMeshes) m.visible = false;
+    this.sightRing.visible = this.sightCross.visible = false;
     this.screenFlash = 0;
     this.kick = 0;
   }
@@ -387,6 +419,7 @@ export class CombatView {
     this.syncCompounds(dt);
     this.drawTracers();
     this.drawMissiles(dt);
+    this.drawBombs();
     this.drawFlares(dt);
     this.runTimeline(dt);
     this.updateDebris(dt);
@@ -611,6 +644,42 @@ export class CombatView {
       }
       this.trailAcc.set(m, acc);
     });
+  }
+
+  /** Bombs on their way down, nose along their path; and the sight's ring on the ground. */
+  private drawBombs(): void {
+    const o = this.engine.origin;
+    let n = 0;
+    for (const b of this.combat.bullets) {
+      if (!b.bomb) continue;
+      let mesh = this.bombMeshes[n];
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.bombGeo, this.missileMat);
+        mesh.castShadow = true;
+        this.engine.scene.add(mesh);
+        this.bombMeshes.push(mesh);
+      }
+      n++;
+      mesh.visible = true;
+      mesh.position.set(b.x - o.x, b.y, b.z - o.z);
+      const v = Math.hypot(b.vx, b.vy, b.vz) || 1;
+      this.v3.set(b.vx / v, b.vy / v, b.vz / v);
+      mesh.quaternion.setFromUnitVectors(this.fwd, this.v3);
+    }
+    for (; n < this.bombMeshes.length; n++) this.bombMeshes[n].visible = false;
+
+    const S = this.combat.bombSight;
+    const on = S.on;
+    this.sightRing.visible = this.sightCross.visible = on;
+    if (!on) return;
+    const d = Math.hypot(S.x - this.cam.x, S.y - this.cam.y, S.z - this.cam.z);
+    // About three pixels of line wherever it is seen from.
+    this.sightRing.geometry = this.ringGeo((d * 0.0022) / S.radius);
+    this.sightRing.position.set(S.x - o.x, S.y + 0.6, S.z - o.z);
+    this.sightRing.scale.setScalar(S.radius);
+    this.sightCross.position.copy(this.sightRing.position);
+    this.sightCross.scale.setScalar(Math.max(S.radius * 0.5, d * 0.03));
+    this.sightMat.color.setHex(S.target ? 0xff453a : 0xffffff);
   }
 
   private drawFlares(dt: number): void {

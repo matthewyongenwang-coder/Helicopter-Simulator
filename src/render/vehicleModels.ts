@@ -5,7 +5,7 @@ import { LOADOUTS } from '../data/weapons';
 import type { CockpitFrame } from './cockpit';
 import { bevelBox, PartBatch, skinTextures, stationAt } from './heliDetail';
 import { buildHeliModel, loft, type HeliModel } from './heliModel';
-import { merge, paint as tint } from './ordnance';
+import { bombGeometry, merge, paint as tint } from './ordnance';
 import { CrewStation, JetCockpit, jetTub, type CrewGeo } from './vehicleInteriors';
 import { weather } from './weathering';
 
@@ -360,21 +360,6 @@ function aamGeometry(): THREE.BufferGeometry {
     parts.push(tint(new THREE.BoxGeometry(0.4, 0.01, 0.34).rotateZ(a).translate(0, 0, -0.35), 0xcfcfca));
     parts.push(tint(new THREE.BoxGeometry(0.44, 0.012, 0.26).rotateZ(a).translate(0, 0, L / 2 - 0.2), 0xcfcfca));
   }
-  return merge(parts);
-}
-
-/** Mk 82 low-drag bomb: olive body, yellow nose band, conical tail with four fins. */
-function bombGeometry(): THREE.BufferGeometry {
-  const r = 0.137;
-  const along = (g: THREE.BufferGeometry) => g.rotateX(-Math.PI / 2);
-  const parts = [
-    tint(along(new THREE.CylinderGeometry(r, r, 1.1, 14)), 0x4c5440),
-    tint(along(new THREE.SphereGeometry(r, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2)).scale(1, 1, 3).translate(0, 0, -0.55), 0x4c5440),
-    tint(along(new THREE.CylinderGeometry(r * 1.02, r * 1.02, 0.06, 14)).translate(0, 0, -0.62), 0xd4b02e),
-    tint(along(new THREE.CylinderGeometry(0.025, 0.03, 0.12, 8)).translate(0, 0, -1.02), 0x6a6a64),
-    tint(along(new THREE.CylinderGeometry(r * 0.45, r, 0.6, 14)).translate(0, 0, 0.85), 0x4c5440),
-  ];
-  for (let k = 0; k < 4; k++) parts.push(tint(new THREE.BoxGeometry(0.36, 0.01, 0.42).rotateZ((k * Math.PI) / 2 + Math.PI / 4).translate(0, 0, 1.0), 0x474f3b));
   return merge(parts);
 }
 
