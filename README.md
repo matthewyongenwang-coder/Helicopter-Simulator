@@ -161,7 +161,7 @@ the change under way, if one is), and the wind.
 |---|---|---|
 | Wasp | Light scout | Nimble and twitchy, easy to over-correct |
 | Mule | Utility transport | Two-bladed, steady, slow |
-| Nightjar | Medium assault | The all-rounder |
+| Nightjar | Medium assault | Stealthy night raider |
 | Atlas | Heavy lift | Huge, sluggish, very powerful |
 | Shrike | Attack | Agile and tough |
 | Mantis | Heavy gunship | Heavier, 24 missiles |
@@ -177,7 +177,7 @@ a walled outpost (command post, barracks, fuel, ammunition, trucks, guard towers
 by machine-gun nests, often a flak gun, and usually a surface-to-air missile launcher with
 its radar. Red diamonds mark them on screen and on the minimap. Come within about 1.1 km and
 the machine guns open up; flak reaches 1.7 km; the SAM site locks on out to 3.3 km once you
-are more than 14 m above the ground and it can see you. Hills block their line of sight, so
+are more than 14 m above the ground (35 m for the Nightjar) and it can see you. Hills block their line of sight, so
 low, terrain-masked flight is the way in.
 
 | Aircraft | Weapons | Flares |
@@ -211,6 +211,35 @@ fields every few kilometres, well out of reach of the compounds. The helipad you
 is one too. Land inside the ring and stay put: after a second the ground crew patches the
 airframe (fully in about 20 s, tail rotor included), fills the tanks and reloads the gun,
 missiles and flares. The card at the top of the screen shows their progress.
+
+### Vehicle perks
+
+Every vehicle has two perks that give it an edge in a particular situation. They are
+listed in the Hangar under each vehicle and declared in `src/data/perks.ts`. Perks that
+work against an enemy's weapons, such as stealth against missile locks, apply to enemy
+compounds and to other players alike.
+
+| Vehicle | Perks |
+|---|---|
+| Wasp | **Small signature**: enemy machine guns and flak hold fire until you are within 70 % of their range. **Hot rearm**: supply points turn you around 60 % faster. |
+| Mule | **Field mechanic**: repairs itself up to 60 % health after 8 s without a hit. **Decoy dispensers**: flares are 30 % more likely to pull a missile off. |
+| Nightjar | **Low observable**: missiles aimed at you lock from only 60 % of their range and take 40 % longer to lock. **Terrain masking**: SAM radars cannot see you below 35 m. |
+| Atlas | **Redundant systems**: hits are 70 % less likely to take out the tail rotor. **Blast-hardened**: missile warheads and flak bursts do 25 % less damage. |
+| Shrike | **Armoured tub**: missile warheads and flak bursts do 30 % less damage. **Fast seeker**: missiles lock 40 % faster. |
+| Mantis | **Long-range sight**: missiles lock from 25 % farther away. **Ripple control**: fires missiles 25 % faster. |
+| Petrel | **Medevac kit**: repairs itself up to 75 % health after 6 s without a hit. **Rescue priority**: supply points turn you around twice as fast. |
+| F-16C | **Dogfighter**: missiles lock 35 % faster. **Quick turn**: arming pads turn you around 50 % faster. |
+| F-22A | **Stealth airframe**: missiles aimed at you lock from only 70 % of their range and take 25 % longer to lock. **Advanced countermeasures**: flares are 25 % more likely to pull a missile off. |
+| F-35A | **Sensor fusion**: missiles lock 25 % faster and from 20 % farther away. **Reduced signature**: missiles aimed at you lock from only 80 % of their range. |
+| M1A2 Abrams | **Composite armour**: missiles that get through the armour do 35 % less damage. **Crew repairs**: repairs itself up to 50 % health after 10 s without a hit. |
+| M2A3 Bradley | **TOW crew**: reloads the TOW 35 % faster. **Quick resupply**: garages turn you around 50 % faster. |
+| AA truck | **Fire-control radar**: the radar lays your rounds on the lead from 60 % farther off it. **Camouflage netting**: missiles aimed at you lock from only 75 % of their range. |
+| SAM truck | **Track-while-scan**: missiles lock 35 % faster. **Long-range search**: missiles lock from 15 % farther away. |
+| M142 HIMARS | **Precision guidance**: half the rocket scatter. **Shoot and scoot**: rockets leave the rails 30 % faster. |
+| HMMWV | **Scout**: enemy machine guns and flak hold fire until you are within 60 % of their range. **Low profile**: missiles aimed at you lock from only 70 % of their range. |
+
+In a match, perks that extend your own lock range apply on top of the match's shorter
+lock ranges (the Mantis locks from 1,875 m instead of 1,500 m).
 
 ## Multiplayer
 
@@ -331,7 +360,7 @@ covers what was verified, the design decisions and the known issues.
   collective, autorotation, contact and
   damage, the seven aircraft against each other, seeded worlds, settlements and bridges,
   weather and turbulence, compound placement, aiming and missile lock, enemy fire, flares,
-  destroying a compound, its rebuild, and ripple fire.
+  destroying a compound, its rebuild, ripple fire, and every vehicle's perks.
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is
   engaged, dodges a SAM with flares, destroys the compound with guns and missiles, and
   saves screenshots of the explosion to `tests/e2e/out/`.

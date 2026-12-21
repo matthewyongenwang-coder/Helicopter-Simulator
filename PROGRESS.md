@@ -228,6 +228,10 @@ Verified:
   still hit; a 2 g flip the other way 1 to 1.5 s before impact misses (`tests/game/dodge.test.ts`).
   Fuses are tighter (6 m) and hits harder (0.8 of an airframe for pilots' missiles, 0.7 SAM).
   Missiles fired at compounds keep full accuracy.
+- Vehicle perks (`src/data/perks.ts`): perks against incoming weapons (seeker range and lock
+  time, flare odds) are applied by the shooter's game from the vehicle in the target's pose,
+  so a Nightjar is as hard to lock for another player as for a SAM site. Damage and crit
+  perks are applied by the target's game when the hit arrives (`tests/game/perks.test.ts`).
 
 Verified: 5 new unit tests (gun hits, lock and missile kill, launch names the target,
 flare decoy, no hits on a wreck); the two-browser test adds 9 checks (marker at 60 m and

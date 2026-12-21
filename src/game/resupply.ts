@@ -1,3 +1,4 @@
+import type { PerkEffects } from '../data/perks';
 import type { VehicleKind } from '../data/vehicles';
 import { SUPPLY } from '../data/weapons';
 import type { Body } from '../sim/body';
@@ -141,16 +142,18 @@ export class Resupply {
       if (!this.done) this.events.push({ type: 'started', site: best });
     }
 
+    // Perks: some crews turn a vehicle around faster.
+    const fast = dt * combat.perk.resupply;
     if (heli.health < 1) {
-      heli.repair(SUPPLY.repairRate * dt);
+      heli.repair(SUPPLY.repairRate * fast);
       S.repairing = true;
     }
     if (heli.fuel < heli.fuelLimit() - 0.01) {
-      heli.refuel((heli.fuelCapacity / SUPPLY.refuelTime) * dt);
+      heli.refuel((heli.fuelCapacity / SUPPLY.refuelTime) * fast);
       S.refuelling = true;
     }
     if (!combat.fullyArmed) {
-      combat.rearm(dt, SUPPLY.gunTime, SUPPLY.flareTime, SUPPLY.missileEvery);
+      combat.rearm(fast, SUPPLY.gunTime, SUPPLY.flareTime, SUPPLY.missileEvery);
       S.rearming = true;
     }
 
@@ -182,5 +185,31 @@ export class Resupply {
       railMax ? (railMax - combat.missilesLeft) / railMax : 0 + (L.artillery ? (L.artillery.rocket.count - combat.rocketsLeft + L.artillery.heavy.count - combat.heavyLeft) / (L.artillery.rocket.count + L.artillery.heavy.count) : 0),
       L.flares ? (L.flares - combat.flaresLeft) / L.flares : 0,
     ];
+  }
+}
+
+/**
+ * A crew's own repairs away from any supply point (the field-repair perks in data/perks.ts):
+ * once the vehicle has gone a while without losing health, it creeps back up to a cap.
+ */
+export class FieldRepair {
+  /** Seconds since the vehicle last lost health. */
+  private calm = 0;
+  private last = 1;
+  /** Repairing this frame. */
+  active = false;
+
+  update(dt: number, body: Body, perk: PerkEffects): void {
+    if (body.destroyed || perk.fieldRepairTo <= 0) {
+      this.calm = 0;
+      this.active = false;
+      this.last = body.health;
+      return;
+    }
+    if (body.health < this.last - 1e-9) this.calm = 0;
+    else this.calm += dt;
+    this.active = this.calm >= perk.fieldRepairDelay && body.health < perk.fieldRepairTo;
+    if (this.active) body.repair(Math.min(perk.fieldRepairRate * dt, perk.fieldRepairTo - body.health));
+    this.last = body.health;
   }
 }

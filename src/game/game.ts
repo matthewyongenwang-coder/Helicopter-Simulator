@@ -34,7 +34,7 @@ import { toLocal } from '../world/bases';
 import type { Match, Team } from './match';
 import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './combat';
 import { KeyboardInput } from './input';
-import { Resupply, type SupplyEvent } from './resupply';
+import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
 import { WeatherSystem } from './weather';
 import { WorldEnvironment } from './worldEnv';
 import { CraterField } from '../world/craters';
@@ -133,6 +133,8 @@ export class Game {
   combatEvents: CombatEvent[] = [];
   /** Supply points and the ground crew; events from this frame. */
   readonly supply: Resupply;
+  /** The field-repair perks: a crew patching up its own vehicle. */
+  readonly fieldRepair = new FieldRepair();
   readonly supplyView: SupplyView;
   readonly airfieldView: AirfieldView;
   supplyEvents: SupplyEvent[] = [];
@@ -565,6 +567,7 @@ export class Game {
       this.trackPad(dt);
       this.checkBounds(dt);
       this.supply.update(dt, h, this.combat);
+      this.fieldRepair.update(dt, h, this.combat.perk);
     } else {
       this.supply.update(0, h, this.combat);
       // Keys pressed while paused or in the menu still reach the shell (pause, controls…).

@@ -178,7 +178,7 @@ const medium: AircraftData = {
   name: 'Nightjar',
   designation: 'MH-70',
   role: 'Medium assault',
-  blurb: 'The all-rounder. Plenty of power, balanced handling, built to take a hard landing.',
+  blurb: 'A night raider. Hard for seekers to lock and invisible to SAM radar down low: hug the ground, strike, and slip away.',
   mass: { empty: 5350, maxTakeoff: 9980, crew: 270, payloadStd: 900 },
   fuel: { capacity: 1100, burnRated: 560, idleFraction: 0.28 },
   rotor: { diameter: 16.36, blades: 4, chord: 0.53, tipSpeed: 221, hubHeight: 2.0 },
