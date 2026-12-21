@@ -582,7 +582,10 @@ export class Multiplayer {
       }
       if (e.m && pen >= 500) amount *= PVP.heavyMissile;
     }
-    h.takeHit(amount, `${isGround(spec) ? 'Knocked out' : 'Shot down'} by ${peer?.name ?? 'another player'}`, e.c);
+    // Perks: a hardened hull takes less from a warhead, redundant systems survive more crits.
+    const perk = g.combat.perk;
+    if (e.m) amount *= perk.blastTaken;
+    h.takeHit(amount, `${isGround(spec) ? 'Knocked out' : 'Shot down'} by ${peer?.name ?? 'another player'}`, e.c * perk.critTaken);
     g.injected.push({ type: 'playerHit', amount, fromX: peer?.x ?? h.pos.x, fromZ: peer?.z ?? h.pos.z, missile: e.m });
     this.lastHit = { id: from, at: performance.now() / 1000 };
     if (e.m) {
@@ -891,6 +894,7 @@ export class Multiplayer {
       tg.radius = kind === 'ground' ? Math.max(2, spec.body.length * 0.42) : Math.max(2.4, spec.body.length * 0.28);
       tg.alive = !peer.destroyed;
       tg.air = kind !== 'ground' && !peer.onGround;
+      tg.vehicle = spec.id;
       const dist = Math.hypot(s[0] - me.x, s[1] - me.y, s[2] - me.z);
       // Going down: the same fireball and blast everyone sees for their own aircraft.
       const blewUp = peer.wasDestroyed === false && peer.destroyed;

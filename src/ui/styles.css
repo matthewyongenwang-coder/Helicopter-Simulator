@@ -789,6 +789,47 @@ select:focus-visible {
   line-height: 1.45;
   color: var(--m-dim);
 }
+.perks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.perks-title {
+  margin: 0;
+  font-size: 0.625rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--m-dim);
+}
+.perk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.perk {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 8px 12px;
+  border-radius: var(--m-r);
+  background: var(--m-gold-soft);
+  box-shadow: inset 2px 0 0 var(--m-gold);
+}
+.perk-name {
+  font-size: 0.8125rem;
+  font-weight: 750;
+  line-height: 1.25;
+  color: var(--m-gold-hi);
+}
+.perk-text {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--m-dim);
+}
 .arms {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -5,6 +5,7 @@ import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
 import type { CraterField } from '../world/craters';
 import { newSolidHit, type SolidHit } from './colliders';
+import { NO_PERKS, perkEffects, perkLoadout, type PerkEffects } from '../data/perks';
 
 /**
  * The shooting war: the player's guns, missiles and flares, the compounds'
@@ -82,6 +83,8 @@ export interface PilotTarget {
   alive: boolean;
   /** Flying (air-to-air missiles and radar only lock aircraft). */
   air?: boolean;
+  /** The vehicle they are in, for the perks this game's seekers must respect. */
+  vehicle?: string;
 }
 
 /** A hit this game scored on another pilot, to be sent to them. */
@@ -410,6 +413,8 @@ export class Combat {
   threats: number[] = [];
   /** Other pilots' aircraft, refreshed every frame by multiplayer. */
   pilots: PilotTarget[] = [];
+  /** This vehicle's perks (data/perks.ts), set by `arm`. */
+  perk: PerkEffects = NO_PERKS;
   /** Hits scored on other pilots since multiplayer last collected them. */
   pvpHits: PvpHit[] = [];
   /** Missiles other pilots have fired at this aircraft that have not reported a track yet. */
@@ -464,7 +469,8 @@ export class Combat {
   /** Load the weapons for an aircraft and clear everything in the air (a fresh spawn). */
   arm(aircraftId: string): void {
     const base = LOADOUTS[aircraftId] ?? { flares: 30, salvo: 4, dispensers: [[-1, -0.5, 1.5], [1, -0.5, 1.5]] };
-    this.loadout = this.matchRules ? matchLoadout(aircraftId, base) : base;
+    this.perk = perkEffects(aircraftId);
+    this.loadout = perkLoadout(aircraftId, this.matchRules ? matchLoadout(aircraftId, base) : base);
     this.gunAmmo = this.loadout.gun?.ammo ?? 0;
     this.shellsLeft = this.loadout.cannon?.shells.map((q) => q.ammo) ?? [];
     this.shell = 0;
@@ -948,7 +954,8 @@ export class Combat {
       if (!q.alive || (airOnly && !q.air)) continue;
       const dx = q.x - r.ox, dy = q.y - r.oy, dz = q.z - r.oz;
       const d = Math.hypot(dx, dy, dz);
-      if (d < 5 || d > m.lockRange) continue;
+      // A stealthy target is only seen inside part of the seeker's reach.
+      if (d < 5 || d > m.lockRange * perkEffects(q.vehicle).seekerRange) continue;
       const dot = (dx * r.dx + dy * r.dy + dz * r.dz) / d + (L.pilot?.id === q.id ? 0.004 : 0);
       if (dot > pilotScore) {
         pilotScore = dot;
@@ -974,7 +981,7 @@ export class Combat {
         L.locked = false;
         return;
       }
-      L.progress = Math.min(1, L.progress + dt / m.lockTime);
+      L.progress = Math.min(1, L.progress + dt / (m.lockTime * perkEffects(pilot.vehicle).seekerTime));
       if (L.progress >= 1 && !L.locked) {
         L.locked = true;
         this.events.push({ type: 'locked' });
@@ -1132,7 +1139,7 @@ export class Combat {
         this.releaseFlares(p);
         const decoy = this.flares[this.flares.length - 1];
         for (const m of this.missiles) {
-          if (m.enemy && m.target.kind === 'player' && decoy) this.tryDecoy(m, decoy, ENEMY.sam.decoy, p.x, p.y, p.z, p.vx, p.vy, p.vz);
+          if (m.enemy && m.target.kind === 'player' && decoy) this.tryDecoy(m, decoy, ENEMY.sam.decoy * this.perk.flareChance, p.x, p.y, p.z, p.vx, p.vy, p.vz);
         }
       }
     }
@@ -1571,7 +1578,8 @@ export class Combat {
         q.reload -= dt;
         const dx = p.x - q.mx, dy = p.y - q.my, dz = p.z - q.mz;
         const d = Math.hypot(dx, dy, dz);
-        const range = w === 'sam' ? ENEMY.sam.range : ENEMY[w].range;
+        // Perks: a stealthy aircraft is locked from closer in, a small one fired on from closer in.
+        const range = w === 'sam' ? ENEMY.sam.range * this.perk.seekerRange : ENEMY[w].range * this.perk.spotRange;
         if (!c.sees || !p.alive || d > range) {
           q.lock = Math.max(0, q.lock - dt);
           q.burst = 0;
@@ -1586,7 +1594,7 @@ export class Combat {
         const onTarget = Math.abs(dYaw) < 0.25;
         if (w === 'sam') {
           const S = ENEMY.sam;
-          if (p.agl < S.minAgl || d < S.minRange) {
+          if (p.agl < Math.max(S.minAgl, this.perk.samFloor) || d < S.minRange) {
             q.lock = Math.max(0, q.lock - dt);
             continue;
           }
@@ -1594,7 +1602,7 @@ export class Combat {
           this.samLocking = true;
           c.engaged = true;
           const busy = this.missiles.some((m) => m.source === q);
-          if (q.lock >= S.lockTime && q.reload <= 0 && !busy && onTarget) this.launchSam(q, p);
+          if (q.lock >= S.lockTime * this.perk.seekerTime && q.reload <= 0 && !busy && onTarget) this.launchSam(q, p);
           continue;
         }
         const g: EnemyGun = ENEMY[w];
@@ -1646,7 +1654,7 @@ export class Combat {
   private launchSam(q: PartState, p: PlayerState): void {
     const S = ENEMY.sam;
     q.reload = S.reload;
-    q.lock = S.lockTime * 0.5;
+    q.lock = S.lockTime * this.perk.seekerTime * 0.5;
     q.flash = 0;
     // Off the rail steeply, then the seeker takes over.
     const h = Math.hypot(p.x - q.mx, p.z - q.mz) || 1;
@@ -1740,7 +1748,7 @@ export class Combat {
           gone = true;
         } else if (b.splash > 0 && d < b.splash && !this.burstBlocked(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z)) {
           // Flak bursts beside the aircraft.
-          this.hitPlayer(b.damage * 0.6 * (1 - d / b.splash) * p.fragility, 'Shot down by anti-aircraft fire', 0.02, ax, az, false);
+          this.hitPlayer(b.damage * 0.6 * (1 - d / b.splash) * p.fragility * this.perk.blastTaken, 'Shot down by anti-aircraft fire', 0.02, ax, az, false);
           this.events.push({ type: 'flak', x: b.x, y: b.y, z: b.z });
           gone = true;
         } else if (d < 22 && !b.nearMissed) {
@@ -1819,7 +1827,7 @@ export class Combat {
       if (m.decoyAt !== undefined && this.time - m.decoyAt < 0.7) continue;
       m.decoyAt = this.time;
       const q = this.pilots.find((o) => o.id === from && o.alive);
-      if (q) this.tryDecoy(m, f, PVP.decoy, q.x, q.y, q.z, q.vx, q.vy, q.vz);
+      if (q) this.tryDecoy(m, f, PVP.decoy * perkEffects(q.vehicle).flareChance, q.x, q.y, q.z, q.vx, q.vy, q.vz);
       else if (this.rand() < PVP.decoy) {
         m.prey = m.target;
         m.target = { kind: 'flare', flare: f };
@@ -1877,7 +1885,7 @@ export class Combat {
   }
 
   private hitPlayer(amount: number, reason: string, crit: number, fromX: number, fromZ: number, missile: boolean): void {
-    this.host.hit(amount, reason, crit);
+    this.host.hit(amount, reason, crit * this.perk.critTaken);
     this.events.push({ type: 'playerHit', amount, fromX, fromZ, missile });
   }
 
@@ -2129,7 +2137,7 @@ export class Combat {
         // Burst when close, or as soon as it starts to pull away after a near pass.
         if (d < S.fuse || (m.minDist < S.fuse * 2.5 && d > m.minDist + 2)) {
           const k = Math.max(0, 1 - Math.max(0, Math.min(d, m.minDist) - p.radius) / (S.fuse * 2));
-          if (k > 0 && !shielded(p.x, p.y, p.z)) this.hitPlayer(S.damage * p.fragility * (0.45 + 0.55 * k), 'Shot down by a surface-to-air missile', 0.15 * k, m.x - m.dx * 50, m.z - m.dz * 50, true);
+          if (k > 0 && !shielded(p.x, p.y, p.z)) this.hitPlayer(S.damage * p.fragility * this.perk.blastTaken * (0.45 + 0.55 * k), 'Shot down by a surface-to-air missile', 0.15 * k, m.x - m.dx * 50, m.z - m.dz * 50, true);
           this.detonate(m, 0.9, false);
           return;
         }

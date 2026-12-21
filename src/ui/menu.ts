@@ -1,6 +1,7 @@
 import { AIRCRAFT, AIRCRAFT_ORDER } from '../data/aircraft';
 import { isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type VehicleKind } from '../data/vehicles';
 import { LOADOUTS } from '../data/weapons';
+import { perksOf } from '../data/perks';
 import { GRAPHICS, type QualityName } from '../data/graphics';
 import { WEATHER, WEATHER_ORDER } from '../data/weather';
 import type { StartPoint } from '../game/game';
@@ -584,6 +585,11 @@ export class Menu {
           el('span', { class: 'det-sub' }, `${d.designation} · ${d.role}`),
         ),
         el('p', { class: 'det-blurb' }, d.blurb),
+        el('section', { class: 'perks', 'aria-label': 'Perks' },
+          el('h4', { class: 'perks-title' }, 'Perks'),
+          el('ul', { class: 'perk-list' }, ...perksOf(id).map((pk) =>
+            el('li', { class: 'perk' }, el('span', { class: 'perk-name' }, pk.name), el('span', { class: 'perk-text' }, pk.text)))),
+        ),
         el('div', { class: 'arms' },
           tile('health', 'Health', `${hp}`, 'HP'),
           tile('gun', l?.cannon ? 'Main gun' : 'Gun', main, mainSub, !l?.gun && !l?.cannon),
