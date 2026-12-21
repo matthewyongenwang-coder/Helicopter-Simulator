@@ -591,6 +591,10 @@ export class Game {
     this.onNet?.(dt);
     const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside;
     const eye = inside && m.crewEye ? m.crewEye : m.eye;
+    const S = this.combat.bombSight;
+    this.rig.bombDip = S.on && S.run && live && !h.destroyed
+      ? Math.atan2(this.renderPos.y - S.y, Math.hypot(S.x - this.renderPos.x, S.z - this.renderPos.z))
+      : null;
     this.rig.update(dt, this.renderPos, this.renderQ, h.att.heading, sizeOf(this.aircraft), eye, live ? h.tel.vibration : 0, e.timeUniform.value);
     if (this.debugCam) {
       // Tests and screenshots: a fixed camera looking at a world point.

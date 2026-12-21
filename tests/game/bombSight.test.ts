@@ -88,6 +88,8 @@ describe('bomb sight', () => {
     }
     combat.update(1 / 60, p, idle(), true);
     expect(combat.bombSight.target).not.toBeNull();
+    // A target under the sight makes it a bomb run (the chase camera climbs for it).
+    expect(combat.bombSight.run).toBe(true);
 
     const events = dropAndWait(combat, p);
     const hit = events.find((e) => e.type === 'bombHit');

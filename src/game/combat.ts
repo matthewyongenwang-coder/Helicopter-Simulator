@@ -19,6 +19,8 @@ const G = 9.81;
 const BOMB_EJECT = 2;
 /** Share of the blast radius that does real damage: inside it the sight calls the target. */
 const BOMB_LETHAL = 0.6;
+/** A target this close to where the bombs would fall (m) makes it a bomb run. */
+const BOMB_RUN = 1500;
 
 /** The aircraft as combat sees it, at this frame's render pose. */
 export interface PlayerState {
@@ -210,6 +212,8 @@ export interface BombSight {
   radius: number;
   /** The live target nearest the impact point inside the lethal part of the blast, if any. */
   target: string | null;
+  /** On a bomb run: a compound or another pilot stands near the impact point. */
+  run: boolean;
 }
 
 /** Another pilot's missile, flown by their game and followed here from its reported track. */
@@ -402,7 +406,7 @@ export class Combat {
   reloading = 0;
   bombsLeft = 0;
   /** Where a bomb released now would land (aircraft with bombs aboard). */
-  readonly bombSight: BombSight = { on: false, x: 0, y: 0, z: 0, t: 0, radius: 0, target: null };
+  readonly bombSight: BombSight = { on: false, x: 0, y: 0, z: 0, t: 0, radius: 0, target: null, run: false };
   destroyedCount = 0;
   /** Seconds of combat so far: the clock compound rebuilds run on. */
   time = 0;
@@ -1483,6 +1487,8 @@ export class Combat {
     S.t = hit[3];
     S.radius = B.radius;
     S.target = this.nearestTarget(hit[0], hit[1], hit[2], B.radius * BOMB_LETHAL)?.name ?? null;
+    S.run = !!S.target || this.active.some((c) => !c.destroyed && Math.hypot(c.site.x - hit[0], c.site.z - hit[2]) < BOMB_RUN) ||
+      this.pilots.some((q) => q.alive && Math.hypot(q.x - hit[0], q.z - hit[2]) < BOMB_RUN);
   }
 
   private fireMissile(p: PlayerState): void {

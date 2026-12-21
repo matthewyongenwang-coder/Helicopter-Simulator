@@ -2814,19 +2814,31 @@ kbd {
 .bombsight line {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 2;
   stroke-linecap: round;
 }
 .bombsight .dot {
   fill: currentColor;
 }
+.bombsight .halo .ring,
+.bombsight .halo line {
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 4.5;
+}
+.bombsight .halo .dot {
+  fill: rgba(0, 0, 0, 0.55);
+  r: 3;
+}
+/* The fall time on a small dark pill, so it stays legible over the airframe. */
 .bombsight span {
-  margin-top: 2px;
+  margin-top: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(10, 12, 16, 0.55);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.01em;
   white-space: nowrap;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 .bombsight.hot {
   color: var(--danger);

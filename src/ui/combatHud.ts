@@ -130,8 +130,13 @@ export class CombatHud {
       root.append(m);
     }
     const ps = svg('svg', { viewBox: '-20 -20 40 40', width: 40, height: 40 });
-    ps.append(svg('circle', { class: 'ring', r: 11 }), svg('circle', { class: 'dot', r: 1.8 }));
-    for (const a of [0, 90, 180, 270]) ps.append(svg('line', { x1: 0, y1: -11, x2: 0, y2: -16, transform: `rotate(${a})` }));
+    // A dark halo under the bright marks, so the pipper reads over the jet and bright ground alike.
+    for (const cls of ['halo', 'mark']) {
+      const g = svg('g', { class: cls });
+      g.append(svg('circle', { class: 'ring', r: 11 }), svg('circle', { class: 'dot', r: 1.8 }));
+      for (const a of [0, 90, 180, 270]) g.append(svg('line', { x1: 0, y1: -11, x2: 0, y2: -16, transform: `rotate(${a})` }));
+      ps.append(g);
+    }
     this.pipper.append(ps, this.pipperArrow, this.pipperLabel);
     this.fallSvg = svg('svg', { class: 'fall-line', 'aria-hidden': 'true' });
     this.fallLine = svg('line', {});
