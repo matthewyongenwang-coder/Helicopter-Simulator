@@ -8,6 +8,8 @@ import { Owner } from './game/combat';
 import { Game, type SpawnLoad } from './game/game';
 import { keyLabel, loadSettings, saveSettings } from './game/settings';
 import { CombatHud } from './ui/combatHud';
+import { SensorOverlay } from './ui/sensorOverlay';
+import { SENSOR_LABEL } from './render/thermal';
 import { Hud } from './ui/hud';
 import { el, Menu } from './ui/menu';
 import { ControlsOverlay, SettingsOverlay } from './ui/overlays';
@@ -369,6 +371,8 @@ const matchHud = game.match ? new MatchHud(ui) : null;
 const barrelMark = el('div', { class: 'barrel-mark', 'aria-hidden': 'true' });
 const sightOverlay = el('div', { class: 'sight-overlay', 'aria-hidden': 'true' });
 ui.append(sightOverlay, barrelMark);
+/** The gunship's sensor view: its symbology over the picture. */
+const sensorOverlay = new SensorOverlay(ui);
 const matchView = game.match ? new MatchView(game.engine, game.match, (x, z) => game.env.ground(x, z), carrierAt) : null;
 if (game.world.arena) hud.minimap.bounds = game.world.arena.half;
 const pilotTags = new PilotTags(ui);
@@ -387,6 +391,7 @@ const project = (x: number, y: number, z: number) => {
 };
 let beepTimer = 0;
 let crackTimer = 0;
+let batteryTick = 0;
 let tickTimer = 0;
 let mapTimer = 0;
 
@@ -401,6 +406,10 @@ function combatAudio(dt: number): void {
     switch (e.type) {
       case 'gunFire': audio.gunShot(heavy); break;
       case 'cannonFire': audio.cannonShot(e.remote ? Math.max(12, dist) : 0); break;
+      case 'batteryFire':
+        // The rotary guns fire faster than a sound can start: one report in three for the miniguns.
+        if (e.size >= 0.3 || (batteryTick = (batteryTick + 1) % 3) === 0) audio.batteryShot(e.size);
+        break;
       case 'impact':
         // Shells (armour-piercing especially, which make no blast of their own) strike with a crack and a thud.
         if (e.shell) audio.shellImpact(dist, e.hit || !!e.wall);
@@ -472,7 +481,7 @@ function vehicleInstruments() {
 function combatPills(): [string, string][] {
   const c = game.combat, k = keyLabels();
   const out: [string, string][] = [];
-  if (c.incoming > 0) out.push(['warning blink', `Missile · ${k.flares} flares`]);
+  if (c.incoming > 0) out.push(['warning blink', c.loadout.autoDispense ? 'Missile · flares auto' : `Missile · ${k.flares} flares`]);
   else if (c.samLocking) out.push(['caution', 'SAM radar lock']);
   if (c.threats.length > 0 && c.incoming === 0) out.push(['caution', 'Under fire']);
   if (game.radarLock) out.push(['info', 'Radar tracking']);
@@ -559,7 +568,7 @@ game.onFrame = (dt) => {
       engine: h.engine,
       autohoverEngaged: h.autohover.engaged,
       autohoverActive: h.autohover.active,
-      autolandStatus: h instanceof Jet && h.autoland.engaged ? h.autoland.status : undefined,
+      autolandStatus: h instanceof Jet && h.autoland.engaged ? h.autoland.status : h instanceof Jet && h.orbit.engaged ? h.orbit.status : undefined,
       destroyed: h.destroyed,
       destroyedReason: h.destroyedReason,
       brake: h.brake,
@@ -606,6 +615,19 @@ game.onFrame = (dt) => {
       if (sp) barrelMark.style.transform = `translate(${sp.x}px, ${sp.y}px)`;
       barrelMark.classList.toggle('loading', game.combat.reloading > 0);
       sightOverlay.classList.toggle('on', game.rig.freeAim && game.rig.mode === 'cockpit' && game.rig.sight && !h.destroyed);
+      const sensor = game.rig.sensor && !h.destroyed;
+      sensorOverlay.visible = sensor;
+      ui.classList.toggle('sensor-view', sensor);
+      const B = game.combat.loadout.battery;
+      if (sensor && B && h instanceof Jet) {
+        const c = game.combat, k = keyLabels(), g = B[c.gunSel];
+        sensorOverlay.update({
+          mode: SENSOR_LABEL[game.engine.sensor.mode], fov: game.rig.sensorFov,
+          gun: g.short === '7.62' ? '7.62 MM' : `${g.short} MM`, rounds: c.batteryAmmo[c.gunSel] ?? 0,
+          range: c.aim.dist, tof: c.battery.tof, bears: c.battery.bears, orbit: h.orbit.phase,
+          keys: { zoom: k.zoom, mode: k.nightVision, gun: k.switchAmmo, lock: k.fireMissile },
+        });
+      }
     }
     if (game.match && matchHud) {
       matchHud.visible = true;
@@ -705,6 +727,12 @@ function releaseMouse(): void {
   game.gunHeld = game.missileHeld = false;
 }
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// The gunship's sensor: the wheel steps its field of view.
+canvas.addEventListener('wheel', (e) => {
+  if (!game.rig.sensor || game.mode !== 'fly') return;
+  e.preventDefault();
+  game.rig.zoomSensor(e.deltaY < 0 ? 1 : -1);
+}, { passive: false });
 canvas.addEventListener('pointerdown', (e) => {
   if (launching) {
     skipLaunch();

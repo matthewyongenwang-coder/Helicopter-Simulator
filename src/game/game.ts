@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
-import { isGround, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { isGround, isGunship, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { MATCH_RULES } from '../data/weapons';
 import { packIds, Trees } from './trees';
 import type { VehicleFeed } from '../render/cockpit';
@@ -448,6 +448,14 @@ export class Game {
     this.rig.aimYaw = at.heading;
     this.rig.aimPitch = 0.02;
     this.rig.sight = false;
+    // Gunships: the sensor under the nose, slaved to the guns out of the left side until it is used.
+    this.rig.gunship = isGunship(data);
+    this.rig.stare = null;
+    if (isJet(data) && data.gunship) {
+      this.rig.sensorAt.set(...data.gunship.sensor);
+      this.rig.aimYaw = at.heading - Math.PI / 2;
+      this.rig.aimPitch = -0.5;
+    }
     if (isGround(data) && this.rig.mode === 'cockpit') this.rig.mode = 'chase';
     this.flightTime = 0;
     this.padTimer = 0;
@@ -606,6 +614,9 @@ export class Game {
     m.shell.visible = true;
     if (inside) for (const o of m.hideInside ?? [m.shell]) o.visible = false;
     if (sight) m.shell.visible = false;
+    // The gunship's sensor looks out from under the nose: none of the airframe is in its picture.
+    m.root.visible = !this.rig.sensor;
+    e.sensor.on = this.rig.sensor && this.mode === 'fly';
     m.cockpit.visible = inside;
     // A tank's or IFV's turret is a small closed space: screen-space occlusion only smears its walls.
     this.engine.aoAmount = inside && m.kind === 'ground' ? 0.15 : 1;
@@ -765,6 +776,28 @@ export class Game {
     this.engine.scene.environmentIntensity = 0.35 + 0.45 * this.sky.daylight;
   }
 
+  /** The gunship's reticle on screen (normalised device coordinates), outside the sensor's own view. */
+  private readonly sensorNdc = { x: 0, y: 0 };
+
+  /**
+   * Lock the area under the gunship's sight: the aircraft flies a left-hand circle round it and
+   * the sensor stares at it. Locking again moves the circle to the new point.
+   */
+  private lockArea(j: Jet): void {
+    const a = this.combat.aim;
+    if (a.dist <= 0) {
+      this.lockEvent = { type: 'areaLock', on: false, none: true, x: j.pos.x, y: j.pos.y, z: j.pos.z };
+      return;
+    }
+    if (!j.orbit.engage(j, a.x, a.y, a.z)) {
+      this.lockEvent = { type: 'areaLock', on: false, none: true, x: a.x, y: a.y, z: a.z };
+      return;
+    }
+    this.rig.stare = { x: a.x, y: a.y, z: a.z };
+    this.lockEvent = { type: 'areaLock', on: true, x: a.x, y: a.y, z: a.z };
+  }
+  private lockEvent: CombatEvent | null = null;
+
   /** Fire a missile on the next frame (mouse or key). */
   fireMissile(): void {
     this.missileQueued = true;
@@ -797,10 +830,18 @@ export class Game {
       this.boresightY = THREE.MathUtils.clamp(this.aimV.y, -0.8, 0.8);
       this.boresightX = THREE.MathUtils.clamp(this.aimV.x, -0.8, 0.8);
     }
-    this.aimV.set(this.aimNdcX, this.aimNdcY, 0.5).unproject(cam).sub(cam.position).normalize();
     const ray = this.combatInput.ray!;
-    ray.ox = w.x; ray.oy = w.y; ray.oz = w.z;
-    ray.dx = this.aimV.x; ray.dy = this.aimV.y; ray.dz = this.aimV.z;
+    const gunship = h instanceof Jet && !!h.data.gunship;
+    if (gunship) {
+      // The gunship's sight line is the sensor's, whatever the view.
+      const sp = this.rig.sensorPos, sd = this.rig.sensorDir;
+      ray.ox = sp.x; ray.oy = sp.y; ray.oz = sp.z;
+      ray.dx = sd.x; ray.dy = sd.y; ray.dz = sd.z;
+    } else {
+      this.aimV.set(this.aimNdcX, this.aimNdcY, 0.5).unproject(cam).sub(cam.position).normalize();
+      ray.ox = w.x; ray.oy = w.y; ray.oz = w.z;
+      ray.dx = this.aimV.x; ray.dy = this.aimV.y; ray.dz = this.aimV.z;
+    }
     const inp = this.combatInput;
     const primary = live && (this.gunHeld || this.sim.actions.isHeld('fireGun'));
     const secondary = live && (this.missileHeld || this.sim.actions.isHeld('fireMissile'));
@@ -818,6 +859,14 @@ export class Game {
       inp.gun = secondary;
       inp.missile = false;
       inp.missileHeld = false;
+    } else if (L.battery) {
+      // The gunship: the left button fires the selected gun, the right one locks the area under
+      // the sight (or moves the lock there) and the aircraft flies the circle round it.
+      inp.cannon = false;
+      inp.gun = primary;
+      inp.missile = false;
+      inp.missileHeld = false;
+      if (live && this.missileQueued && h instanceof Jet) this.lockArea(h);
     } else if (!L.gun && L.missile) {
       // Launchers only: either button fires.
       inp.cannon = false;
@@ -883,6 +932,25 @@ export class Game {
     if (live) c.update(dt, p, inp, true);
     else if (this.mode === 'menu' && dt > 0) c.update(dt, p, inp, false);
     this.combatEvents = c.takeEvents();
+    if (this.lockEvent) {
+      this.combatEvents.push(this.lockEvent);
+      this.lockEvent = null;
+    }
+    if (gunship) {
+      // The orbit was broken (the pilot took the controls back): the sensor lets go of the point.
+      if (this.rig.stare && !(h as Jet).orbit.engaged) {
+        this.rig.stare = null;
+        this.combatEvents.push({ type: 'areaLock', on: false, x: p.x, y: p.y, z: p.z });
+      }
+      // Where the reticle goes on screen in the outside views: on what the sensor is looking at.
+      const a = c.aim, sp = this.rig.sensorPos, sd = this.rig.sensorDir;
+      if (a.dist > 0) this.aimV.copy(this.engine.toScene(a.x, a.y, a.z, this.aimV));
+      else this.engine.toScene(sp.x + sd.x * 3000, sp.y + sd.y * 3000, sp.z + sd.z * 3000, this.aimV);
+      this.aimV.project(cam);
+      const front = this.aimV.z < 1;
+      this.sensorNdc.x = front ? THREE.MathUtils.clamp(this.aimV.x, -0.95, 0.95) : 0;
+      this.sensorNdc.y = front ? THREE.MathUtils.clamp(this.aimV.y, -0.95, 0.95) : -0.95;
+    }
     if (this.injected.length) {
       this.combatEvents.push(...this.injected);
       this.injected.length = 0;
@@ -911,6 +979,7 @@ export class Game {
 
   private craterSweep = 1;
   private gatlingSpin = 0;
+  private propSpin = 0;
 
   /**
    * In a match, craters inside a team's base or airfield (where vehicles start) fill back in
@@ -1061,6 +1130,24 @@ export class Game {
       const bombs = m.bombs ?? [];
       const dropped = bombs.length - this.combat.bombsLeft;
       for (let i = 0; i < bombs.length; i++) bombs[i].visible = i >= dropped;
+      // Propellers: the blades turn with the engines; at speed they fade into a disc.
+      if (m.props) {
+        const P = b.data.engine.prop;
+        const spin = b.engine === 'running' ? 0.73 + 0.27 * b.spool : Math.max(0, b.spool) * 0.73;
+        this.propSpin += (spin - this.propSpin) * Math.min(1, dt * 0.8);
+        // Shown turning a little under 3 turns a second at full speed: faster only strobes on screen.
+        const w = this.propSpin * 2 * Math.PI * Math.min(2.8, (P?.rpm ?? 1000) / 60);
+        for (const p of m.props) {
+          p.blades.rotation.z -= w * dt;
+          (p.blur.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.smoothstep(this.propSpin, 0.3, 0.9) * 0.32;
+        }
+      }
+      // The gunship's rotary guns spin while their trigger is held.
+      if (m.gatlings?.length && this.combat.loadout.battery) {
+        const c = this.combat, firing = this.combatInput.gun && c.battery.bears && (c.batteryAmmo[c.gunSel] ?? 0) > 0 && !b.destroyed;
+        this.gatlingSpin += ((firing ? 60 : 0) - this.gatlingSpin) * Math.min(1, dt * (firing ? 8 : 1.5));
+        for (const g of m.gatlings) if (g.userData.gun === c.gunSel) g.rotation.z += this.gatlingSpin * dt;
+      }
     } else if (b instanceof GroundVehicle) {
       if (m.turret) m.turret.rotation.y = -b.turretYaw;
       // The crew's eye turns with the turret.
@@ -1150,6 +1237,7 @@ export class Game {
 
   /** Where the reticle sits on screen (normalised device y) for this vehicle and camera. */
   get aimNdcY(): number {
+    if (this.rig.gunship) return this.rig.sensor ? 0 : this.sensorNdc.y;
     if (this.rig.freeAim) return this.rig.mode === 'cockpit' ? 0 : AIM_NDC_GROUND;
     // Jets: the guns are fixed, so the reticle sits where the nose points (from the cockpit too).
     if (this.rig.bodyChase && this.rig.mode !== 'orbit') return this.boresightY;
@@ -1158,6 +1246,7 @@ export class Game {
 
   /** Where the reticle sits across the screen: the nose's line for a jet (the chase camera does not roll with it), else the centre. */
   get aimNdcX(): number {
+    if (this.rig.gunship) return this.rig.sensor ? 0 : this.sensorNdc.x;
     return this.rig.bodyChase && this.rig.mode !== 'orbit' && !this.rig.freeAim ? this.boresightX : 0;
   }
 
@@ -1218,6 +1307,21 @@ export class Game {
       missiles: c.missilesLeft, missilesMax: L.missile?.rails.length ?? 0,
       lock: c.lock.locked || this.radarLock, locking: c.lock.locked ? 1 : c.lock.progress, threat: c.incoming > 0 || c.samLocking,
     };
+    if (b instanceof Jet && L.battery) {
+      // The gunship: its battery, the sight line in body axes, the orbit and the countermeasures.
+      const q = this.tmpQ.set(this.renderQ.x, this.renderQ.y, this.renderQ.z, this.renderQ.w).invert();
+      const sd = this.tmpV.copy(this.rig.sensorDir).applyQuaternion(q);
+      const o = b.orbit;
+      return {
+        ...common, throttle: b.throttle, gearPos: b.gearPos, gearDown: b.gearDown, yaw: b.cmd.wy, aoa: b.alpha, mach: b.mach,
+        guns: L.battery.map((g, i) => ({ name: g.name, short: g.short, rounds: c.batteryAmmo[i] ?? 0, max: g.ammo })),
+        gunSel: c.gunSel, bears: c.battery.bears, tof: c.battery.tof, range: c.aim.dist,
+        sightAz: Math.atan2(-sd.z, -sd.x), sightEl: Math.atan2(sd.y, Math.hypot(sd.x, sd.z)),
+        orbit: o.phase, orbitR: o.radius, orbitDx: b.pos.x - o.cx, orbitDz: b.pos.z - o.cz, orbitText: o.engaged ? o.status : undefined,
+        flares: c.flaresLeft, flaresMax: L.flares, chaff: c.chaffLeft, chaffMax: L.chaff ?? 0, autoSalvos: c.autoSalvos,
+        props: b.engine === 'running' ? 0.73 + 0.27 * b.spool : b.spool * 0.73, power: b.spool * (0.25 + 0.75 * b.throttle),
+      };
+    }
     if (b instanceof Jet) {
       return {
         ...common, throttle: b.throttle, afterburner: b.afterburner, gearPos: b.gearPos, gearDown: b.gearDown, airbrake: b.airbrakeOut,
@@ -1302,13 +1406,22 @@ export class Game {
       if (this.rig.freeAim) this.rig.reset();
     }
     else if (a === 'landingLight') this.landingLightOn = !this.landingLightOn;
+    else if (a === 'nightVision' && this.rig.sensor) this.engine.sensor.cycle();
     else if (a === 'nightVision') this.engine.nightVision.toggle();
     else if (a === 'respawn' && this.mode === 'fly') this.respawn();
     else if (a === 'fireMissile') this.fireMissile();
     else if (a === 'flares') this.releaseFlares();
     else if (a === 'dropBomb') this.bombQueued = true;
     else if (a === 'switchAmmo') this.switchQueued = true;
-    else if (a === 'zoom' && this.rig.freeAim) {
+    else if (a === 'zoom' && this.rig.gunship && this.mode === 'fly') {
+      // From outside or the flight deck, zoom goes to the sensor; there it steps the field of view.
+      if (this.rig.sensor) this.rig.zoomSensor(1);
+      else {
+        this.rig.mode = 'cockpit';
+        this.rig.sight = true;
+        this.rig.reset();
+      }
+    } else if (a === 'zoom' && this.rig.freeAim) {
       // From the crew station, zoom goes to the sight; in the sight it changes magnification.
       if (this.rig.inside) this.rig.sight = true;
       else this.rig.sightFov = this.rig.sightFov > 12 ? 8 : 22;

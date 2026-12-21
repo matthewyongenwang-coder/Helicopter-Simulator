@@ -43,7 +43,15 @@ export interface JetData extends Common {
     gearDrag: number;
     brakeDrag: number;
   };
-  engine: { count: number; dryKN: number; abKN: number; spool: number };
+  /**
+   * Engines: count, dry and afterburner thrust (equal when there is no afterburner), spool time.
+   * `prop`: turboprops. Thrust is then shaft power through the propeller, `efficiency × power / airspeed`,
+   * capped at the static thrust, so it falls away with speed as a propeller's does.
+   */
+  engine: {
+    count: number; dryKN: number; abKN: number; spool: number;
+    prop?: { kw: number; staticKN: number; efficiency: number; diameter: number; blades: number; rpm: number };
+  };
   handling: {
     /** Most pitch, roll and yaw rate the stick commands, deg/s; the g limit and min/max speeds, m/s. */
     pitchRate: number;
@@ -62,6 +70,20 @@ export interface JetData extends Common {
   perf: { topSpeedKmh: number; ceiling: number };
   /** Wheels: nose and two mains, [x, y, z]. */
   gear: { points: [number, number, number][]; stroke: number };
+  /** Hull contact spheres [x, y, z, r] in place of the fighter-shaped default. */
+  hull?: [number, number, number, number][];
+  /**
+   * A side-firing gunship: the orbit its autopilot flies round a locked point (a left-hand pylon
+   * turn, so the guns out of the left side bear on it), and where its sensor turret sits.
+   */
+  gunship?: {
+    orbitRadius: number;
+    /** Height above the locked point, m. */
+    orbitHeight: number;
+    orbitKmh: number;
+    /** The sensor ball under the left side of the nose, body axes. */
+    sensor: [number, number, number];
+  };
 }
 
 export type GroundClass = 'mbt' | 'ifv' | 'spaa' | 'sam' | 'mlrs' | 'light';
@@ -99,6 +121,8 @@ export function kindOf(v: VehicleSpec): VehicleKind {
 export const isJet = (v: VehicleSpec): v is JetData => kindOf(v) === 'jet';
 export const isGround = (v: VehicleSpec): v is GroundData => kindOf(v) === 'ground';
 export const isHeli = (v: VehicleSpec): v is HeliData => kindOf(v) === 'heli';
+/** A side-firing gunship (the AC-130): flown like a jet, fought from its sensor. */
+export const isGunship = (v: VehicleSpec): v is JetData & { gunship: NonNullable<JetData['gunship']> } => isJet(v) && !!v.gunship;
 
 // ---- Jets ---------------------------------------------------------------------------
 
@@ -142,6 +166,36 @@ const f35: JetData = {
   handling: { pitchRate: 48, rollRate: 105, yawRate: 28, gLimit: 9, controlSpeed: 60, vectoring: false, rotateKmh: 290 },
   perf: { topSpeedKmh: 1930, ceiling: 15000 },
   gear: { points: [[0, -1.6, -4.6], [-1.45, -1.65, 0.6], [1.45, -1.65, 0.6]], stroke: 0.26 },
+};
+
+/**
+ * The AC-130 gunship: a four-turboprop transport with a battery of side-firing guns in its
+ * left side. Slow and heavy: it does not dogfight, it lifts off short, climbs to a few
+ * thousand feet over the fight and flies a left-hand pylon turn round the target while the
+ * sensor operator lays the guns. Armour round the crew and the guns, and buckets of flares.
+ */
+const ac130: JetData = {
+  id: 'ac130', kind: 'jet', name: 'AC-130U', designation: 'Spectre', role: 'Side-firing gunship',
+  blurb: 'A 105 mm howitzer, a 40 mm Bofors, a 25 mm Gatling and twin miniguns out of the left side. Lock an area and it flies the pylon turn for you.',
+  mass: { empty: 41000, maxTakeoff: 70300, crew: 1200, payloadStd: 7000 },
+  fuel: { capacity: 12000, burnRated: 2700, idleFraction: 0.3 },
+  body: { length: 29.8, width: 40.4, height: 11.7 },
+  damage: { fragility: 0.4, hardLanding: 4.2, crash: 10 },
+  // A thick, straight, flapped high wing: lifts off around 200 km/h.
+  wing: { area: 162.1, span: 40.4, clAlpha: 5.0, cl0: 0.75, clMax: 2.2, alphaStall: 16, aoaLimit: 14, cd0: 0.034, k: 0.042, cdAlpha: 0.4, gearDrag: 0.012, brakeDrag: 0.05 },
+  engine: {
+    count: 4, dryKN: 4 * 34, abKN: 4 * 34, spool: 3.5,
+    prop: { kw: 4 * 3430, staticKN: 4 * 36, efficiency: 0.8, diameter: 4.1, blades: 4, rpm: 1020 },
+  },
+  handling: { pitchRate: 9, rollRate: 30, yawRate: 7, gLimit: 2.5, controlSpeed: 42, vectoring: false, rotateKmh: 205 },
+  perf: { topSpeedKmh: 480, ceiling: 7600 },
+  // Nose wheel well forward under the flight deck; the mains in the sponsons either side of the hold.
+  gear: { points: [[0, -2.75, -9.6], [-2.2, -2.8, 0.9], [2.2, -2.8, 0.9]], stroke: 0.32 },
+  hull: [
+    [0, -1.5, -11.5, 1.0], [0, -1.3, -4, 1.25], [0, -1.0, 3.5, 1.1], [0, -0.4, 9.5, 0.6], [0, 0.4, 13.2, 0.5],
+    [-19.5, 2.1, 0.6, 0.35], [19.5, 2.1, 0.6, 0.35], [0, 8.3, 13.6, 0.4], [-7.6, 1.9, 13.6, 0.3], [7.6, 1.9, 13.6, 0.3],
+  ],
+  gunship: { orbitRadius: 1500, orbitHeight: 1300, orbitKmh: 300, sensor: [-1.6, -2.3, -10.8] },
 };
 
 // ---- Ground vehicles ------------------------------------------------------------------
@@ -231,11 +285,11 @@ const humvee: GroundData = {
   armor: { front: 8, side: 6, rear: 5, top: 4 },
 };
 
-export const JETS: Record<string, JetData> = { f16, f22, f35 };
+export const JETS: Record<string, JetData> = { f16, f22, f35, ac130 };
 export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
 
 export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND };
-export const JET_ORDER = ['f16', 'f22', 'f35'];
+export const JET_ORDER = ['f16', 'f22', 'f35', 'ac130'];
 export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee'];
 export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER];
 

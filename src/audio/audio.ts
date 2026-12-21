@@ -312,7 +312,22 @@ export class FlightAudio {
     const quiet = f.paused || f.destroyed ? 0 : 1;
     const n = Math.max(0, Math.min(1.1, f.rotorN));
     const inside = f.cockpit ? 0.5 : 1;
-    if (this.mode === 'jet') {
+    const prop = this.mode === 'jet' ? (d as { engine?: { prop?: { rpm: number; blades: number } } }).engine?.prop : undefined;
+    if (prop) {
+      // Turboprops: the deep drone of the blades passing (four props, beating a little against
+      // each other), a softer turbine whine and less exhaust roar than a jet.
+      const bpf = (prop.rpm / 60) * prop.blades * Math.max(0.05, n);
+      set(e.engine.frequency, bpf, 0.3);
+      set(e.engine2.frequency, bpf * 0.5 + 0.7, 0.3);
+      set(e.engineFilter.frequency, 180 + 420 * n * (0.6 + 0.4 * f.torque));
+      set(e.engineGain.gain, 0.14 * n * (0.5 + 0.5 * f.torque) * quiet * (f.cockpit ? 0.8 : 1));
+      set(e.whine.frequency, 700 + 1500 * n, 0.25);
+      set(e.whineGain.gain, 0.006 * n * n * quiet);
+      set(e.roarGain.gain, 0.07 * n * n * (0.5 + 0.5 * f.torque) * quiet * inside);
+      set(e.roarFilter.frequency, 220 + 700 * n);
+      set(e.abGain.gain, 0);
+      set(e.clatterGain.gain, 0);
+    } else if (this.mode === 'jet') {
       set(e.whine.frequency, 900 + 4200 * n, 0.2);
       set(e.whineGain.gain, 0.012 * n * n * quiet * (f.cockpit ? 1.4 : 1));
       set(e.roarGain.gain, 0.16 * n * n * (0.6 + 0.4 * f.torque) * quiet * inside);
@@ -466,6 +481,16 @@ export class FlightAudio {
     this.noiseHit(heavy ? 0.42 : 0.3, 'lowpass', heavy ? 2600 : 3600, 160, heavy ? 0.1 : 0.07);
     this.thump(heavy ? 0.5 : 0.3, heavy ? 140 : 180, 55, heavy ? 0.09 : 0.06);
     this.layer(this.brown, heavy ? 0.35 : 0.2, 'lowpass', 900, 120, 0.002, heavy ? 0.16 : 0.1, 0, 0.7, this.outside, 0.12);
+  }
+
+  /** One round from a gunship's battery, by the size of its blast: the howitzer, the Bofors, the rotary guns. */
+  batteryShot(size: number): void {
+    if (size > 2) this.cannonShot(0);
+    else if (size > 0.8) {
+      this.noiseHit(0.55, 'lowpass', 2200, 140, 0.12);
+      this.thump(0.9, 95, 38, 0.2);
+      this.layer(this.brown, 0.5, 'lowpass', 700, 90, 0.003, 0.5, 0, 0.7, this.outside, 0.4);
+    } else this.gunShot(size > 0.3);
   }
 
   /**

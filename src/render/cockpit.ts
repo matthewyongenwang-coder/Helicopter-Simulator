@@ -47,6 +47,30 @@ export interface VehicleFeed {
   threat?: boolean;
   /** Aircraft the radar can see, world positions. */
   contacts?: { x: number; y: number; z: number }[];
+  /** Gunship: the battery (selected gun first in `gunSel`), whether it bears and the round's flight time. */
+  guns?: { name: string; short: string; rounds: number; max: number }[];
+  gunSel?: number;
+  bears?: boolean;
+  tof?: number;
+  /** The sight line in body axes: angle forward of abeam left, and below the horizontal (rad); the range along it, m. */
+  sightAz?: number;
+  sightEl?: number;
+  range?: number;
+  /** The orbit: phase, radius, where the aircraft is from the locked point (m), the status line. */
+  orbit?: 'off' | 'inbound' | 'orbit';
+  orbitR?: number;
+  orbitDx?: number;
+  orbitDz?: number;
+  orbitText?: string;
+  /** Countermeasures left, and the warning system's salvos so far. */
+  flares?: number;
+  flaresMax?: number;
+  chaff?: number;
+  chaffMax?: number;
+  autoSalvos?: number;
+  /** Each engine's propeller speed 0–1 and power 0–1. */
+  props?: number;
+  power?: number;
 }
 
 /** One frame of what the cockpit shows and how its controls sit. */

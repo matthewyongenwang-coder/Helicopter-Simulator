@@ -184,6 +184,11 @@ export class CombatHud {
       else if (e.type === 'compoundRespawned') {
         if (e.compound.dist < 9000) this.say(`${e.compound.site.name} reoccupied`, 'warn');
       }
+      else if (e.type === 'areaLock') {
+        if (e.on) this.say(`Area locked · flying the orbit · ${f.keys.autohoverToggle} to break off`, 'ok');
+        else if (e.none) this.say('No lock · put the sight on the ground, airborne', 'warn');
+        else this.say('Orbit broken off · sensor released', 'info');
+      }
       else if (e.type === 'empty') {
         const msg = e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'bombs' ? 'No bombs left' : e.weapon === 'missile' ? (c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
         // Point the way to a reload, once in a while.
@@ -501,7 +506,7 @@ export class CombatHud {
     const c = f.combat, L = c.loadout, k = f.keys;
     let falling = 0;
     if (L.bombs) for (const b of c.bullets) if (b.fall && !b.remote) falling++;
-    const key = `${falling}|${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
+    const key = `${c.batteryAmmo.join(',')}|${c.gunSel}|${c.battery.bears}|${c.chaffLeft}|${falling}|${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
     if (key === this.lastPanel) return;
     this.lastPanel = key;
     const rows: HTMLElement[] = [];
@@ -514,6 +519,15 @@ export class CombatHud {
         const label = loaded ? `${q.name} · ${c.reloading > 0 ? 'loading' : 'ready'}` : q.name;
         rows.push(row(label, String(c.shellsLeft[i]), loaded ? `Click · ${k.fireGun}` : k.switchAmmo, c.shellsLeft[i] === 0));
       });
+    }
+    if (L.battery) {
+      // The gunship's guns, the selected one marked with whether it bears on the sight.
+      L.battery.forEach((g, i) => {
+        const sel = i === c.gunSel, left = c.batteryAmmo[i] ?? 0;
+        const label = sel ? `${g.name} · ${c.battery.bears ? 'in arc' : 'no arc'}` : g.name;
+        rows.push(row(label, String(left), sel ? `Click · ${k.fireGun}` : k.switchAmmo, left < g.ammo * 0.15));
+      });
+      rows.push(row('Lock area', '', `Right click · ${k.fireMissile}`, false));
     }
     if (L.gun) rows.push(row(L.cannon ? 'Coax MG' : L.gun.name, String(c.gunAmmo), L.cannon ? `Right click · ${k.fireMissile}` : `Click · ${k.fireGun}`, c.gunAmmo < L.gun.ammo * 0.15));
     if (L.bombs) rows.push(row(falling ? `Bombs · ${falling} falling` : 'Bombs', String(c.bombsLeft), k.dropBomb, c.bombsLeft === 0));
@@ -532,8 +546,9 @@ export class CombatHud {
       rows.push(row(c.artyQueue?.kind === 'heavy' ? 'Heavy missile · firing' : 'Heavy missile', String(c.heavyLeft), `Map · ${k.fireMissile}`, c.heavyLeft === 0));
       rows.push(el('div', { class: 'note' }, c.artyTarget ? 'Target picked · open the map to fire' : 'Open the map to pick a target'));
     }
-    if (L.flares > 0) rows.push(row('Flares', String(c.flaresLeft), k.flares, c.flaresLeft < L.salvo * 2));
-    if (!L.gun && !L.missile && !L.cannon && !L.artillery) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
+    if (L.flares > 0) rows.push(row(L.autoDispense ? 'Flares · auto' : 'Flares', String(c.flaresLeft), k.flares, c.flaresLeft < L.salvo * 2));
+    if (L.chaff) rows.push(row('Chaff', String(c.chaffLeft), k.flares, c.chaffLeft < (L.chaffSalvo ?? 0) * 2));
+    if (!L.gun && !L.missile && !L.cannon && !L.artillery && !L.battery) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
     if (c.destroyedCount > 0) rows.push(el('div', { class: 'note' }, `Compounds destroyed · ${c.destroyedCount}`));
     this.panel.replaceChildren(...rows);
   }
