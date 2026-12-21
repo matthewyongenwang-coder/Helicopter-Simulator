@@ -22,6 +22,8 @@ import { smoothstep, type TerrainSample } from './terrain';
 /** Half the side of the ground battle area, and of the air boundary, m. */
 export const ARENA_HALF = 3600;
 export const AIR_HALF = 6500;
+/** Fighter jets start this far out from the middle of the map (on their own side), m. */
+export const FIGHTER_START_X = 6000;
 /** Heavy aircraft start this far out from the middle of the map (on their own side), m. */
 export const HEAVY_START_X = 8000;
 /** Their air boundary: wider than everyone else's, so they can start out there and turn round. */
