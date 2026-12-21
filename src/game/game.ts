@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
-import { isGround, isGunship, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { bombCount, MATCH_RULES } from '../data/weapons';
 import { packIds, Trees } from './trees';
 import type { VehicleFeed } from '../render/cockpit';
@@ -84,6 +84,8 @@ export interface StartPoint extends SpawnPoint {
 const START_RANGE = { heli: 30000, jet: 40000, ground: 25000 } as const;
 /** A match: helicopters start hovering this high over their pad, jets this high (m) and fast (m/s) over the runway. */
 const MATCH_AIR_START = { heli: 60, jet: 600, jetSpeed: 220 } as const;
+/** A match: heavy aircraft start this high (m above the ground) and at this fraction of their top speed. */
+const MATCH_HEAVY_START = { altitude: 1300, speedFraction: 0.75 } as const;
 
 export interface SpawnLoad {
   fuelFraction?: number;
@@ -495,7 +497,12 @@ export class Game {
       // Aircraft start already flying (helicopters in a hover over the pad, jets in the climb
       // out over the runway, toward the enemy): no sitting on the ground to be picked off.
       const kind = kindOf(data);
-      if (kind === 'heli') this.spawn(data, spot, MATCH_AIR_START.heli, 0);
+      if (isHeavyAircraft(data)) {
+        // Bombers and gunships start far out, flying in: they need the room, and the trip in.
+        const start = this.match.heavyStart(this.team, Math.floor(Math.random() * 5));
+        const speed = Math.min(MATCH_AIR_START.jetSpeed, (data.perf.topSpeedKmh / 3.6) * MATCH_HEAVY_START.speedFraction);
+        this.spawn(data, start, MATCH_HEAVY_START.altitude, speed);
+      } else if (kind === 'heli') this.spawn(data, spot, MATCH_AIR_START.heli, 0);
       else if (kind === 'jet') {
         const b = this.match.arena.bases[this.team];
         this.spawn(data, { ...spot, heading: b.heading }, MATCH_AIR_START.jet + (Math.random() - 0.5) * 120, MATCH_AIR_START.jetSpeed);
@@ -1401,7 +1408,7 @@ export class Game {
       this.outside = 0;
       return;
     }
-    const lim = isGround(this.aircraft) ? A.half + 300 : A.airHalf;
+    const lim = isGround(this.aircraft) ? A.half + 300 : isHeavyAircraft(this.aircraft) ? A.heavyAirHalf : A.airHalf;
     const out = Math.max(Math.abs(h.pos.x), Math.abs(h.pos.z)) > lim;
     this.outside = out ? this.outside + dt : 0;
     if (this.outside > OUT_OF_BOUNDS) h.takeHit(10, 'Left the battlefield');
