@@ -1,6 +1,6 @@
 import { AIRCRAFT, AIRCRAFT_ORDER } from '../data/aircraft';
 import { isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type VehicleKind } from '../data/vehicles';
-import { LOADOUTS } from '../data/weapons';
+import { bombCount, LOADOUTS } from '../data/weapons';
 import { perksOf } from '../data/perks';
 import { GRAPHICS, type QualityName } from '../data/graphics';
 import { WEATHER, WEATHER_ORDER } from '../data/weather';
@@ -577,6 +577,9 @@ export class Menu {
     const mainSub = l?.cannon ? l.cannon.shells.map((q) => `${q.ammo} ${q.short}`).join(' · ') : l?.gun ? `${fmt(l.gun.ammo)} rounds` : 'Unarmed';
     const missileSub = l?.missile ? (l.missile.guidance === 'saclos' ? 'Wire-guided' : l.missile.guidance === 'air' ? 'Air targets' : 'Lock-on') : 'Unarmed';
     const selected = id === this.aircraft;
+    // A bomber with no gun or missiles: its bomb load and decoys instead.
+    const bomber = !!l?.bombs && l.bombs.length > 1 && !l.gun && !l.cannon && !l.missile;
+    const heaviest = l?.bombs?.reduce((a, b) => (b.damage > a.damage ? b : a));
     this.details.replaceChildren(
       el('div', { class: 'det-scroll' },
         this.thumb(id, 'det-thumb'),
@@ -590,12 +593,19 @@ export class Menu {
           el('ul', { class: 'perk-list' }, ...perksOf(id).map((pk) =>
             el('li', { class: 'perk' }, el('span', { class: 'perk-name' }, pk.name), el('span', { class: 'perk-text' }, pk.text)))),
         ),
-        el('div', { class: 'arms' },
-          tile('health', 'Health', `${hp}`, 'HP'),
-          tile('gun', l?.cannon ? 'Main gun' : 'Gun', main, mainSub, !l?.gun && !l?.cannon),
-          tile('missile', 'Missiles', l?.missile ? String(l.missile.rails.length) : 'None', missileSub, !l?.missile),
-          l?.bombs ? tile('missile', 'Bombs', String(l.bombs.count), l.bombs.name) : tile('flare', 'Flares', String(l?.flares ?? 0), l?.flares ? `${l.salvo} per release` : 'None', !l?.flares),
-        ),
+        bomber
+          ? el('div', { class: 'arms' },
+            tile('health', 'Health', `${hp}`, 'HP'),
+            tile('missile', 'Bombs', String(bombCount(l)), `${l.bombs!.length} types`),
+            tile('missile', 'Heaviest', heaviest!.short, heaviest!.name),
+            tile('flare', 'Flares', String(l.flares), `${l.salvo} per release`),
+          )
+          : el('div', { class: 'arms' },
+            tile('health', 'Health', `${hp}`, 'HP'),
+            tile('gun', l?.cannon ? 'Main gun' : 'Gun', main, mainSub, !l?.gun && !l?.cannon),
+            tile('missile', 'Missiles', l?.missile ? String(l.missile.rails.length) : 'None', missileSub, !l?.missile),
+            l?.bombs ? tile('missile', 'Bombs', String(bombCount(l)), l.bombs.length > 1 ? `${l.bombs.length} types` : l.bombs[0].name) : tile('flare', 'Flares', String(l?.flares ?? 0), l?.flares ? `${l.salvo} per release` : 'None', !l?.flares),
+          ),
         el('div', { class: 'bars' },
           bar('Health', hp / HEALTH_MAX, `${hp} HP`),
           ...statsOf(kind).map((s, i) => bar(s.label, s.get(id) / statMax(kind, i), s.show(s.get(id)))),

@@ -179,6 +179,7 @@ export class CombatHud {
         this.cardFor = e.compound;
         this.cardTimer = 4;
       }
+      else if (e.type === 'bombSelect') this.say(`${e.name} · ${e.left} left`, 'info');
       else if (e.type === 'bombHit') {
         if (e.kills > 1) this.say(`Direct hit · ${e.kills} targets destroyed`, 'ok');
         else if (e.kills === 1) this.say(`Direct hit · ${e.killed} destroyed`, 'ok');
@@ -511,7 +512,7 @@ export class CombatHud {
     const c = f.combat, L = c.loadout, k = f.keys;
     let falling = 0;
     if (L.bombs) for (const b of c.bullets) if (b.fall && !b.remote) falling++;
-    const key = `${c.batteryAmmo.join(',')}|${c.gunSel}|${c.battery.bears}|${c.chaffLeft}|${falling}|${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
+    const key = `${c.batteryAmmo.join(',')}|${c.gunSel}|${c.battery.bears}|${c.chaffLeft}|${falling}|${c.bombType}|${c.bombsTotal}|${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
     if (key === this.lastPanel) return;
     this.lastPanel = key;
     const rows: HTMLElement[] = [];
@@ -535,7 +536,13 @@ export class CombatHud {
       rows.push(row('Lock area', '', `Right click · ${k.fireMissile}`, false));
     }
     if (L.gun) rows.push(row(L.cannon ? 'Coax MG' : L.gun.name, String(c.gunAmmo), L.cannon ? `Right click · ${k.fireMissile}` : `Click · ${k.fireGun}`, c.gunAmmo < L.gun.ammo * 0.15));
-    if (L.bombs) rows.push(row(falling ? `Bombs · ${falling} falling` : 'Bombs', String(c.bombsLeft), k.dropBomb, c.bombsLeft === 0));
+    if (L.bombs && L.bombs.length > 1) {
+      // A bomb bay: the type selected and how many of it are left, then the rest of the load.
+      const B = c.bomb!, stick = B.stick ?? 1;
+      rows.push(row(falling ? `${B.name} · ${falling} falling` : B.name, String(c.bombsLeft), stick > 1 ? `${k.dropBomb} · ${stick}` : k.dropBomb, c.bombsLeft === 0));
+      const rest = L.bombs.map((b, i) => (i === c.bombType ? '' : `${b.short} ${c.bombStock[i]}`)).filter(Boolean).join(' · ');
+      rows.push(row('Next type', el('b', { class: 'num small' }, rest), k.switchAmmo, false));
+    } else if (L.bombs) rows.push(row(falling ? `Bombs · ${falling} falling` : 'Bombs', String(c.bombsLeft), k.dropBomb, c.bombsLeft === 0));
     if (L.missile) {
       // A big rack gets slimmer pips so the row keeps its width.
       const pips = el('b', { class: L.missile.rails.length > 12 ? 'pips dense' : 'pips' });
@@ -553,7 +560,7 @@ export class CombatHud {
     }
     if (L.flares > 0) rows.push(row(L.autoDispense ? 'Flares · auto' : 'Flares', String(c.flaresLeft), k.flares, c.flaresLeft < L.salvo * 2));
     if (L.chaff) rows.push(row('Chaff', String(c.chaffLeft), k.flares, c.chaffLeft < (L.chaffSalvo ?? 0) * 2));
-    if (!L.gun && !L.missile && !L.cannon && !L.artillery && !L.battery) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
+    if (!L.gun && !L.missile && !L.cannon && !L.artillery && !L.battery && !L.bombs?.length) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
     if (c.destroyedCount > 0) rows.push(el('div', { class: 'note' }, `Compounds destroyed · ${c.destroyedCount}`));
     this.panel.replaceChildren(...rows);
   }

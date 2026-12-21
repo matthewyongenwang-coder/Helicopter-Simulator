@@ -1,5 +1,5 @@
 import { ColliderKind } from '../world/structures';
-import { BATTERY_ARC, CHAFF, COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, type ArtilleryRound, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
+import { BATTERY_ARC, CHAFF, COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, type ArtilleryRound, type BombKind, type BombSpec, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
@@ -21,6 +21,9 @@ const BOMB_EJECT = 2;
 const BOMB_LETHAL = 0.6;
 /** A target this close to where the bombs would fall (m) makes it a bomb run. */
 const BOMB_RUN = 1500;
+/** Bomb models as other pilots' games are told them: a fired round's tracer field is BOMB_CODE + its index. */
+export const BOMB_KINDS: readonly BombKind[] = ['mk82', 'mk84', 'cbu', 'jdam', 'mop', 'bomblet'];
+export const BOMB_CODE = 10;
 
 /** The aircraft as combat sees it, at this frame's render pose. */
 export interface PlayerState {
@@ -189,6 +192,15 @@ export interface Bullet {
   bomb?: boolean;
   /** A bomb of this aircraft's: where it will come down, and the combat time it gets there. */
   fall?: BombFall;
+  /** A bomb's model, and the size of its burst (default 3). */
+  kind?: BombKind;
+  size?: number;
+  /** A cluster dispenser, still closed. */
+  cluster?: BombSpec['cluster'];
+  /** One of a cluster's bomblets: it bursts without a report of its own. */
+  bomblet?: boolean;
+  /** A guided bomb's aim: a point, or another pilot followed as they move. */
+  guide?: { x: number; y: number; z: number; pilot: number | null; accel: number };
 }
 
 /** Where a bomb will strike the ground, and when (combat time). */
@@ -312,7 +324,9 @@ export type CombatEvent =
   | { type: 'cannonFire'; x: number; y: number; z: number; dx: number; dy: number; dz: number; remote?: boolean }
   | { type: 'artyLaunch'; x: number; y: number; z: number; heavy: boolean }
   | { type: 'artyImpact'; x: number; y: number; z: number; heavy: boolean }
-  | { type: 'bombRelease'; x: number; y: number; z: number }
+  | { type: 'bombRelease'; x: number; y: number; z: number; kind?: BombKind }
+  /** The bomb selector moved to another type (by hand, or because the last one ran out). */
+  | { type: 'bombSelect'; name: string; left: number }
   /**
    * One of this aircraft's bombs went off: whether it hurt anything, the targets it destroyed
    * (and the first one's name), and when it hurt nothing, how far it fell from the nearest
@@ -421,7 +435,26 @@ export class Combat {
   shellsLeft: number[] = [];
   shell = 0;
   reloading = 0;
-  bombsLeft = 0;
+  /** Bombs left of each type in the loadout, and the type selected. */
+  bombStock: number[] = [];
+  bombType = 0;
+  /** Bombs left of the selected type. */
+  get bombsLeft(): number {
+    return this.bombStock[this.bombType] ?? 0;
+  }
+  set bombsLeft(n: number) {
+    if (this.bombStock.length) this.bombStock[this.bombType] = n;
+  }
+  /** Every bomb still aboard. */
+  get bombsTotal(): number {
+    let n = 0;
+    for (const k of this.bombStock) n += k;
+    return n;
+  }
+  /** The bomb type selected. */
+  get bomb(): BombSpec | undefined {
+    return this.loadout.bombs?.[this.bombType];
+  }
   /** Where a bomb released now would land (aircraft with bombs aboard). */
   readonly bombSight: BombSight = { on: false, x: 0, y: 0, z: 0, t: 0, radius: 0, target: null, run: false };
   destroyedCount = 0;
@@ -472,6 +505,9 @@ export class Combat {
   private queuedRounds: QueuedRound[] = [];
   private gunAcc = 0;
   private bombTimer = 0;
+  /** Bombs of a stick still to go, and their type. */
+  private stickLeft = 0;
+  private stickType = 0;
   private sightTimer = 0;
   /** This frame's barrel, for launchers on a turret. */
   private barrel: CombatInput['barrel'] = null;
@@ -500,7 +536,9 @@ export class Combat {
     this.shellsLeft = this.loadout.cannon?.shells.map((q) => q.ammo) ?? [];
     this.shell = 0;
     this.reloading = 0;
-    this.bombsLeft = this.loadout.bombs?.count ?? 0;
+    this.bombStock = this.loadout.bombs?.map((b) => b.count) ?? [];
+    this.bombType = 0;
+    this.stickLeft = 0;
     this.missilesLeft = this.loadout.missile?.rails.length ?? 0;
     this.rocketsLeft = this.loadout.artillery?.rocket.count ?? 0;
     this.heavyLeft = this.loadout.artillery?.heavy.count ?? 0;
@@ -548,7 +586,7 @@ export class Combat {
   get fullyArmed(): boolean {
     const L = this.loadout;
     return this.gunAmmo >= (L.gun?.ammo ?? 0) && this.missilesLeft >= (L.missile?.rails.length ?? 0) && this.flaresLeft >= L.flares &&
-      this.bombsLeft >= (L.bombs?.count ?? 0) && (L.cannon?.shells ?? []).every((q, i) => this.shellsLeft[i] >= q.ammo) &&
+      (L.bombs ?? []).every((b, i) => this.bombStock[i] >= b.count) && (L.cannon?.shells ?? []).every((q, i) => this.shellsLeft[i] >= q.ammo) &&
       this.rocketsLeft >= (L.artillery?.rocket.count ?? 0) && this.heavyLeft >= (L.artillery?.heavy.count ?? 0) &&
       this.chaffLeft >= (L.chaff ?? 0) && (L.battery ?? []).every((g, i) => this.batteryAmmo[i] >= g.ammo);
   }
@@ -589,16 +627,18 @@ export class Combat {
     // Shells and bombs come aboard one at a time, like missiles.
     const shells = L.cannon?.shells ?? [];
     const short = shells.findIndex((q, i) => this.shellsLeft[i] < q.ammo);
-    const bombShort = this.bombsLeft < (L.bombs?.count ?? 0);
+    const bombI = (L.bombs ?? []).findIndex((b, i) => this.bombStock[i] < b.count);
+    const bombShort = bombI >= 0;
     // A rocket pod is swapped round by round here; the heavy missile goes in last.
     const rocketShort = this.rocketsLeft < (L.artillery?.rocket.count ?? 0);
     const heavyShort = this.heavyLeft < (L.artillery?.heavy.count ?? 0);
     if (short >= 0 || bombShort || rocketShort || heavyShort) {
       this.shellAcc += dt;
-      if (this.shellAcc >= missileEvery * (short >= 0 ? 0.12 : rocketShort ? 2 : heavyShort ? 4 : 1)) {
+      const each = short >= 0 ? 0.12 : bombShort ? (L.bombs![bombI].load ?? 1) : rocketShort ? 2 : heavyShort ? 4 : 1;
+      if (this.shellAcc >= missileEvery * each) {
         this.shellAcc = 0;
         if (short >= 0) this.shellsLeft[short]++;
-        else if (bombShort) this.bombsLeft++;
+        else if (bombShort) this.bombStock[bombI]++;
         else if (rocketShort) this.rocketsLeft++;
         else this.heavyLeft++;
       }
@@ -1161,9 +1201,21 @@ export class Combat {
         else if (this.reloading <= 0) this.fireCannon(p, input);
       }
     }
-    if (L.bombs && input.bomb && p.alive) {
-      if (this.bombsLeft <= 0) this.events.push({ type: 'empty', weapon: 'bombs' });
-      else this.dropBomb(p);
+    if (L.bombs) {
+      // The shell selector steps through the bomb types on a vehicle with no main gun.
+      if (input.switchAmmo && !C && L.bombs.length > 1) this.selectBomb(true);
+      if (input.bomb && p.alive) {
+        if (this.bombsTotal <= 0) this.events.push({ type: 'empty', weapon: 'bombs' });
+        else {
+          if (this.bombsLeft <= 0) this.selectBomb(false);
+          // A press lets go a whole stick, rippled out one at a time.
+          if (this.stickLeft <= 0 && this.bombTimer <= 0) {
+            this.stickType = this.bombType;
+            this.stickLeft = Math.min(this.bomb!.stick ?? 1, this.bombsLeft);
+          }
+        }
+      }
+      if (this.stickLeft > 0 && p.alive) this.dropBomb(p);
     }
 
     if (L.artillery) this.updateArtillery(dt, p, input, L.artillery.rocket, L.artillery.heavy);
@@ -1499,21 +1551,102 @@ export class Combat {
     this.events.push({ type: 'batteryFire', gun: this.gunSel, size: g.blast || 0.2, x: sol[0], y: sol[1], z: sol[2], dx: sol[3], dy: sol[4], dz: sol[5] });
   }
 
-  /** Release a bomb: it leaves with the aircraft's velocity and falls. */
+  /**
+   * Step the selector to the next bomb type. By hand it goes to the next type whatever is
+   * left of it; when a type runs out, to the next one that still has bombs.
+   */
+  private selectBomb(manual: boolean): void {
+    const n = this.bombStock.length;
+    if (n < 2) return;
+    let i = this.bombType;
+    for (let k = 1; k <= n; k++) {
+      const j = (this.bombType + k) % n;
+      if (manual || this.bombStock[j] > 0) {
+        i = j;
+        break;
+      }
+    }
+    if (i === this.bombType) return;
+    this.bombType = i;
+    this.events.push({ type: 'bombSelect', name: this.bomb!.name, left: this.bombsLeft });
+  }
+
+  /** Release the next bomb of the stick: it leaves with the aircraft's velocity and falls. */
   private dropBomb(p: PlayerState): void {
     if (this.bombTimer > 0) return;
-    this.bombTimer = 0.35;
-    const B = this.loadout.bombs!;
-    this.bombsLeft--;
-    const o = this.rotate(p, this.bombsLeft % 2 ? 1.4 : -1.4, -0.9, 0, this.v);
+    const t = this.stickType, B = this.loadout.bombs![t];
+    if (!B || this.bombStock[t] <= 0) {
+      this.stickLeft = 0;
+      return;
+    }
+    // Which one of this type it is picks its rack: the model empties the same racks in the same order.
+    const k = B.count - this.bombStock[t];
+    this.bombStock[t]--;
+    this.stickLeft--;
+    this.bombTimer = this.stickLeft > 0 ? (B.interval ?? 0.13) : 0.35;
+    const st = B.from?.length ? B.from[k % B.from.length] : [k % 2 ? 1.4 : -1.4, -0.9, 0];
+    const o = this.rotate(p, st[0], st[1], st[2], this.v);
     const x = p.x + o[0], y = p.y + o[1], z = p.z + o[2], vy = p.vy - BOMB_EJECT;
     const hit = this.bombImpact(x, y, z, p.vx, vy, p.vz);
+    // Guided: it takes the target nearest where it would have fallen, and steers for it.
+    const aim = B.guided && hit ? this.targetPoint(hit[0], hit[1], hit[2], B.guided.reach) : null;
     this.bullets.push({
       x, y, z, vx: p.vx, vy, vz: p.vz,
-      life: 90, owner: Owner.Player, damage: B.damage, splash: B.radius, pen: 120, bomb: true, tracer: false, nearMissed: true,
-      fall: hit ? { x: hit[0], y: hit[1], z: hit[2], at: this.time + hit[3] } : undefined,
+      life: 90, owner: Owner.Player, damage: B.damage, splash: B.radius, pen: B.pen ?? 120, bomb: true, tracer: false, nearMissed: true,
+      kind: B.kind, size: B.blast ?? 3, cluster: B.cluster, guide: aim && B.guided ? { ...aim, accel: B.guided.accel } : undefined,
+      fall: hit ? { x: aim?.x ?? hit[0], y: aim?.y ?? hit[1], z: aim?.z ?? hit[2], at: this.time + hit[3] } : undefined,
     });
-    this.events.push({ type: 'bombRelease', x: p.x, y: p.y, z: p.z });
+    if (this.recordShots) this.firedRounds.push(x, y, z, p.vx, vy, p.vz, this.time, BOMB_CODE + BOMB_KINDS.indexOf(B.kind));
+    this.events.push({ type: 'bombRelease', x: p.x, y: p.y, z: p.z, kind: B.kind });
+    if (this.stickLeft <= 0 && this.bombStock[t] <= 0 && this.bombType === t) this.selectBomb(false);
+  }
+
+  /** A guided bomb: steer so the fall ends on the target, as far as the fins allow. */
+  private steerBomb(b: Bullet, dt: number): void {
+    const g = b.guide!;
+    if (g.pilot !== null) {
+      const q = this.pilots.find((q) => q.id === g.pilot);
+      if (q?.alive) {
+        g.x = q.x;
+        g.y = q.y;
+        g.z = q.z;
+      }
+    }
+    const dy = b.y - g.y;
+    if (dy <= 0) return;
+    const t = (b.vy + Math.sqrt(b.vy * b.vy + 2 * G * dy)) / G;
+    if (t < 0.1) return;
+    let ex = (g.x - b.x) / t - b.vx, ez = (g.z - b.z) / t - b.vz;
+    const e = Math.hypot(ex, ez), max = g.accel * dt;
+    if (e > max) {
+      ex *= max / e;
+      ez *= max / e;
+    }
+    b.vx += ex;
+    b.vz += ez;
+    if (b.fall) {
+      b.fall.x = g.x;
+      b.fall.y = g.y;
+      b.fall.z = g.z;
+      b.fall.at = this.time + t;
+    }
+  }
+
+  /** A cluster dispenser splits: its bomblets carry on down, spread over a circle round where it was falling. */
+  private openCluster(b: Bullet, ground: number): void {
+    const C = b.cluster!;
+    const h = Math.max(1, b.y - ground);
+    const tf = (b.vy + Math.sqrt(b.vy * b.vy + 2 * G * h)) / G;
+    for (let k = 0; k < C.bomblets; k++) {
+      const a = this.rand() * Math.PI * 2, r = C.spread * Math.sqrt(this.rand());
+      this.bullets.push({
+        x: b.x, y: b.y, z: b.z,
+        vx: b.vx + (Math.cos(a) * r) / tf, vy: b.vy * (0.92 + this.rand() * 0.16), vz: b.vz + (Math.sin(a) * r) / tf,
+        life: 60, owner: b.owner, damage: C.damage, splash: C.radius, pen: 60, bomb: true, bomblet: true, kind: 'bomblet',
+        size: 0.9, tracer: false, nearMissed: true, remote: b.remote,
+      });
+    }
+    if (!b.remote) this.events.push({ type: 'explosion', x: b.x, y: b.y, z: b.z, size: 0.35 });
   }
 
   /**
@@ -1521,10 +1654,12 @@ export class Combat {
    * this round's events began (a direct hit is scored before the burst), for a bomb's report.
    */
   private burst(b: Bullet, x: number, y: number, z: number, mark = this.events.length): void {
-    const size = b.bomb ? 3 : b.blast ?? Math.min(1.4, 0.35 + b.splash * 0.09);
+    // Another pilot's bomb: what it does comes from their game, with its blast.
+    if (b.remote && b.bomb) return;
+    const size = b.size ?? (b.bomb ? 3 : b.blast ?? Math.min(1.4, 0.35 + b.splash * 0.09));
     this.events.push({ type: 'explosion', x, y, z, size });
     if (b.remote) return;
-    if (b.bomb && b.owner === Owner.Player) {
+    if (b.bomb && b.owner === Owner.Player && !b.bomblet) {
       // Nearest target before the blast takes any of it away, for a miss distance.
       const near = this.nearestTarget(x, y, z, 600);
       this.blastAll(b, x, y, z);
@@ -1586,6 +1721,31 @@ export class Combat {
     return [px, this.surface(px, pz), pz, t];
   }
 
+  /** Where the live target nearest a point stands (within `reach`): a compound part's centre, or another pilot. */
+  private targetPoint(x: number, y: number, z: number, reach: number): { x: number; y: number; z: number; pilot: number | null } | null {
+    let best: { x: number; y: number; z: number; pilot: number | null } | null = null, bd = reach;
+    for (const c of this.active) {
+      if (c.destroyed || Math.hypot(c.site.x - x, c.site.z - z) > c.site.half * 1.6 + reach) continue;
+      for (const q of c.parts) {
+        if (q.dead) continue;
+        const d = this.boxDistance(q, x, y, z);
+        if (d < bd) {
+          bd = d;
+          best = { x: q.cx, y: q.cy, z: q.cz, pilot: null };
+        }
+      }
+    }
+    for (const q of this.pilots) {
+      if (!q.alive) continue;
+      const d = Math.hypot(q.x - x, q.y - y, q.z - z);
+      if (d < bd) {
+        bd = d;
+        best = { x: q.x, y: q.y, z: q.z, pilot: q.id };
+      }
+    }
+    return best;
+  }
+
   /** The nearest live compound part or other pilot within `reach` of a point, and its distance. */
   private nearestTarget(x: number, y: number, z: number, reach: number): { d: number; name: string } | null {
     let best: { d: number; name: string } | null = null;
@@ -1607,7 +1767,7 @@ export class Combat {
 
   /** Keep the bomb sight on where the next bomb would land, while there are bombs to drop. */
   private updateBombSight(dt: number, p: PlayerState, live: boolean): void {
-    const S = this.bombSight, B = this.loadout.bombs;
+    const S = this.bombSight, B = this.bomb;
     if (!B || this.bombsLeft <= 0 || !live || !p.alive) {
       S.on = false;
       return;
@@ -1626,8 +1786,9 @@ export class Combat {
     S.y = hit[1];
     S.z = hit[2];
     S.t = hit[3];
-    S.radius = B.radius;
-    S.target = this.nearestTarget(hit[0], hit[1], hit[2], B.radius * BOMB_LETHAL)?.name ?? null;
+    // A cluster's footprint is the circle its bomblets cover; a guided bomb reaches out for a target.
+    S.radius = B.cluster ? B.cluster.spread + B.cluster.radius : B.radius;
+    S.target = this.nearestTarget(hit[0], hit[1], hit[2], B.guided ? B.guided.reach : S.radius * BOMB_LETHAL)?.name ?? null;
     S.run = !!S.target || this.active.some((c) => !c.destroyed && Math.hypot(c.site.x - hit[0], c.site.z - hit[2]) < BOMB_RUN) ||
       this.pilots.some((q) => q.alive && Math.hypot(q.x - hit[0], q.z - hit[2]) < BOMB_RUN);
   }
@@ -1893,12 +2054,20 @@ export class Combat {
       const b = list[i];
       const ax = b.x, ay = b.y, az = b.z;
       const mark = this.events.length;
+      if (b.guide) this.steerBomb(b, dt);
       b.vy -= G * dt;
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.z += b.vz * dt;
       b.life -= dt;
       let gone = false;
+      if (b.cluster && b.vy < 0) {
+        const s = this.surface(b.x, b.z);
+        if (b.y - s < b.cluster.openAgl) {
+          this.openCluster(b, s);
+          continue;
+        }
+      }
       // A wall on this step stops the round there: anything beyond it is out of reach.
       const wall = !!this.solids && this.solids.test(ax, ay, az, b.x, b.y, b.z, this.solidHit);
       if (wall) {
@@ -1906,7 +2075,9 @@ export class Combat {
         b.y = this.solidHit.y;
         b.z = this.solidHit.z;
       }
-      if (b.remote) {
+      if (b.remote && b.bomb) {
+        // Another pilot's bomb is for the eye: it falls to the ground (their game sends its blast).
+      } else if (b.remote) {
         // Stopped by an aircraft or a compound, with sparks; the pilot who fired it scores the hit.
         const meD = p.alive ? segPointDist(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z) : Infinity;
         const pilot = meD < p.radius ? null : this.pilotOnSegment(ax, ay, az, b.x, b.y, b.z, 0);
@@ -1969,7 +2140,7 @@ export class Combat {
       if (!gone && wall && this.solids) {
         const h = this.solidHit;
         const cal = b.owner === Owner.Player ? b.damage || 8 : 8;
-        if (Math.hypot(h.x - p.x, h.z - p.z) < 3000) this.events.push({ type: 'impact', shell: b.shell, x: h.x, y: h.y, z: h.z, water: false, hit: false, player: b.owner === Owner.Player, cal, wall: [h.nx, h.ny, h.nz] });
+        if (Math.hypot(h.x - p.x, h.z - p.z) < 3000 && !(b.remote && b.bomb)) this.events.push({ type: 'impact', shell: b.shell, x: h.x, y: h.y, z: h.z, water: false, hit: false, player: b.owner === Owner.Player, cal, wall: [h.nx, h.ny, h.nz] });
         // Another pilot's rounds replayed here are for show: the pilot who fired them damages the building.
         if (!b.remote) this.solids.hit(h, b.bomb || b.shell ? Math.max(cal, b.damage * 0.5) : cal);
         if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, h.x + h.nx * 0.3, h.y + h.ny * 0.3, h.z + h.nz * 0.3, mark);
@@ -2204,6 +2375,18 @@ export class Combat {
     });
   }
 
+  /** Another pilot's bomb, drawn falling from where their aircraft is seen. Cluster cases split on the way down. */
+  addRemoteBomb(from: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, kind: BombKind, delay: number, advance: number): void {
+    if (this.queuedRounds.length > 400) return;
+    const cluster = kind === 'cbu' ? LOADOUTS.b52.bombs?.find((q) => q.kind === 'cbu')?.cluster : undefined;
+    this.queuedRounds.push({
+      at: this.time + Math.max(0, delay),
+      advance: Math.max(0, Math.min(2, advance)),
+      from,
+      b: { x, y, z, vx, vy, vz, life: 90, owner: Owner.Player, damage: 0, splash: 0, tracer: false, nearMissed: true, remote: true, bomb: true, kind, cluster },
+    });
+  }
+
   private releaseRounds(): void {
     const q = this.queuedRounds;
     if (!q.length) return;
@@ -2215,7 +2398,9 @@ export class Combat {
       }
       const b = r.b, a = r.advance;
       const me = this.lastP;
-      if (b.shell) {
+      if (b.bomb) {
+        // A bomb leaves the rack silently.
+      } else if (b.shell) {
         const sl = Math.hypot(b.vx, b.vy, b.vz) || 1;
         this.events.push({ type: 'cannonFire', x: b.x, y: b.y, z: b.z, dx: b.vx / sl, dy: b.vy / sl, dz: b.vz / sl, remote: true });
       } else this.events.push({ type: 'enemyFire', x: b.x, y: b.y, z: b.z, kind: Owner.Mg, dist: me ? Math.hypot(b.x - me.x, b.y - me.y, b.z - me.z) : 1000, remote: true });

@@ -58,12 +58,40 @@ export interface CannonSpec {
   spread: number;
 }
 
-/** Free-fall bombs. */
+/** What a bomb looks like (its model, in the rack and falling). */
+export type BombKind = 'mk82' | 'mk84' | 'cbu' | 'jdam' | 'mop' | 'bomblet';
+
+/** Free-fall bombs: one type of the aircraft's bomb load. */
 export interface BombSpec {
   name: string;
+  /** Short label for the HUD and the stores page. */
+  short: string;
+  kind: BombKind;
   count: number;
   damage: number;
   radius: number;
+  /** Armour a direct hit goes through, mm (default 120). */
+  pen?: number;
+  /** Size of its burst (1 ≈ a missile warhead; default 3). */
+  blast?: number;
+  /** One press lets go a stick of this many, `interval` s apart (default 1). */
+  stick?: number;
+  interval?: number;
+  /** Release points in body axes, taken in turn (default: under each wing root). */
+  from?: V3[];
+  /** Time to load one at a supply point, as a share of SUPPLY.missileEvery (default 1). */
+  load?: number;
+  /**
+   * Cluster dispenser: the case splits this high above the ground and throws `bomblets`
+   * small bombs over a circle of radius `spread` round where it would have struck.
+   */
+  cluster?: { bomblets: number; spread: number; openAgl: number; damage: number; radius: number };
+  /**
+   * Satellite guidance: at release it takes the target nearest its impact point (within
+   * `reach`, m) and steers for it all the way down, a moving vehicle included, with up to
+   * `accel` m/s² of sideways correction.
+   */
+  guided?: { accel: number; reach: number };
 }
 
 export interface MissileSpec {
@@ -160,7 +188,8 @@ export interface Loadout {
   missile?: MissileSpec;
   artillery?: ArtillerySpec;
   cannon?: CannonSpec;
-  bombs?: BombSpec;
+  /** Bomb types carried, in the order the selector steps through them. */
+  bombs?: BombSpec[];
   /** Flare cartridges carried, and how many one press of the dispenser fires. */
   flares: number;
   salvo: number;
@@ -259,26 +288,82 @@ const jetGun = (name: string, rate: number, ammo: number, damage: number, mz: V3
   name, rate, ammo, speed: 1050, damage, splash: 1.2, spread: 0.0022, muzzles: [mz],
   yawLimit: 1.2, pitchMin: -1.2, pitchMax: 1.2, tracerEvery: 4, pen: 40,
 });
-const mk82 = (count: number): BombSpec => ({ name: 'Mk 82 bombs', count, damage: 2600, radius: 34 });
+const mk82 = (count: number): BombSpec => ({ name: 'Mk 82 bombs', short: 'MK82', kind: 'mk82', count, damage: 2600, radius: 34 });
+
+/**
+ * The B-52's bomb load: 84 bombs of five kinds. Sticks of Mk 82s ripple out along the track
+ * (carpet bombing), the 2,000 lb Mk 84s go in pairs, cluster dispensers burst over an area,
+ * GPS-guided JDAMs steer onto whatever is nearest the pipper, a vehicle on the move included,
+ * and one 30,000 lb penetrator digs out anything at all.
+ *
+ * Every bomb has its own rack position (`from`, its centre in body axes), and the model hangs
+ * it there, so the racks empty in the order the bombs fall. The bomb bay runs between the
+ * main gear trucks: Mk 82 clips forward, the penetrator under two tiers of Mk 84s amidships,
+ * the cluster dispensers aft. Under each wing, a beam of twelve Mk 82s inboard of the engines
+ * and a beam of six JDAMs between them.
+ */
+export const B52_RACKS = {
+  /** Stores beams: spanwise position, the wing's underside there, and their clusters' centres along the fuselage. */
+  mk82Beam: { x: 5.2, y: 0.2, z: [-6.3, -4.0, -1.7, 0.6] },
+  jdamBeam: { x: 14.1, y: -0.35, z: [1.4, 5.0] },
+  bay: { z0: -8.3, z1: 4.3, half: 0.78, top: 0.45, doors: -1.78 },
+};
+/** Three bombs to a cluster on a beam: one on top, two below it, `r` the bomb's radius. */
+const triple = (x: number, y: number, z: number, r: number): V3[] => [[x, y - r, z], [x - r * 1.08, y - r * 2.85, z], [x + r * 1.08, y - r * 2.85, z]];
+/** Left and right in turn, so the jet stays in trim as the wings empty. */
+const alternate = (left: V3[]): V3[] => left.flatMap((p): V3[] => [p, [-p[0], p[1], p[2]]]);
+function b52Racks(): Record<'mk82' | 'mk84' | 'cbu' | 'jdam' | 'mop', V3[]> {
+  const R = B52_RACKS;
+  const wing82 = alternate(R.mk82Beam.z.flatMap((z) => triple(-R.mk82Beam.x, R.mk82Beam.y, z, 0.137)));
+  const wingJdam = alternate(R.jdamBeam.z.flatMap((z) => triple(-R.jdamBeam.x, R.jdamBeam.y, z, 0.235)));
+  // Forward bay: four columns of seven Mk 82s (27 of the 28 places filled), bottom row first.
+  const bay82: V3[] = [];
+  for (let row = 0; row < 7 && bay82.length < 27; row++) {
+    for (const x of [-0.5, -0.17, 0.17, 0.5]) if (bay82.length < 27) bay82.push([x, -1.5 + row * 0.29, -7.05]);
+  }
+  // Amidships: two tiers of Mk 84s, two abreast and two deep, over the penetrator.
+  const mk84: V3[] = [];
+  for (const y of [-0.62, -0.1]) for (const z of [-3.55, -0.1]) for (const x of [-0.33, 0.33]) mk84.push([x, y, z]);
+  // Aft: three columns of four dispensers.
+  const cbu: V3[] = [];
+  for (const y of [-1.48, -0.98, -0.48, 0.02]) for (const x of [-0.46, 0, 0.46]) cbu.push([x, y, 2.95]);
+  return { mk82: [...wing82, ...bay82], mk84, cbu, jdam: wingJdam, mop: [[0, -1.3, -1.85]] };
+}
+const RACK = b52Racks();
+const b52Bombs: BombSpec[] = [
+  { name: 'Mk 82 · stick of 6', short: 'MK82', kind: 'mk82', count: 51, damage: 2600, radius: 34, stick: 6, interval: 0.13, load: 0.15, from: RACK.mk82 },
+  { name: 'Mk 84 2,000 lb', short: 'MK84', kind: 'mk84', count: 8, damage: 6200, radius: 58, blast: 4.4, pen: 380, stick: 2, interval: 0.3, load: 0.5, from: RACK.mk84 },
+  {
+    name: 'CBU-87 cluster', short: 'CBU87', kind: 'cbu', count: 12, damage: 400, radius: 12, blast: 1, stick: 2, interval: 0.25, load: 0.3, from: RACK.cbu,
+    cluster: { bomblets: 32, spread: 95, openAgl: 320, damage: 480, radius: 13 },
+  },
+  { name: 'GBU-31 JDAM', short: 'JDAM', kind: 'jdam', count: 12, damage: 5600, radius: 52, blast: 4, pen: 300, load: 0.5, from: RACK.jdam, guided: { accel: 7, reach: 450 } },
+  { name: 'GBU-57 MOP 30,000 lb', short: 'MOP', kind: 'mop', count: 1, damage: 26000, radius: 125, blast: 6.5, pen: 3000, load: 3, from: RACK.mop },
+];
 
 Object.assign(LOADOUTS, {
   f16: {
     gun: jetGun('20 mm M61', 100, 510, 14, [-0.7, 0.4, -4.6]),
     missile: aam([[-5, -0.22, -0.4], [5, -0.22, -0.4], [-3.9, -0.22, -0.7], [3.9, -0.22, -0.7]], 6000),
-    bombs: mk82(2),
+    bombs: [mk82(2)],
     flares: 60, salvo: 6, dispensers: [[-0.8, -0.4, 4], [0.8, -0.4, 4]],
   },
   f22: {
     gun: jetGun('20 mm M61', 100, 480, 14, [1.1, 0.5, -3.2]),
     missile: aam([[-6.8, -0.22, -0.4], [6.8, -0.22, -0.4], [-5.7, -0.22, -0.7], [5.7, -0.22, -0.7], [-4.6, -0.22, -1], [4.6, -0.22, -1]], 12000),
-    bombs: mk82(2),
+    bombs: [mk82(2)],
     flares: 60, salvo: 6, dispensers: [[-1, -0.4, 5], [1, -0.4, 5]],
   },
   f35: {
     gun: jetGun('25 mm GAU-22', 55, 180, 22, [-0.8, 0.5, -3.2]),
     missile: aam([[-5.3, -0.22, -0.4], [5.3, -0.22, -0.4], [-4.2, -0.22, -0.7], [4.2, -0.22, -0.7]], 9000),
-    bombs: mk82(4),
+    bombs: [mk82(4)],
     flares: 60, salvo: 6, dispensers: [[-0.9, -0.4, 4.5], [0.9, -0.4, 4.5]],
+  },
+  b52: {
+    bombs: b52Bombs,
+    // Big buckets along the fuselage and in the tail: a long burst of decoys per press.
+    flares: 192, salvo: 12, dispensers: [[-1.6, -1.2, 8], [1.6, -1.2, 8], [-1.1, -0.6, 20], [1.1, -0.6, 20]],
   },
   ac130: {
     battery: [
@@ -398,7 +483,7 @@ function gunshipRails(): V3[] {
 export const MATCH_RULES = {
   lockRange: 1500,
   longLockRange: 2000,
-  longLock: ['samtruck', 'f16', 'f22', 'f35'],
+  longLock: ['samtruck', 'f16', 'f22', 'f35', 'b52'],
   artillery: {
     rocket: { minRange: 1000, maxRange: 4000 },
     heavy: { minRange: 2000, maxRange: 4500 },
@@ -425,6 +510,11 @@ export function matchLoadout(id: string, l: Loadout): Loadout {
   return out;
 }
 
+/** Every bomb aboard, of every type. */
+export function bombCount(l: Loadout): number {
+  return (l.bombs ?? []).reduce((n, b) => n + b.count, 0);
+}
+
 /** One-line summary for the menu. */
 export function armamentText(id: string): string {
   const l = LOADOUTS[id];
@@ -433,6 +523,7 @@ export function armamentText(id: string): string {
   if (l.gun) parts.push(l.gun.name);
   if (l.missile) parts.push(`${l.missile.rails.length} missiles`);
   if (l.artillery) parts.push(`${l.artillery.rocket.count} rockets`, `${l.artillery.heavy.count} heavy missile`);
+  if (l.bombs) parts.push(`${bombCount(l)} bombs`);
   if (l.battery) parts.push(...l.battery.map((g) => `${g.short} mm`.replace('7.62 mm', '2× 7.62 mm')));
   parts.push(`${l.flares} flares`);
   if (l.chaff) parts.push(`${l.chaff} chaff`);

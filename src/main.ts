@@ -390,6 +390,8 @@ const project = (x: number, y: number, z: number) => {
   return { x: ((projV.x + 1) / 2) * window.innerWidth, y: ((1 - projV.y) / 2) * window.innerHeight, front };
 };
 let beepTimer = 0;
+/** Falling bombs that have already whistled. */
+const whistled = new WeakSet<object>();
 let crackTimer = 0;
 let batteryTick = 0;
 let tickTimer = 0;
@@ -441,6 +443,19 @@ function combatAudio(dt: number): void {
       case 'locked': audio.chime([1760, 1760], 0.07, 0.06); break;
       case 'empty': audio.tone(260, 0.05, 0.1, 'square'); break;
       default: break;
+    }
+  }
+  // Bombs coming down near the aircraft (anyone's, a bomber's own stick included) whistle over their last seconds.
+  if (game.mode === 'fly' && !game.paused) {
+    for (const b of c.bullets) {
+      if (!b.bomb || b.bomblet || whistled.has(b)) continue;
+      const g = c.surface(b.x, b.z, 40), above = b.y - g;
+      if (above <= 0) continue;
+      const fall = (b.vy + Math.sqrt(b.vy * b.vy + 2 * 9.81 * above)) / 9.81;
+      if (fall > 3.6) continue;
+      whistled.add(b);
+      const d = Math.hypot(b.x + b.vx * fall - h.pos.x, g - h.pos.y, b.z + b.vz * fall - h.pos.z);
+      audio.whistle(fall, d, b.size ?? 3);
     }
   }
   // Warning tones: fast for a missile in the air, slow for a radar lock.

@@ -41,6 +41,12 @@ export interface VehicleFeed {
   missilesMax?: number;
   bombs?: number;
   bombsMax?: number;
+  /** Bomb load by type (stock left of each, the types, the one selected), a bomb run under way, the bay doors open. */
+  bombStock?: number[];
+  bombTypes?: import('../data/weapons').BombSpec[];
+  bombType?: number;
+  bombRun?: boolean;
+  bayOpen?: boolean;
   /** A target locked, lock progress 0–1, and a threat on this vehicle. */
   lock?: boolean;
   locking?: number;

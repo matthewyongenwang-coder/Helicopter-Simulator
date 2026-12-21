@@ -192,7 +192,7 @@ export class Jet extends RigidBody {
     this.throttle = ap ? ap.throttle : clamp(this.throttle + input.collective * dt * 0.55, 0, 1);
     const target = running ? Math.max(0.12, this.throttle) : this.engine === 'starting' ? 0.12 * (this.startClock / 3.5) : 0;
     this.spool += (target - this.spool) * Math.min(1, dt / (target > this.spool ? d.engine.spool : d.engine.spool * 0.6));
-    this.afterburner = running && d.engine.abKN > d.engine.dryKN && this.throttle > 0.95 && this.spool > 0.9;
+    this.afterburner = running && !h.heavy && d.engine.abKN > d.engine.dryKN && this.throttle > 0.95 && this.spool > 0.9;
     this.rotorN = this.spool;
 
     // Air data.
