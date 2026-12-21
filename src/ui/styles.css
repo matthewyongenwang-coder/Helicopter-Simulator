@@ -2898,3 +2898,92 @@ kbd {
     transition: none;
   }
 }
+
+/* ---- Gunship sensor: symbology over the TV / IR picture ---- */
+
+.sensor-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+  z-index: 1;
+  color: rgba(255, 255, 255, 0.92);
+  font: 600 13px/1.2 'SF Mono', Menlo, Consolas, monospace;
+  letter-spacing: 0.06em;
+  /* Legible over a picture that runs from black to white: a dark halo under bright text. */
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.6);
+}
+.sensor-overlay.on {
+  display: block;
+}
+#ui.sensor-view .reticle {
+  display: none;
+}
+.sx-cross,
+.sx-cross::before {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+/* A crosshair with a clear gap in the middle, so the target is never covered. */
+.sx-cross {
+  width: 34vmin;
+  height: 1.5px;
+  background: linear-gradient(90deg, currentColor 0 44%, transparent 44% 56%, currentColor 56%);
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+}
+.sx-cross::before {
+  content: '';
+  width: 1.5px;
+  height: 34vmin;
+  background: linear-gradient(180deg, currentColor 0 44%, transparent 44% 56%, currentColor 56%);
+}
+.sx-box {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16vmin;
+  height: 11vmin;
+  transform: translate(-50%, -50%);
+  transition: width 220ms cubic-bezier(0.2, 0.9, 0.3, 1), height 220ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.sx-box.locked {
+  width: 7vmin;
+  height: 5vmin;
+}
+.sx-box i {
+  position: absolute;
+  width: 1.6vmin;
+  height: 1.6vmin;
+  border: 0 solid currentColor;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+}
+.sx-box i:nth-child(1) { left: 0; top: 0; border-width: 2px 0 0 2px; }
+.sx-box i:nth-child(2) { right: 0; top: 0; border-width: 2px 2px 0 0; }
+.sx-box i:nth-child(3) { left: 0; bottom: 0; border-width: 0 0 2px 2px; }
+.sx-box i:nth-child(4) { right: 0; bottom: 0; border-width: 0 2px 2px 0; }
+.sx-text {
+  position: absolute;
+  white-space: pre;
+}
+/* Readouts frame the crosshair, inside the flight HUD's cards round the screen edge. */
+.sx-tl { right: calc(50% + 4vmin); bottom: calc(50% + 21vmin); }
+.sx-tr { left: calc(50% + 4vmin); bottom: calc(50% + 21vmin); font-size: 15px; }
+.sx-top { left: 50%; bottom: calc(50% + 25vmin); transform: translateX(-50%); opacity: 0.8; }
+.sx-bl { right: calc(50% + 4vmin); top: calc(50% + 21vmin); line-height: 1.6; }
+.sx-br { left: 50%; top: calc(50% + 26vmin); transform: translateX(-50%); opacity: 0.55; font-size: 11px; }
+.sx-arc {
+  position: absolute;
+  left: calc(50% + 4vmin);
+  top: calc(50% + 21vmin);
+  padding: 2px 8px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.sx-arc.out {
+  color: #ffc24a;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sx-box { transition: none; }
+}

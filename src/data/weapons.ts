@@ -120,7 +120,42 @@ export interface ArtillerySpec {
   layTolerance: number;
 }
 
+/**
+ * One gun of a side-firing battery (the AC-130's): every gun is laid on the sensor's line by
+ * the fire-control computer, which allows for the aircraft's own motion and the round's drop.
+ * One is selected at a time.
+ */
+export interface BatteryGun {
+  name: string;
+  /** Short label for the sensor display. */
+  short: string;
+  /** Rounds per second, rounds carried, muzzle velocity, hit points, blast radius, dispersion (rad), armour (mm). */
+  rate: number;
+  ammo: number;
+  speed: number;
+  damage: number;
+  splash: number;
+  spread: number;
+  pen: number;
+  /** Where it pokes out of the left side, body axes. */
+  muzzle: V3;
+  tracerEvery: number;
+  /** Explosive round: the size of its burst (1 ≈ a missile warhead); 0 for ball ammunition. */
+  blast: number;
+  /** Sensor field of view this gun is usually laid with, degrees. */
+  fov: number;
+}
+
+/**
+ * The battery's arc: a gun bears on a point only out of the left side, from a little above the
+ * horizon down to almost straight below (body axes: the line's leftward share must be at least
+ * `side`, and its upward share at most `up`).
+ */
+export const BATTERY_ARC = { side: 0.3, up: 0.25 };
+
 export interface Loadout {
+  /** A gunship's side-firing guns (the trigger fires the selected one). */
+  battery?: BatteryGun[];
   gun?: GunSpec;
   missile?: MissileSpec;
   artillery?: ArtillerySpec;
@@ -131,7 +166,18 @@ export interface Loadout {
   salvo: number;
   /** Where the dispensers sit (left and right). */
   dispensers: V3[];
+  /** Flares out per dispenser tick (default 2) and seconds between ticks (default 0.14). */
+  flareBurst?: number;
+  flareTick?: number;
+  /** Chaff bundles carried, and how many go with each salvo: a second, radar-confusing decoy. */
+  chaff?: number;
+  chaffSalvo?: number;
+  /** A missile-warning system: fires a salvo by itself the moment a missile comes for the aircraft. */
+  autoDispense?: boolean;
 }
+
+/** Chaff: base chance a bundle salvo breaks a missile's lock (on top of the flares' own roll). */
+export const CHAFF = { decoy: 0.3, life: 9 };
 
 const hellfire = (rails: V3[]): MissileSpec => ({
   name: 'Missile',
@@ -233,6 +279,34 @@ Object.assign(LOADOUTS, {
     missile: aam([[-5.3, -0.22, -0.4], [5.3, -0.22, -0.4], [-4.2, -0.22, -0.7], [4.2, -0.22, -0.7]], 9000),
     bombs: mk82(4),
     flares: 60, salvo: 6, dispensers: [[-0.9, -0.4, 4.5], [0.9, -0.4, 4.5]],
+  },
+  ac130: {
+    battery: [
+      {
+        name: '105 mm M102 howitzer', short: '105', rate: 0.42, ammo: 100, speed: 490, damage: 2400, splash: 30, spread: 0.0012,
+        pen: 180, muzzle: [-2.45, -0.85, 7.4], tracerEvery: 1, blast: 2.3, fov: 22,
+      },
+      {
+        name: '40 mm L/60 Bofors', short: '40', rate: 2, ammo: 256, speed: 880, damage: 260, splash: 9, spread: 0.0016,
+        pen: 70, muzzle: [-2.4, -0.8, 4.6], tracerEvery: 1, blast: 1.05, fov: 14,
+      },
+      {
+        name: '25 mm GAU-12 Gatling', short: '25', rate: 30, ammo: 3000, speed: 1040, damage: 30, splash: 3.5, spread: 0.0028,
+        pen: 40, muzzle: [-2.28, -1.15, -6.8], tracerEvery: 3, blast: 0.4, fov: 9,
+      },
+      {
+        name: 'Twin 7.62 mm miniguns', short: '7.62', rate: 100, ammo: 9000, speed: 860, damage: 7, splash: 0.8, spread: 0.004,
+        pen: 14, muzzle: [-2.3, -1.25, -3.6], tracerEvery: 5, blast: 0, fov: 9,
+      },
+    ],
+    // Pods down both sides of the fuselage and under the tail: a salvo is a cascade of forty flares
+    // thrown out and up in the "angel wings", with chaff, and the warning system fires one by itself.
+    flares: 600, salvo: 40, flareBurst: 6, flareTick: 0.07, chaff: 300, chaffSalvo: 20, autoDispense: true,
+    dispensers: [
+      [-2.2, -1.2, 3.5], [2.2, -1.2, 3.5], [-2.25, -0.6, 7.5], [2.25, -0.6, 7.5],
+      [-2.0, 0.6, 10.5], [2.0, 0.6, 10.5], [-2.3, -1.6, -1.5], [2.3, -1.6, -1.5],
+      [-1.0, 0.2, 13.2], [1.0, 0.2, 13.2],
+    ],
   },
   mbt: {
     cannon: {
@@ -359,7 +433,9 @@ export function armamentText(id: string): string {
   if (l.gun) parts.push(l.gun.name);
   if (l.missile) parts.push(`${l.missile.rails.length} missiles`);
   if (l.artillery) parts.push(`${l.artillery.rocket.count} rockets`, `${l.artillery.heavy.count} heavy missile`);
+  if (l.battery) parts.push(...l.battery.map((g) => `${g.short} mm`.replace('7.62 mm', '2× 7.62 mm')));
   parts.push(`${l.flares} flares`);
+  if (l.chaff) parts.push(`${l.chaff} chaff`);
   return parts.join(' · ');
 }
 
