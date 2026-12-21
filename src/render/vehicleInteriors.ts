@@ -46,7 +46,7 @@ export interface InteriorFeed extends InstrumentFeed {
   veh: VehicleFeed;
   trail: number[];
 }
-type Draw = (g: CanvasRenderingContext2D, f: InteriorFeed) => void;
+export type Draw = (g: CanvasRenderingContext2D, f: InteriorFeed) => void;
 
 interface Palette {
   panel: number;
@@ -1531,3 +1531,6 @@ export class CrewStation {
     this.kit.dispose();
   }
 }
+
+/** The builder and pages, for interiors kept in their own modules (the B-52's flight deck). */
+export { Kit as InteriorKit, tr, pose, basis, box, cylX, cylY, cylZ, V, frame, bar, textPage, mapPage, jetSystems, rwrPage, GREEN, AMBER, CYAN, WHITE, RED, DIM, FONT };

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
 import { isGround, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
-import { MATCH_RULES } from '../data/weapons';
+import { bombCount, MATCH_RULES } from '../data/weapons';
 import { packIds, Trees } from './trees';
 import type { VehicleFeed } from '../render/cockpit';
 import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
@@ -887,6 +887,7 @@ export class Game {
     if (live) c.update(dt, p, inp, true);
     else if (this.mode === 'menu' && dt > 0) c.update(dt, p, inp, false);
     this.combatEvents = c.takeEvents();
+    for (const e of this.combatEvents) if (e.type === 'bombRelease') this.bayTimer = 4;
     if (this.injected.length) {
       this.combatEvents.push(...this.injected);
       this.injected.length = 0;
@@ -915,6 +916,10 @@ export class Game {
 
   private craterSweep = 1;
   private gatlingSpin = 0;
+  /** Bomb bay doors: wanted open, how far open (0–1), and seconds left open after a release. */
+  private bayOpen = false;
+  private bayDoors = 0;
+  private bayTimer = 0;
 
   /**
    * In a match, craters inside a team's base or airfield (where vehicles start) fill back in
@@ -1062,9 +1067,19 @@ export class Game {
       }
       const mis = m.missiles, fired = mis.length - this.combat.missilesLeft;
       for (let i = 0; i < mis.length; i++) mis[i].visible = i >= fired;
-      const bombs = m.bombs ?? [];
-      const dropped = bombs.length - this.combat.bombsLeft;
-      for (let i = 0; i < bombs.length; i++) bombs[i].visible = i >= dropped;
+      // Each bomb on its rack until its turn to go: `userData.type` and `userData.n`, its place in that type's release order.
+      const stock = this.combat.bombStock, types = this.combat.loadout.bombs ?? [];
+      for (const o of m.bombs ?? []) {
+        const u = o.userData as { type?: number; n?: number };
+        const t = u.type ?? 0, k = u.n ?? 0;
+        o.visible = k >= (types[t]?.count ?? 0) - (stock[t] ?? 0);
+      }
+      // Bomb bay doors: open on a bomb run and for a few seconds after a release.
+      if (this.bayTimer > 0) this.bayTimer -= dt;
+      const S = this.combat.bombSight;
+      this.bayOpen = (S.on && S.run) || this.bayTimer > 0;
+      this.bayDoors += ((this.bayOpen ? 1 : 0) - this.bayDoors) * Math.min(1, dt * 1.6);
+      for (const d of m.bayDoors ?? []) d.rotation.z = (d.userData.side as number) * this.bayDoors * 1.45;
     } else if (b instanceof GroundVehicle) {
       if (m.turret) m.turret.rotation.y = -b.turretYaw;
       // The crew's eye turns with the turret.
@@ -1225,7 +1240,8 @@ export class Game {
     if (b instanceof Jet) {
       return {
         ...common, throttle: b.throttle, afterburner: b.afterburner, gearPos: b.gearPos, gearDown: b.gearDown, airbrake: b.airbrakeOut,
-        yaw: b.cmd.wy, aoa: b.alpha, mach: b.mach, bombs: c.bombsLeft, bombsMax: L.bombs?.count ?? 0, rounds: c.gunAmmo,
+        yaw: b.cmd.wy, aoa: b.alpha, mach: b.mach, bombs: c.bombsTotal, bombsMax: bombCount(L), rounds: c.gunAmmo,
+        bombStock: c.bombStock, bombTypes: L.bombs, bombType: c.bombType, bombRun: c.bombSight.on && c.bombSight.run, bayOpen: this.bayOpen, flares: c.flaresLeft,
       };
     }
     if (b instanceof GroundVehicle) {

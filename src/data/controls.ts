@@ -92,7 +92,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   fireMissile: 'Fire missile · coax (or right click)',
   flares: 'Release flares',
   dropBomb: 'Drop bomb (jets)',
-  switchAmmo: 'Switch shell type (tanks)',
+  switchAmmo: 'Switch shell type (tanks) or bomb type (bombers)',
   zoom: 'Gunner sight zoom',
 };
 

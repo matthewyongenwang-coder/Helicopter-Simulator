@@ -4,7 +4,7 @@ import { Owner, type Combat, type CombatEvent, type CompoundState, type PartStat
 import { PartKind } from '../world/compounds';
 import type { Effects } from './effects';
 import type { Engine } from './engine';
-import { bombGeometry, merge, missileGeometry, paint } from './ordnance';
+import { bombGeometryOf, merge, missileGeometry, paint } from './ordnance';
 
 /**
  * Everything combat looks like: the compounds themselves, tracers, missiles
@@ -331,7 +331,8 @@ export class CombatView {
   private missileMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.3 });
   private missileMeshes: THREE.Mesh[] = [];
   private trailAcc = new WeakMap<object, number>();
-  private bombGeo = bombGeometry();
+  /** Falling bombs' models, one per kind, made as they are first needed. */
+  private bombGeos = new Map<string, THREE.BufferGeometry>();
   private bombMeshes: THREE.Mesh[] = [];
   /** The bomb sight's footprint on the ground: the blast's reach around the impact point. */
   private sightRing: THREE.Mesh;
@@ -652,14 +653,18 @@ export class CombatView {
     let n = 0;
     for (const b of this.combat.bullets) {
       if (!b.bomb) continue;
+      const kind = b.kind ?? 'mk82';
+      let geo = this.bombGeos.get(kind);
+      if (!geo) this.bombGeos.set(kind, (geo = bombGeometryOf(kind)));
       let mesh = this.bombMeshes[n];
       if (!mesh) {
-        mesh = new THREE.Mesh(this.bombGeo, this.missileMat);
+        mesh = new THREE.Mesh(geo, this.missileMat);
         mesh.castShadow = true;
         this.engine.scene.add(mesh);
         this.bombMeshes.push(mesh);
       }
       n++;
+      mesh.geometry = geo;
       mesh.visible = true;
       mesh.position.set(b.x - o.x, b.y, b.z - o.z);
       const v = Math.hypot(b.vx, b.vy, b.vz) || 1;
@@ -763,6 +768,10 @@ export class CombatView {
         break;
       case 'explosion':
         this.explode(e.x, e.y, e.z, e.size);
+        // A heavy bomb on the ground leaves a fire and a column of smoke standing over the crater for a minute.
+        if (e.size >= 4 && e.y - this.ground(e.x, e.z) < 6) {
+          this.fires.push({ x: e.x, y: this.ground(e.x, e.z) + 0.5, z: e.z, until: this.time + 45 + e.size * 6, rate: 2 + e.size, size: 0.8 + e.size * 0.25, acc: 0, column: true });
+        }
         break;
       case 'partDestroyed':
         this.explode(e.x, e.y + 1, e.z, e.size);

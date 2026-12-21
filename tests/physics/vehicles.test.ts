@@ -88,8 +88,9 @@ describe('jets', () => {
       sim.keyUp('KeyW');
       sim.keyDown('Space');
       sim.run(20);
-      expect(j.afterburner).toBe(true);
-      expect(j.tel.airspeed).toBeGreaterThan(260);
+      // Heavies have no afterburner: full dry power accelerates them, more slowly.
+      expect(j.afterburner).toBe(!JETS[id].handling.heavy);
+      expect(j.tel.airspeed).toBeGreaterThan(JETS[id].handling.heavy ? 238 : 260);
     });
 
     it(`${id}: takes off from a runway`, () => {
@@ -114,7 +115,8 @@ describe('jets', () => {
   }
 
   for (const id of Object.keys(JETS)) {
-    it(`${id}: a full pull from cruise comes all the way round a loop without stalling`, () => {
+    // Fighters loop; a heavy bomber is not cleared for it (2.5 g).
+    it.skipIf(!!JETS[id].handling.heavy)(`${id}: a full pull from cruise comes all the way round a loop without stalling`, () => {
       const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 1500, z: 0, heading: 0, airborne: true, speed: 230 });
       const j = sim.body as Jet;
       sim.run(1);
@@ -195,7 +197,8 @@ describe('jets', () => {
       expect(touch).toBeGreaterThan(JETS[id].damage.hardLanding);
     });
 
-    it(`${id}: no rotation limit or tail-strike protection: a held full pull at rotate speed scrapes the tail`, () => {
+    // A heavy rotates slowly on its tandem gear; its tail clearance is not what this checks.
+    it.skipIf(!!JETS[id].handling.heavy)(`${id}: no rotation limit or tail-strike protection: a held full pull at rotate speed scrapes the tail`, () => {
       const sim = new Simulation(JETS[id], new FlatEnvironment(), { x: 0, y: 0, z: 0, heading: 0 });
       const j = sim.body as Jet;
       sim.run(1);

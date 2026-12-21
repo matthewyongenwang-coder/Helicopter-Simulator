@@ -58,6 +58,11 @@ export interface JetData extends Common {
     rotateKmh: number;
     /** The pilot may switch the g clamp and angle-of-attack limiter off (F-22 only). */
     fbwToggle?: boolean;
+    /**
+     * A heavy bomber: no afterburner (full throttle is all the engines have) and an airframe
+     * built to carry weight, not to loop or snap round on the runway.
+     */
+    heavy?: boolean;
   };
   perf: { topSpeedKmh: number; ceiling: number };
   /** Wheels: nose and two mains, [x, y, z]. */
@@ -142,6 +147,28 @@ const f35: JetData = {
   handling: { pitchRate: 48, rollRate: 105, yawRate: 28, gLimit: 9, controlSpeed: 60, vectoring: false, rotateKmh: 290 },
   perf: { topSpeedKmh: 1930, ceiling: 15000 },
   gear: { points: [[0, -1.6, -4.6], [-1.45, -1.65, 0.6], [1.45, -1.65, 0.6]], stroke: 0.26 },
+};
+
+/**
+ * The B-52H. Eight TF33 turbofans in four pods, a 56 m wing that flies the fuselage slightly
+ * nose-down in the cruise (the wing is set at a high incidence, hence the big cl0), bicycle
+ * landing gear with outriggers under the wingtips. Fuel and weights are scaled down for a
+ * game sortie; thrust, wing and speeds are the real ones, rounded.
+ */
+const b52: JetData = {
+  id: 'b52', kind: 'jet', name: 'B-52H', designation: 'Stratofortress', role: 'Strategic heavy bomber',
+  blurb: 'Eight engines, a 56 m wing and 84 bombs of five kinds: Mk 82 carpet sticks, 2,000 lb Mk 84s, cluster dispensers, GPS-guided JDAMs and one 30,000 lb penetrator. Slow to turn, very hard to bring down.',
+  mass: { empty: 83250, maxTakeoff: 220000, crew: 450, payloadStd: 24000 },
+  fuel: { capacity: 42000, burnRated: 17000, idleFraction: 0.12 },
+  body: { length: 48.5, width: 56.4, height: 12.4 },
+  // Tough: it takes six or seven missiles or a long burst of cannon fire to bring one down.
+  damage: { fragility: 0.55, hardLanding: 3.6, crash: 10 },
+  wing: { area: 370, span: 56.4, clAlpha: 4.6, cl0: 0.42, clMax: 1.6, alphaStall: 18, aoaLimit: 15, cd0: 0.025, k: 0.047, gearDrag: 0.03, brakeDrag: 0.09 },
+  engine: { count: 8, dryKN: 8 * 76, abKN: 8 * 76, spool: 5 },
+  handling: { pitchRate: 11, rollRate: 30, yawRate: 7, gLimit: 2.5, controlSpeed: 75, vectoring: false, rotateKmh: 255, heavy: true },
+  perf: { topSpeedKmh: 1000, ceiling: 15000 },
+  // Forward and aft main trucks (the forward pair steers); the outriggers under the wingtips are for show.
+  gear: { points: [[0, -3.55, -9.2], [-1.55, -3.55, 5.2], [1.55, -3.55, 5.2]], stroke: 0.42 },
 };
 
 // ---- Ground vehicles ------------------------------------------------------------------
@@ -231,11 +258,11 @@ const humvee: GroundData = {
   armor: { front: 8, side: 6, rear: 5, top: 4 },
 };
 
-export const JETS: Record<string, JetData> = { f16, f22, f35 };
+export const JETS: Record<string, JetData> = { f16, f22, f35, b52 };
 export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
 
 export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND };
-export const JET_ORDER = ['f16', 'f22', 'f35'];
+export const JET_ORDER = ['f16', 'f22', 'f35', 'b52'];
 export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee'];
 export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER];
 

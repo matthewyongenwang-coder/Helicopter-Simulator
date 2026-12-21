@@ -1797,6 +1797,13 @@ kbd {
 .hud-weapons .wrow.low b {
   color: var(--warn);
 }
+/* The rest of a bomb bay's load: smaller, dimmer, so the selected type leads. */
+.hud-weapons .wrow b.small {
+  font-size: 0.6875rem;
+  font-weight: 550;
+  color: var(--dim);
+  letter-spacing: 0.01em;
+}
 .hud-weapons kbd {
   white-space: nowrap;
   font-size: 0.625rem;

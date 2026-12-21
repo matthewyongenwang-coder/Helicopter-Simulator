@@ -8,6 +8,7 @@ import { buildHeliModel, loft, type HeliModel } from './heliModel';
 import { bombGeometry, merge, paint as tint } from './ordnance';
 import { CrewStation, JetCockpit, jetTub, type CrewGeo } from './vehicleInteriors';
 import { weather } from './weathering';
+import { buildB52Model } from './b52Model';
 
 /**
  * Models for the jets and ground vehicles. They return the helicopter model's
@@ -31,8 +32,10 @@ export interface VehicleModel extends HeliModel {
   /** Pitch/roll surfaces: `userData.side` −1 left / +1 right, `userData.roll` and `userData.pitch` how much they follow each. */
   elevons?: THREE.Object3D[];
   rudders?: THREE.Object3D[];
-  /** Bombs under the wings, in release order. */
+  /** Bombs on their racks: `userData.type` is the loadout's bomb type, `userData.n` its place in that type's release order. */
   bombs?: THREE.Object3D[];
+  /** Bomb bay doors, hinged along their outer edges: `userData.side` −1 left / +1 right. */
+  bayDoors?: THREE.Object3D[];
   /** Radar antennas that turn while the engine runs. */
   spinners?: THREE.Object3D[];
   /** Rotary gun barrel clusters: they spin up about their own axis (z) while the gun fires. */
@@ -49,7 +52,7 @@ const E = (x = 0, y = 0, z = 0) => new THREE.Euler(x, y, z);
 const P = (x: number, y: number, z: number) => ({ x, y, z });
 
 /** Small parts, merged per material and parent. */
-class Kit {
+export class Kit {
   readonly batch = new PartBatch();
   box(p: THREE.Object3D, m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void {
     this.batch.add(bevelBox(w, h, d), m, p, P(x, y, z), E(rx, ry, rz));
@@ -78,7 +81,7 @@ class Kit {
 }
 
 /** An empty rotor set, so the shared animation code has something to touch. */
-function noRotor() {
+export function noRotor() {
   const hidden = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
   const g = new THREE.PlaneGeometry(0.01, 0.01);
   return {
@@ -89,7 +92,7 @@ function noRotor() {
 }
 
 /** Nav lights (red, green, white), a beacon and a landing light, at the given points. */
-function lights(parent: THREE.Object3D, at: [V3, V3, V3], beaconAt: V3, size = 0.08) {
+export function lights(parent: THREE.Object3D, at: [V3, V3, V3], beaconAt: V3, size = 0.08) {
   const navLights = [0xff2a1a, 0x1aff4a, 0xffffff].map((c) => new THREE.MeshBasicMaterial({ color: c }));
   const bulb = new THREE.SphereGeometry(size, 10, 8);
   at.forEach((p, i) => {
@@ -106,7 +109,7 @@ function lights(parent: THREE.Object3D, at: [V3, V3, V3], beaconAt: V3, size = 0
 }
 
 /** A flat planform (outline in x/z, body axes) given thickness. */
-function plateGeo(outline: [number, number][], thick: number): THREE.BufferGeometry {
+export function plateGeo(outline: [number, number][], thick: number): THREE.BufferGeometry {
   const s = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, z)));
   const g = new THREE.ExtrudeGeometry(s, { depth: thick, bevelEnabled: true, bevelThickness: thick * 0.4, bevelSize: Math.min(thick * 0.6, 0.06), bevelSegments: 2, steps: 1 });
   g.rotateX(Math.PI / 2).translate(0, thick / 2, 0);
@@ -114,14 +117,14 @@ function plateGeo(outline: [number, number][], thick: number): THREE.BufferGeome
   return g;
 }
 
-function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0): THREE.Mesh {
+export function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0): THREE.Mesh {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   parent.add(m);
   return m;
 }
 
-function finish(root: THREE.Group, kit: Kit): THREE.MeshStandardMaterial[] {
+export function finish(root: THREE.Group, kit: Kit): THREE.MeshStandardMaterial[] {
   kit.batch.flush();
   const mats = new Set<THREE.MeshStandardMaterial>();
   root.traverse((o) => {
@@ -148,7 +151,7 @@ function rng(seed: number): () => number {
 }
 
 /** The black inside of a bore or exhaust (per model, so scorching one wreck leaves others alone). */
-const sootMaterial = () => new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 1, metalness: 0 });
+export const sootMaterial = () => new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 1, metalness: 0 });
 
 // ---- Armour skin ---------------------------------------------------------------------------
 
@@ -364,6 +367,7 @@ function aamGeometry(): THREE.BufferGeometry {
 }
 
 export function buildJetModel(d: JetData): VehicleModel {
+  if (d.id === 'b52') return buildB52Model(d);
   const sh = JET_SHAPE[d.id] ?? JET_SHAPE.f16;
   const L = d.body.length, span = d.wing.span, z0 = -L / 2;
   const root = new THREE.Group(), exterior = new THREE.Group(), shell = new THREE.Group(), cockpit = new THREE.Group();
@@ -638,10 +642,11 @@ export function buildJetModel(d: JetData): VehicleModel {
   const bombs: THREE.Object3D[] = [];
   const bg = bombGeometry();
   const bmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.1 });
-  const nB = LOADOUTS[d.id]?.bombs?.count ?? 2;
+  const nB = LOADOUTS[d.id]?.bombs?.[0]?.count ?? 2;
   for (let i = 0; i < nB; i++) {
     const sx = i % 2 ? 1 : -1, kk = 0.35 + Math.floor(i / 2) * 0.27;
     const b = new THREE.Mesh(bg, bmat);
+    b.userData = { type: 0, n: i };
     b.position.set(sx * (wx + semi * kk), -0.55, wz + tipLE * kk + (cr - (cr - ct) * kk) * 0.35);
     exterior.add(b);
     bombs.push(b);

@@ -1,5 +1,6 @@
 import { isGround, isHeli, kindOf, type VehicleSpec } from '../data/vehicles';
 import { TUNING } from '../data/tuning';
+import { LOADOUTS } from '../data/weapons';
 import { KTS } from '../sim/math';
 import { Warn, type EngineState, type Telemetry } from '../sim/types';
 import type { Helipad } from '../world/structures';
@@ -279,6 +280,7 @@ export class Hud {
     else if (kind === 'jet' && s.tel.onGround && s.tel.airspeed < 5) hint = [[k.collectiveUp, 'Throttle up'], [k.wheelBrake, s.brake ? 'Release brake' : 'Parking brake'], [k.toggleControls, 'Controls']];
     else if (kind === 'jet' && s.tel.onGround) hint = [[k.pitchUp, 'Pull to rotate'], [k.collectiveUp, 'Throttle'], [k.gearToggle, 'Gear']];
     else if (kind === 'jet' && s.autohoverEngaged) hint = [[k.autohoverToggle, 'Cancel autoland'], ['Stick', 'Take over']];
+    else if (kind === 'jet' && (LOADOUTS[s.aircraft.id]?.bombs?.length ?? 0) > 1) hint = [[`${k.collectiveUp}/${k.collectiveDown}`, 'Throttle'], [k.autohoverToggle, 'Autoland'], [k.dropBomb, 'Release'], [k.switchAmmo, 'Bomb type'], [k.cameraNext, 'Camera']];
     else if (kind === 'jet') hint = [[`${k.collectiveUp}/${k.collectiveDown}`, 'Throttle'], [k.gearToggle, 'Gear'], [k.autohoverToggle, 'Autoland'], [k.dropBomb, 'Bomb'], [k.cameraNext, 'Camera']];
     else if (s.engine === 'off' && s.tel.rotorRpm < 0.05) hint = [[k.engineToggle, 'Start engine'], [k.toggleControls, 'Controls']];
     else if (s.engine === 'starting') hint = [['', 'Rotor spooling up, wait for the green']];

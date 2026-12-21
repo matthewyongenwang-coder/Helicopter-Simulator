@@ -857,6 +857,41 @@ export class FlightAudio {
     this.blast(distance, size);
   }
 
+  /**
+   * A bomb falling near the listener: the shriek of air over its fins, a falling pitch over the
+   * last seconds of its fall (`fall`, s), ending as it strikes. Louder and higher the closer it
+   * comes down; a big bomb is deeper.
+   */
+  whistle(fall: number, distance: number, size: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.01, end = t + Math.max(0.4, fall);
+    const near = Math.max(0, 1 - distance / 900);
+    if (near <= 0.02) return;
+    const level = 0.11 * near * near + 0.02;
+    const deep = Math.min(1, size / 6);
+    const f0 = 1650 - 500 * deep, f1 = 420 - 140 * deep;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, end);
+    // A slow wobble, as the bomb's fins hunt.
+    const lfo = ctx.createOscillator(), lg = ctx.createGain();
+    lfo.frequency.value = 5.5;
+    lg.gain.value = 18;
+    lfo.connect(lg).connect(o.frequency);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(level, t + Math.min(0.6, fall * 0.3));
+    g.gain.setValueAtTime(level, end - 0.05);
+    g.gain.linearRampToValueAtTime(0, end);
+    o.connect(g).connect(this.outside);
+    o.start(t);
+    lfo.start(t);
+    o.stop(end + 0.05);
+    lfo.stop(end + 0.05);
+    // The rush of air round it, in a band that follows the tone down.
+    this.layer(this.pink, level * 0.8, 'bandpass', f0 * 0.8, f1 * 0.9, Math.min(0.6, fall * 0.3), Math.max(0.3, fall - 0.2), 0, 0.4, this.outside, 0);
+  }
+
   /** A round striking the airframe: a hard knock through the structure, not a bell. */
   ping(heavy: boolean): void {
     if (!this.ctx) return;

@@ -117,6 +117,10 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Sensor fusion', text: 'Missiles lock 25% faster and from 20% farther away.', effects: { lockTime: 0.75, lockRange: 1.2 } },
     { name: 'Reduced signature', text: 'Missiles aimed at you lock from only 80% of their range.', effects: { seekerRange: 0.8 } },
   ],
+  b52: [
+    { name: 'Armoured airframe', text: 'Missile warheads and flak bursts do 25% less damage.', effects: { blastTaken: 0.75 } },
+    { name: 'ALQ-172 jammer', text: 'Missiles aimed at you take 40% longer to lock, and flares are 25% more likely to pull one off.', effects: { seekerTime: 1.4, flareChance: 1.25 } },
+  ],
   // ---- Ground ----------------------------------------------------------------------
   mbt: [
     { name: 'Composite armour', text: 'Missiles that get through the armour do 35% less damage.', effects: { blastTaken: 0.65 } },

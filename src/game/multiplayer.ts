@@ -9,7 +9,7 @@ import { Jet } from '../sim/jet';
 import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
 import type { TrailState } from '../render/effects';
 import { RemoteAircraft, type RemotePose } from '../render/remoteView';
-import type { PilotTarget } from './combat';
+import { BOMB_CODE, BOMB_KINDS, type PilotTarget } from './combat';
 import { armourFace } from './armour';
 
 /** Hits on a ground vehicle share a message only from within this bearing (radians). */
@@ -472,7 +472,7 @@ export class Multiplayer {
       case 'part': g.combat.applyRemotePart(e.id, e.i); break;
       case 'cmp': g.combat.applyRemoteCompound(e.id); break;
       case 'boom':
-        g.injected.push({ type: 'explosion', x: e.x, y: e.y, z: e.z, size: Math.min(4, Math.max(0.1, e.s)), remote: true });
+        g.injected.push({ type: 'explosion', x: e.x, y: e.y, z: e.z, size: Math.min(7, Math.max(0.1, e.s)), remote: true });
         g.combat.remoteBlast(from, e.x, e.y, e.z);
         break;
       case 'wx':
@@ -533,7 +533,10 @@ export class Multiplayer {
     const c = this.game.combat;
     for (let i = 0; i + SHOT_STRIDE <= b.length; i += SHOT_STRIDE) {
       const age = Math.max(0, b[i + 6]);
-      c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], b[i + 7] > 0, INTERP_DELAY - age, age - INTERP_DELAY, b[i + 7] === 2);
+      const code = b[i + 7];
+      const kind = code >= BOMB_CODE ? BOMB_KINDS[code - BOMB_CODE] : undefined;
+      if (kind) c.addRemoteBomb(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], kind, INTERP_DELAY - age, age - INTERP_DELAY);
+      else if (code < BOMB_CODE) c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], code > 0, INTERP_DELAY - age, age - INTERP_DELAY, code === 2);
     }
   }
 
