@@ -32,11 +32,11 @@ float wxNoise(vec3 p) {
              mix(mix(wxHash(i + vec3(0, 0, 1)), wxHash(i + vec3(1, 0, 1)), f.x), mix(wxHash(i + vec3(0, 1, 1)), wxHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }`;
 
-/** Weather the opaque painted and metal materials of a finished model under `root`. */
-export function weather(root: THREE.Object3D, materials: THREE.MeshStandardMaterial[], kind: WeatherKind): void {
+/** Weather the opaque painted and metal materials of a finished model under `root`. `bounds`: its size in its own axes, when known. */
+export function weather(root: THREE.Object3D, materials: THREE.MeshStandardMaterial[], kind: WeatherKind, bounds?: THREE.Box3): void {
   root.updateMatrixWorld(true);
   const mats = new Set(materials);
-  const box = new THREE.Box3();
+  const box = bounds?.clone() ?? new THREE.Box3();
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const v = new THREE.Vector3();
   const meshes: THREE.Mesh[] = [];
@@ -46,7 +46,7 @@ export function weather(root: THREE.Object3D, materials: THREE.MeshStandardMater
     if (!m.isMesh || !mats.has(m.material as THREE.MeshStandardMaterial)) return;
     meshes.push(m);
     const pos = m.geometry.getAttribute('position');
-    if (!pos) return;
+    if (!pos || bounds) return;
     const step = Math.max(1, Math.floor(pos.count / 400));
     const toRoot = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
     for (let i = 0; i < pos.count; i += step) box.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(toRoot));

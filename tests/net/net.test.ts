@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PoseBuffer } from '../../src/net/interp';
-import { cleanName, cleanRoom, encodePose, isEvent, isPose } from '../../src/net/protocol';
+import { VEHICLES } from '../../src/data/vehicles';
+import { BIN_POSES, burstDistance, cleanName, cleanRoom, decodePoses, encodePose, encodePoseBytes, INTERP_DELAY, isEvent, isPose, POSE_BYTES, POSE_ENTRY, VEHICLE_CODES } from '../../src/net/protocol';
 
 const pose = (x: number, vx = 0, a = 'medium') => encodePose(a, x, 100, 0, 0, 0, 0, 1, vx, 0, 0, 1, 24);
 
@@ -111,5 +112,91 @@ describe('messages', () => {
     expect(p.s[0]).toBe(12345.68);
     expect(p.s[3]).toBe(0.1235);
     expect(JSON.stringify(p).length).toBeLessThan(160);
+  });
+});
+
+/** What the relay sends on for poses held `held` ms: its list, from one player each. */
+function relayed(poses: ArrayBuffer[], held = 0): ArrayBuffer {
+  const out = new Uint8Array(1 + poses.length * POSE_ENTRY);
+  out[0] = BIN_POSES;
+  poses.forEach((p, i) => {
+    const o = 1 + i * POSE_ENTRY;
+    out[o] = i + 1;
+    out[o + 2] = held / 2;
+    out.set(new Uint8Array(p, 1), o + 3);
+  });
+  return out.buffer;
+}
+
+describe('binary poses', () => {
+  it('has a code for every vehicle, each once', () => {
+    expect([...VEHICLE_CODES].sort()).toEqual(Object.keys(VEHICLES).sort());
+    expect(new Set(VEHICLE_CODES).size).toBe(VEHICLE_CODES.length);
+  });
+
+  it('keeps the codes in use as they are (add new vehicles at the end)', () => {
+    expect(VEHICLE_CODES.slice(0, 18).join()).toBe('scout,utility,medium,heavy,attack,rescue,gunship,f16,f22,f35,b52,ac130,mbt,ifv,spaa,samtruck,rocket,humvee');
+  });
+
+  it('carries a pose there and back', () => {
+    const p = encodePose('mbt', 6789.12, 145.67, -5432.1, 0.1235, -0.7071, 0.3, 0.6286, 512.3, -31.2, 0.5, 74321, 0xffff & 0b1011010101);
+    const [got] = decodePoses(relayed([encodePoseBytes(p)], 40));
+    expect(encodePoseBytes(p).byteLength).toBe(1 + POSE_BYTES);
+    expect(got.from).toBe(1);
+    expect(got.held).toBeCloseTo(0.04, 3);
+    expect(got.msg.a).toBe('mbt');
+    expect(got.msg.f).toBe(p.f);
+    // A turret is packed in the rotor number: it must come back exactly.
+    expect(got.msg.r).toBe(74321);
+    for (let k = 0; k < 3; k++) expect(got.msg.s[k]).toBeCloseTo(p.s[k], 2);
+    for (let k = 3; k < 7; k++) expect(got.msg.s[k]).toBeCloseTo(p.s[k], 4);
+    for (let k = 7; k < 10; k++) expect(Math.abs(got.msg.s[k] - p.s[k])).toBeLessThan(0.02);
+    expect(isPose(got.msg)).toBe(true);
+  });
+
+  it('drops nonsense and cut-off lists without throwing', () => {
+    const bad = encodePoseBytes(encodePose('scout', NaN, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0));
+    const good = encodePoseBytes(pose(3));
+    expect(decodePoses(relayed([bad, good])).map((p) => p.from)).toEqual([2]);
+    expect(decodePoses(relayed([good, good]).slice(0, POSE_ENTRY + 9))).toHaveLength(1);
+    expect(decodePoses(new ArrayBuffer(0))).toEqual([]);
+    expect(decodePoses(good)).toEqual([]);
+  });
+
+  it('knows how near a burst of fire comes', () => {
+    const burst = [0, 100, 0, 800, 0, 0, 0, 1];
+    expect(burstDistance(burst, 2000, 100, 50)).toBeCloseTo(50, 3);
+    // Behind the gun: as far as the gun is.
+    expect(burstDistance(burst, -500, 100, 0)).toBeCloseTo(500, 3);
+  });
+});
+
+describe('drawing delay', () => {
+  /** Updates every `gap` s of a steady 50 m/s flight, drawn at 60 frames a second: the worst step between frames against the steady one, m. */
+  function fly(gap: number, seconds: number) {
+    const b = new PoseBuffer(), out: number[] = [];
+    let next = 0, last = NaN, worst = 0;
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      while (next <= t) {
+        b.push(next, pose(next * 50, 50));
+        next += gap;
+      }
+      b.settle(1 / 60);
+      if (b.sample(t - b.delay, out) && t > 1) {
+        if (!Number.isNaN(last)) worst = Math.max(worst, Math.abs(out[0] - last - 50 / 60));
+        last = out[0];
+      }
+    }
+    return { worst, delay: b.delay };
+  }
+
+  it('stays as it was for players sent at the full rate', () => {
+    expect(fly(1 / 12, 5).delay).toBeCloseTo(INTERP_DELAY, 6);
+  });
+
+  it('grows for players sent a few times a second, and their motion stays smooth', () => {
+    const { worst, delay } = fly(0.25, 8);
+    expect(delay).toBeGreaterThan(0.3);
+    expect(worst).toBeLessThan(0.2);
   });
 });

@@ -20,10 +20,10 @@ const aircraft = args.aircraft ?? 'attack';
 const server = await createServer({ root, logLevel: 'error', server: { port: 5198, strictPort: false } });
 await server.listen();
 const url = `${server.resolvedUrls.local[0]}?seed=${seed}&quality=medium&aircraft=${aircraft}&autostart=1&hour=11&weather=clear`;
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 const errors = [];
-page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text()));
 page.on('pageerror', (e) => errors.push(String(e)));
 
 let failed = false;

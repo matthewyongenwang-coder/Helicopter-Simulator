@@ -10,13 +10,14 @@
 | 5 | Jets: F-16, F-22, F-35 (fly-by-wire fixed-wing model) | **Done** (`sim/jet.ts`) |
 | 6 | Bounded arena map + two teams, half-map spawns, neutral resupply zones, no compounds | **Done** (`world/arena.ts`) |
 | 7 | Game modes: Team Deathmatch, King of the Hill, Capture the Flag, Domination | **Done** (`game/match.ts`) |
+| 8 | Infantry, stage 1: AI squads and troop transport | **Step 1 of 6 done**: squads stand and walk ([INFANTRY.md](INFANTRY.md)) |
 
 Verified in the browser: tank, IFV and jets driven and flown; a tank's shell killed an
 IFV in a second tab over a local relay and the team score synced; an F-22 took off from
 its team runway. 191 unit tests pass.
 
-The relay must be redeployed (`npm run deploy` in `relay/`) for multiplayer: it shares
-`src/net/protocol.ts`, which gained the `match` and `bld` events.
+The relay must be redeployed (`npm run deploy` in `relay/`) whenever `src/net/protocol.ts`
+changes, because it shares that file.
 
 ## Constraints found in the code
 

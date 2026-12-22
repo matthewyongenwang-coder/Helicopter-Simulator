@@ -1,6 +1,6 @@
 import { PoseBuffer } from '../net/interp';
 import type { Incoming, NetClient } from '../net/netClient';
-import { cleanName, encodePose, Flag, INTERP_DELAY, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
+import { cleanName, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
 import { PVP } from '../data/weapons';
 import { isGround, kindOf, VEHICLES } from '../data/vehicles';
@@ -8,7 +8,7 @@ import { GroundVehicle } from '../sim/ground';
 import { Jet } from '../sim/jet';
 import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
 import type { TrailState } from '../render/effects';
-import { RemoteAircraft, type RemotePose } from '../render/remoteView';
+import { Fleet, RemoteAircraft, type RemotePose } from '../render/remoteView';
 import { BOMB_CODE, BOMB_KINDS, type PilotTarget } from './combat';
 import { armourFace } from './armour';
 
@@ -166,9 +166,15 @@ export class Multiplayer {
   /** Auto-balance put this player on a team. */
   onTeam: (() => void) | null = null;
 
+  /** Draws everyone else's vehicles. */
+  private get fleet(): Fleet {
+    return Fleet.of(this.game.engine);
+  }
+
   constructor(private game: Game, readonly client: NetClient) {
     game.combat.recordShots = true;
     game.online = true;
+    game.others = () => [...this.peers.values()].filter((p) => p.shown);
     this.weatherRev = game.weather.revision;
   }
 
@@ -254,7 +260,7 @@ export class Multiplayer {
     this.sendTracks(dt);
     this.syncWeather(dt);
     this.sendPose(dt);
-    this.drawPeers(dt, now - INTERP_DELAY);
+    this.drawPeers(dt, now);
     this.solidPeers();
     this.collide(dt);
     this.watchOwnAircraft(now);
@@ -392,6 +398,8 @@ export class Multiplayer {
   dispose(): void {
     this.client.close();
     this.clearPeers();
+    this.fleet.hide();
+    this.game.others = null;
     this.game.env.colliders.clearMoving();
     const c = this.game.combat;
     c.recordShots = false;
@@ -482,7 +490,7 @@ export class Multiplayer {
           this.weatherRev = g.weather.revision;
         }
         break;
-      case 'shot': this.takeShots(e.b, from); break;
+      case 'shot': this.takeShots(e.b, from, at); break;
       case 'msl': this.takeTracks(e.m, from); break;
       case 'launch': {
         g.injected.push({ type: 'missileLaunch', enemy: false, x: e.x, y: e.y, z: e.z, remote: true });
@@ -522,21 +530,22 @@ export class Multiplayer {
   }
 
   /**
-   * Another pilot's rounds. Their aircraft is drawn INTERP_DELAY behind, so
-   * each round waits until it is seen leaving the gun.
+   * Another pilot's rounds. Their aircraft is drawn a moment behind (PoseBuffer.delay),
+   * so each round waits until it is seen leaving the gun. `at`: when they reached the relay.
    */
-  private takeShots(b: number[], from: number): void {
+  private takeShots(b: number[], from: number, at: number): void {
     const p = this.peers.get(from);
     if (!p || !p.shown) return;
     const me = this.game.renderPos;
     if (Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z) > DRAW_RANGE) return;
-    const c = this.game.combat;
+    const c = this.game.combat, delay = p.buf.delay;
+    const since = Math.max(0, Math.min(0.3, performance.now() / 1000 - at));
     for (let i = 0; i + SHOT_STRIDE <= b.length; i += SHOT_STRIDE) {
-      const age = Math.max(0, b[i + 6]);
+      const age = Math.max(0, b[i + 6]) + since;
       const code = b[i + 7];
       const kind = code >= BOMB_CODE ? BOMB_KINDS[code - BOMB_CODE] : undefined;
-      if (kind) c.addRemoteBomb(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], kind, INTERP_DELAY - age, age - INTERP_DELAY);
-      else if (code < BOMB_CODE) c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], code > 0, INTERP_DELAY - age, age - INTERP_DELAY, code === 2);
+      if (kind) c.addRemoteBomb(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], kind, delay - age, age - delay);
+      else if (code < BOMB_CODE) c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], code > 0, delay - age, age - delay, code === 2);
     }
   }
 
@@ -863,9 +872,9 @@ export class Multiplayer {
   private drawPeersInner(dt: number, t: number): void {
     const g = this.game, s = this.tmp, pose = this.pose;
     const me = g.renderPos;
-    const time = g.engine.timeUniform.value;
     for (const peer of this.peers.values()) {
-      const sample = peer.buf.sample(t, s);
+      peer.buf.settle(dt);
+      const sample = peer.buf.sample(t - peer.buf.delay, s);
       // Team first: a player still in the hangar counts for their side.
       if (sample) peer.team = sample.f & Flag.TeamEast ? 1 : 0;
       if (!sample || sample.f & Flag.InMenu) {
@@ -912,9 +921,9 @@ export class Multiplayer {
       }
       g.effects.trail(peer.trail, s[0], s[1] + 0.6, s[2], s[7], s[8], s[9], peer.health, peer.destroyed, dt);
       peer.swapTimer -= dt;
-      if (!peer.view) peer.view = new RemoteAircraft(g.engine, sample.a);
+      if (!peer.view) peer.view = new RemoteAircraft(this.fleet, sample.a);
       else if (sample.a !== peer.view.aircraftId && peer.swapTimer <= 0) {
-        // Building a model takes a few milliseconds: at most one swap a second per pilot.
+        // At most one swap a second per pilot.
         peer.swapTimer = 1;
         peer.view.setAircraft(sample.a);
       }
@@ -929,8 +938,9 @@ export class Multiplayer {
       pose.destroyed = peer.destroyed;
       pose.rotorOk = (sample.f & Flag.RotorOk) !== 0;
       pose.tailRotorOk = (sample.f & Flag.TailOk) !== 0;
-      peer.view.update(dt, pose, g.sky.daylight, time);
+      peer.view.update(pose);
     }
+    this.fleet.update(dt, g.sky.daylight, g.engine.timeUniform.value, g.mode !== 'fly' || !g.ready);
   }
 }
 

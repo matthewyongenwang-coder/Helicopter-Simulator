@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
 import { isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { NAV } from '../data/squads';
 import { bombCount, MATCH_RULES } from '../data/weapons';
 import { packIds, Trees } from './trees';
 import type { VehicleFeed } from '../render/cockpit';
@@ -31,7 +32,7 @@ import { suppliesNear } from '../world/supply';
 import { WorkerPool } from '../world/workerPool';
 import { World, type MapKind } from '../world/world';
 import { toLocal } from '../world/bases';
-import type { Match, Team } from './match';
+import { Match, type Team } from './match';
 import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './combat';
 import { KeyboardInput } from './input';
 import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
@@ -40,6 +41,9 @@ import { WorldEnvironment } from './worldEnv';
 import { CraterField } from '../world/craters';
 import { BuildingDamage } from './buildings';
 import { BuildingView } from '../render/buildingView';
+import { SquadNav } from './squadNav';
+import { SquadSim } from './squads';
+import { SquadView } from '../render/squadView';
 
 export interface GameOptions {
   canvas: HTMLCanvasElement;
@@ -131,6 +135,9 @@ export class Game {
   /** Trees in the way, and those felled (never to grow back). */
   readonly trees: Trees;
   readonly buildingView: BuildingView;
+  /** Infantry: squads on foot, and what they look like. */
+  readonly squads: SquadSim;
+  readonly squadView: SquadView;
   /** Combat events from this frame, for the HUD and audio. */
   combatEvents: CombatEvent[] = [];
   /** Supply points and the ground crew; events from this frame. */
@@ -200,6 +207,8 @@ export class Game {
   onSpawn: (() => void) | null = null;
   /** Called each frame after the origin moves and before combat effects are drawn (multiplayer). */
   onNet: ((dt: number) => void) | null = null;
+  /** Where everyone else in the match is, so a start can keep clear of them (set by Multiplayer). */
+  others: (() => { x: number; y: number; z: number }[]) | null = null;
   /** Events from other pilots' worlds, shown with this frame's combat effects. */
   readonly injected: CombatEvent[] = [];
 
@@ -268,6 +277,12 @@ export class Game {
     };
     this.combatView = new CombatView(this.engine, this.effects, this.combat, (x, z) => this.combat.surface(x, z, 30));
     this.buildingView = new BuildingView(this.engine, this.effects, this.combatView, this.props);
+    const nav = new SquadNav((tx, tz, done) => {
+      // After the world close by (its cells count 0.35 to 1.2 a metre), before the far distance.
+      this.pool.submit({ type: 'nav', tx, tz }, () => 600, (res) => res.type === 'nav' && done(res.tile));
+    });
+    this.squads = new SquadSim(nav, (x, z) => this.env.ground(x, z));
+    this.squadView = new SquadView(this.engine, this.squads);
     this.supply = new Resupply(this.world);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.airfieldView = new AirfieldView(this.engine, this.world);
@@ -468,6 +483,42 @@ export class Game {
   /** The helipad a helicopter flight starts from doubles as a supply point. */
   setSupplyHome(at: SpawnPoint): void {
     this.supply.setHome(at.x, at.y ?? Math.max(0, this.env.ground(at.x, at.z)), at.z, at.heading);
+    const s = this.squadHome;
+    if (!s || Math.hypot(s.x - at.x, s.z - at.z) > 150) {
+      this.squads.clear();
+      this.squadHome = { x: at.x, z: at.z, heading: at.heading, placed: false };
+    }
+  }
+
+  /** Singleplayer: the home pad with the friendly squads round it, and whether they are out yet. */
+  private squadHome: { x: number; z: number; heading: number; placed: boolean } | null = null;
+
+  /** Once the ground round the home pad is known: one squad waits by the pad, another walks round it. */
+  private placeHomeSquads(): void {
+    const h = this.squadHome, nav = this.squads.nav;
+    if (!h || h.placed) return;
+    // The nearest open ground in a direction, at least `from` metres out: null if there is none, undefined while it is not known.
+    const spot = (a: number, from: number): { x: number; z: number } | null | undefined => {
+      for (let r = from; r < from + 50; r += 4) {
+        const x = h.x + Math.sin(a) * r, z = h.z - Math.cos(a) * r;
+        const open = nav.open(Math.floor(x / NAV.cell), Math.floor(z / NAV.cell));
+        if (open < 0) return undefined;
+        if (open) return { x, z };
+      }
+      return null;
+    };
+    const near: { x: number; z: number }[] = [], round: { x: number; z: number }[] = [];
+    for (let k = 0; k < 8; k++) {
+      // Ahead of the pad and to the right first, where the pilot sees them.
+      const a = h.heading + 0.7 + (k * Math.PI) / 4;
+      const p = spot(a, 20), q = spot(a, 46);
+      if (p === undefined || q === undefined) return;
+      if (p) near.push(p);
+      if (q) round.push(q);
+    }
+    h.placed = true;
+    if (near.length) this.squads.add(0, near[0].x, near[0].z, h.heading);
+    if (round.length > 2) this.squads.patrol(this.squads.add(0, round[2].x, round[2].z, h.heading).id, round.filter((_, k) => k % 2 === 0), 6);
   }
 
   /** Back to where the vehicle last started (or, for a helicopter, the last helipad it stood on). */
@@ -489,7 +540,10 @@ export class Game {
   deploy(data: VehicleSpec, at: SpawnPoint): void {
     if (this.match) {
       // A match: always from this team's base (never the other team's).
-      const spot = this.match.spawnFor(this.team, data, Math.floor(Math.random() * 12));
+      const m = this.match, others = this.others?.() ?? [], ground = (p: SpawnPoint) => Math.max(0, this.env.ground(p.x, p.z));
+      const air = kindOf(data) === 'heli' ? MATCH_AIR_START.heli : 0;
+      // Clear of everyone else: a pad's hover has room for several, one above another.
+      const { spot, up } = Match.clearStart(kindOf(data) === 'heli' ? 3 : 15, air ? 6 : 1, 28, air ? 26 : 8, (k) => m.spawnFor(this.team, data, k), (p) => ground(p) + air, others);
       // The team's own pads, runway and motor pool are its supply points; no other home.
       this.supply.home = null;
       // Ground blasted at the base is made good before anyone starts on it.
@@ -499,14 +553,14 @@ export class Game {
       const kind = kindOf(data);
       if (isHeavyAircraft(data)) {
         // Bombers and gunships start far out, flying in: they need the room, and the trip in.
-        const start = this.match.heavyStart(this.team, Math.floor(Math.random() * 5));
+        const { spot: start, up: high } = Match.clearStart(5, 4, 180, 150, (k) => m.heavyStart(this.team, k), (p) => ground(p) + MATCH_HEAVY_START.altitude, others);
         const speed = Math.min(MATCH_AIR_START.jetSpeed, (data.perf.topSpeedKmh / 3.6) * MATCH_HEAVY_START.speedFraction);
-        this.spawn(data, start, MATCH_HEAVY_START.altitude, speed);
-      } else if (kind === 'heli') this.spawn(data, spot, MATCH_AIR_START.heli, 0);
+        this.spawn(data, start, MATCH_HEAVY_START.altitude + high, speed);
+      } else if (kind === 'heli') this.spawn(data, spot, MATCH_AIR_START.heli + up, 0);
       else if (kind === 'jet') {
         // Fighters start out behind the base, flying in: a run in before the fight.
-        const start = this.match.fighterStart(this.team, Math.floor(Math.random() * 12));
-        this.spawn(data, start, MATCH_AIR_START.jet + (Math.random() - 0.5) * 120, MATCH_AIR_START.jetSpeed);
+        const { spot: start, up: high } = Match.clearStart(12, 3, 150, 90, (k) => m.fighterStart(this.team, k), (p) => ground(p) + MATCH_AIR_START.jet, others);
+        this.spawn(data, start, MATCH_AIR_START.jet + high + (Math.random() - 0.5) * 40, MATCH_AIR_START.jetSpeed);
       } else this.spawn(data, spot, 0, 0);
       this.lastPad = spot;
       return;
@@ -641,6 +695,9 @@ export class Game {
     // Online, the clock is the room's: pausing does not stop it.
     this.updateWeather(live || this.mode === 'menu' || this.onNet ? dt : 0, w.y);
     this.updateEffects(live ? dt : 0, dt);
+    if (this.ready) this.placeHomeSquads();
+    this.squads.update(live ? dt : 0);
+    this.squadView.update(live ? dt : 0, w);
     this.terrain.update(w.x, w.y, w.z);
     const night = 1 - THREE.MathUtils.smoothstep(this.sky.daylight, 0.12, 0.5);
     this.props.update(w.x, w.y, w.z, night, this.sky.fog.density);

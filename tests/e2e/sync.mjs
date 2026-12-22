@@ -28,7 +28,7 @@ await server.listen();
 const seed = 'sync-' + Math.random().toString(36).slice(2, 8);
 const base = `${server.resolvedUrls.local[0]}?seed=${seed}&quality=low&online=1&autostart=1`;
 
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
 let failed = false;
 const check = (ok, label, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? '  ' + detail : ''}`);
@@ -40,7 +40,7 @@ async function pilot(name, query) {
   await ctx.addInitScript((n) => localStorage.setItem('helisim.settings.v1', JSON.stringify({ callsign: n, quality: 'low' })), name);
   const page = await ctx.newPage();
   const errors = [];
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(base + query);
   await page.waitForFunction(() => window.__game?.ready && window.__net()?.client.status === 'online', null, { timeout: 90000 });
@@ -76,6 +76,9 @@ try {
   await a.page.waitForTimeout(500);
   const b = await pilot('Bravo', '&hour=9&weather=clear');
   check(true, 'two pilots load and connect');
+  // Opposite sides, so one can lock the other.
+  await a.page.evaluate(() => window.__net().setTeam(0));
+  await b.page.evaluate(() => window.__net().setTeam(1));
 
   await b.page.waitForFunction(() => window.__game.weather.target === 'storm', null, { timeout: 8000 }).catch(() => {});
   await b.page.waitForTimeout(300);

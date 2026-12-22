@@ -132,6 +132,16 @@ export class Engine {
     return true;
   }
 
+  /** Compile an object's shaders for this scene without holding up the game, before it is shown. */
+  async prepare(object: THREE.Object3D): Promise<void> {
+    const r = this.renderer, was = r.getRenderTarget();
+    // The shaders depend on what they draw into.
+    r.setRenderTarget(this.postfx?.sceneTarget ?? null);
+    const done = r.compileAsync(object, this.camera, this.scene);
+    r.setRenderTarget(was);
+    await done.catch(() => {});
+  }
+
   /** Draw a frame, through the night-vision goggles when they are on. */
   render(dt = 0, daylight = 1): void {
     const flash = this.flash;

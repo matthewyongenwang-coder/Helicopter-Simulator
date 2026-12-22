@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { isHeli, VEHICLES } from '../data/vehicles';
+import { VEHICLES } from '../data/vehicles';
 import type { Engine } from './engine';
-import { buildVehicleModel, type VehicleModel } from './vehicleModels';
+import { buildFleetType, copyFleetModel, disposeFleetCopy, type FleetModel, type FleetType } from './fleetModels';
 
 /** What the renderer needs to draw another pilot's aircraft this frame. */
 export interface RemotePose {
@@ -26,93 +26,297 @@ export interface RemotePose {
 }
 
 const NAV_COLORS = [0xff2a1a, 0x1aff4a, 0xffffff];
+/** A vehicle longer than this on screen gets the full model, px; it goes back to the coarse one a little below. */
+const FULL_PX = 46;
+const BACK = 0.82;
+/** Most full models at once: the largest on screen come first. */
+const MOST_FULL = { low: 8, medium: 12, high: 20 } as const;
+/** Vehicles the coarse mesh has room for, and points and triangle corners for all types together. */
+const ROOM = 64;
+const FAR_VERTS = 90000, FAR_INDEX = 500000;
+/** Seconds between building types once the player is flying (one a frame before that). */
+const BUILD_EVERY = 0.4;
+/** Far lights grow to this many pixels at night, so an aircraft can still be seen by them. */
+const LAMP_PX = 1.7;
 
 /**
- * Another pilot's aircraft: the same procedural model as your own, posed from
- * the network, with spinning rotors, nav lights and a beacon. Its landing
- * light is left out, because every extra light in the scene makes every
- * material recompile and costs fill rate.
+ * Another pilot's vehicle: the same procedural model as your own, posed from the
+ * network, with spinning rotors, nav lights and a beacon. Its landing light is left
+ * out, because every extra light in the scene makes every material recompile and
+ * costs fill rate. The fleet decides each frame how much of it to draw.
  */
 export class RemoteAircraft {
-  model: VehicleModel;
   aircraftId: string;
+  visible = false;
+  readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
+  /** The full model, once it has been near enough to need one, and whether that is what shows. */
+  model: FleetModel | null = null;
+  full = false;
+  /** Length on screen this frame, px. */
+  px = 0;
   private angle = 0;
   private charred = false;
 
-  constructor(private engine: Engine, aircraftId: string) {
-    // The id comes from the network: own keys only, so "toString" cannot reach buildHeliModel.
+  constructor(private fleet: Fleet, aircraftId: string) {
+    // The id comes from the network: own keys only, so "toString" cannot reach the model builders.
     this.aircraftId = Object.hasOwn(VEHICLES, aircraftId) ? aircraftId : 'medium';
-    this.model = this.build(this.aircraftId);
-  }
-
-  private build(id: string): VehicleModel {
-    const m = buildVehicleModel(VEHICLES[id]);
-    m.landingLight.target?.removeFromParent();
-    m.landingLight.removeFromParent();
-    m.cockpit.visible = false;
-    this.engine.scene.add(m.root);
-    this.charred = false;
-    return m;
+    fleet.add(this);
   }
 
   /** Swap the model when the pilot changes aircraft. */
   setAircraft(id: string): void {
     if (id === this.aircraftId || !Object.hasOwn(VEHICLES, id)) return;
-    this.dispose();
+    this.drop();
     this.aircraftId = id;
-    this.model = this.build(id);
   }
 
-  update(dt: number, p: RemotePose, daylight: number, time: number): void {
+  update(p: RemotePose): void {
+    Object.assign(this.pose, p);
+  }
+
+  /** Show the full model, making it if there is none, and pose it. */
+  drawFull(engine: Engine, type: FleetType, dt: number, daylight: number, time: number): void {
+    const p = this.pose;
     // Back from a wreck (they respawned): a fresh, unburnt airframe.
-    if (this.charred && !p.destroyed) {
-      this.dispose();
-      this.model = this.build(this.aircraftId);
+    if (this.charred && !p.destroyed) this.drop();
+    if (!this.model) {
+      this.model = copyFleetModel(type);
+      engine.scene.add(this.model.root);
     }
-    const m = this.model, d = VEHICLES[this.aircraftId];
-    this.engine.toScene(p.x, p.y, p.z, m.root.position);
+    this.full = true;
+    const m = this.model;
+    m.root.visible = true;
+    engine.toScene(p.x, p.y, p.z, m.root.position);
     m.root.quaternion.set(p.qx, p.qy, p.qz, p.qw);
-    if (!isHeli(d)) {
+    this.scorch(p.destroyed);
+    if (type.kind !== 'heli') {
       if (m.turret) m.turret.rotation.y = -p.turretYaw;
       if (m.gun) m.gun.rotation.x = p.gunPitch;
       if (m.gear) m.gear.visible = p.gearDown;
-      for (const f of m.flames ?? []) (f.material as THREE.MeshBasicMaterial).opacity = p.afterburner ? 0.8 : 0;
-      this.scorch(p.destroyed);
+      for (const f of m.flames) f.opacity = p.afterburner ? 0.8 : 0;
       return;
     }
-    const n = p.rotorN;
-    this.angle = (this.angle + n * (d.rotor.tipSpeed / (d.rotor.diameter / 2)) * dt) % (Math.PI * 2);
-    m.blades.rotation.y = this.angle;
-    m.tailBlades.rotation.x = this.angle * 4.7;
+    const d = VEHICLES[this.aircraftId], n = p.rotorN;
+    if ('rotor' in d) this.angle = (this.angle + n * (d.rotor.tipSpeed / (d.rotor.diameter / 2)) * dt) % (Math.PI * 2);
+    m.blades!.rotation.y = this.angle;
+    m.tailBlades!.rotation.x = this.angle * 4.7;
     const blur = THREE.MathUtils.smoothstep(n, 0.3, 0.8);
-    (m.rotorBlur.material as THREE.MeshBasicMaterial).opacity = (p.rotorOk ? 0.42 : 0) * blur;
-    (m.tailBlur.material as THREE.MeshBasicMaterial).opacity = (p.tailRotorOk ? 0.2 : 0) * blur;
-    m.blades.visible = n < 0.9 && p.rotorOk;
-    m.tailBlades.visible = n < 0.9 && p.tailRotorOk;
+    m.rotorBlur!.opacity = (p.rotorOk ? 0.42 : 0) * blur;
+    m.tailBlur!.opacity = (p.tailRotorOk ? 0.2 : 0) * blur;
+    m.blades!.visible = n < 0.9 && p.rotorOk;
+    m.tailBlades!.visible = n < 0.9 && p.tailRotorOk;
     const spin = THREE.MathUtils.smoothstep(n, 0.15, 0.75);
     for (const tilt of m.bladeTilts) tilt.rotation.x = -m.droop * (1 - spin) + 0.04 * spin;
     const level = p.powered ? 0.7 + 1.6 * (1 - daylight) : 0.05;
     m.navLights.forEach((l, i) => l.color.setHex(NAV_COLORS[i]).multiplyScalar(level));
-    m.beacon.color.setHex(0xff2010).multiplyScalar(p.powered && time % 1.1 < 0.12 ? 4 : 0.05);
-    this.scorch(p.destroyed);
+    m.beacon!.color.setHex(0xff2010).multiplyScalar(p.powered && time % 1.1 < 0.12 ? 4 : 0.05);
+  }
+
+  hideFull(): void {
+    this.full = false;
+    if (this.model) this.model.root.visible = false;
   }
 
   private scorch(destroyed: boolean): void {
     if (!destroyed || this.charred) return;
     this.charred = true;
-    for (const mat of this.model.materials) {
+    for (const mat of this.model!.materials) {
       mat.color.multiplyScalar(0.16);
       mat.roughness = 1;
       mat.metalness = 0;
     }
   }
 
-  set visible(v: boolean) {
-    this.model.root.visible = v;
+  private drop(): void {
+    if (this.model) {
+      this.model.root.removeFromParent();
+      disposeFleetCopy(this.model);
+    }
+    this.model = null;
+    this.full = this.charred = false;
   }
 
   dispose(): void {
-    this.engine.scene.remove(this.model.root);
-    this.model.dispose();
+    this.drop();
+    this.fleet.remove(this);
+  }
+}
+
+/**
+ * Everyone else's vehicles. The nearest few are full models; all the rest are one draw
+ * call of coarse meshes, one of rotor discs and one of lights, so a full match costs
+ * little more to draw than a small one. Each type of vehicle is built once, one at a
+ * time and ahead of need, so nobody's arrival stops the game.
+ */
+export class Fleet {
+  private views = new Set<RemoteAircraft>();
+  private types = new Map<string, FleetType>();
+  private geoIds = new Map<string, number>();
+  private queue = Object.keys(VEHICLES);
+  private wait = 0;
+  private far: THREE.BatchedMesh;
+  private farIds: number[] = [];
+  private box: number;
+  private discs: THREE.InstancedMesh;
+  private lamps: THREE.InstancedMesh;
+  private m = new THREE.Matrix4();
+  private m2 = new THREE.Matrix4();
+  private p = new THREE.Vector3();
+  private q = new THREE.Quaternion();
+  private v = new THREE.Vector3();
+  private s = new THREE.Vector3();
+  private none = new THREE.Quaternion();
+  private col = new THREE.Color();
+
+  private static made = new WeakMap<Engine, Fleet>();
+
+  /** The one fleet of an engine: its types are kept from one match to the next. */
+  static of(engine: Engine): Fleet {
+    let f = Fleet.made.get(engine);
+    if (!f) Fleet.made.set(engine, (f = new Fleet(engine)));
+    return f;
+  }
+
+  private constructor(private engine: Engine) {
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide, roughness: 0.8, metalness: 0.1 });
+    this.far = new THREE.BatchedMesh(ROOM, FAR_VERTS, FAR_INDEX, mat);
+    this.far.sortObjects = false;
+    this.far.frustumCulled = false;
+    this.far.castShadow = this.far.receiveShadow = true;
+    // A type not built yet shows as a plain hull of its size for the moment it takes.
+    const hull = new THREE.BoxGeometry(1, 1, 1);
+    hull.deleteAttribute('uv');
+    hull.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(hull.attributes.position.count * 3).fill(0.08), 3));
+    this.box = this.far.addGeometry(hull);
+    this.discs = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }), ROOM);
+    this.lamps = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial(), ROOM * 4);
+    this.lamps.setColorAt(0, this.col.set(1, 1, 1));
+    for (const i of [this.discs, this.lamps]) {
+      i.count = 0;
+      i.visible = false;
+      i.frustumCulled = false;
+    }
+    // Something in each, so their shaders are ready before the first player is.
+    this.farIds.push(this.far.addInstance(this.box));
+    this.far.setColorAt(this.farIds[0], this.col.set(1, 1, 1));
+    engine.scene.add(this.far, this.discs, this.lamps);
+    for (const o of [this.far, this.discs, this.lamps]) void engine.prepare(o);
+    this.far.visible = false;
+  }
+
+  add(v: RemoteAircraft): void {
+    this.views.add(v);
+  }
+
+  remove(v: RemoteAircraft): void {
+    this.views.delete(v);
+  }
+
+  /** Every type is built. */
+  get ready(): boolean {
+    return !this.queue.length;
+  }
+
+  /** How many are drawn as full models and as coarse ones now. */
+  get counts(): { full: number; far: number } {
+    let full = 0, all = 0;
+    for (const v of this.views) if (v.visible) { all++; if (v.full) full++; }
+    return { full, far: all - full };
+  }
+
+  /** Once a frame, after every view has its pose. `calm`: the player is not flying, so a hitch goes unseen. */
+  update(dt: number, daylight: number, time: number, calm: boolean): void {
+    this.build(dt, calm);
+    const e = this.engine, cam = e.camera;
+    // Pixels a metre covers one metre away.
+    const scale = (cam.projectionMatrix.elements[5] * e.renderer.domElement.height) / 2;
+    const list: RemoteAircraft[] = [];
+    for (const v of this.views) {
+      if (!v.visible) {
+        v.hideFull();
+        continue;
+      }
+      e.toScene(v.pose.x, v.pose.y, v.pose.z, this.p);
+      v.px = (VEHICLES[v.aircraftId].body.length * scale) / Math.max(1, this.p.distanceTo(cam.position)) * (v.full ? 1 / BACK : 1);
+      list.push(v);
+    }
+    list.sort((a, b) => b.px - a.px);
+    let full = MOST_FULL[e.qualityName], n = 0, d = 0, l = 0, made = 0;
+    for (const v of list) {
+      const p = v.pose, type = this.types.get(v.aircraftId);
+      // A new copy uploads and may compile: one a frame.
+      if (type && full > 0 && v.px >= FULL_PX && (v.model || made++ < 1)) {
+        full--;
+        v.drawFull(e, type, dt, daylight, time);
+        continue;
+      }
+      v.hideFull();
+      if (n >= ROOM) continue;
+      if (n >= this.farIds.length) this.farIds.push(this.far.addInstance(this.box));
+      const id = this.farIds[n++];
+      e.toScene(p.x, p.y, p.z, this.p);
+      this.q.set(p.qx, p.qy, p.qz, p.qw);
+      if (type) this.s.setScalar(1);
+      else {
+        const b = VEHICLES[v.aircraftId].body;
+        this.s.set(b.width * 0.6, b.height * 0.6, b.length * 0.8);
+      }
+      this.m.compose(this.p, this.q, this.s);
+      this.far.setGeometryIdAt(id, type ? this.geoIds.get(type.id)! : this.box);
+      this.far.setMatrixAt(id, this.m);
+      this.far.setColorAt(id, this.col.setScalar(p.destroyed ? 0.16 : 1));
+      this.far.setVisibleAt(id, true);
+      if (!type) continue;
+      if (type.rotorR && p.rotorOk && p.rotorN > 0.3) {
+        this.m2.compose(type.hub, this.none, this.s.setScalar(type.rotorR * Math.min(1, p.rotorN)));
+        this.discs.setMatrixAt(d++, this.m2.premultiply(this.m));
+      }
+      if (type.kind !== 'heli' || !p.powered || p.destroyed) continue;
+      const flash = time % 1.1 < 0.12;
+      const night = 1 - daylight, dist = this.p.distanceTo(cam.position);
+      const r = Math.max(0.08, (LAMP_PX * night * dist) / scale / 2);
+      for (let k = 0; k < 4; k++) {
+        if (k === 3 && !flash) continue;
+        this.v.copy(type.lamps[k]).applyMatrix4(this.m);
+        this.lamps.setMatrixAt(l, this.m2.compose(this.v, this.none, this.s.setScalar(r)));
+        this.lamps.setColorAt(l++, k === 3 ? this.col.setHex(0xff2010).multiplyScalar(4) : this.col.setHex(NAV_COLORS[k]).multiplyScalar(0.7 + 1.6 * night));
+      }
+    }
+    for (let i = n; i < this.farIds.length; i++) this.far.setVisibleAt(this.farIds[i], false);
+    this.far.visible = n > 0;
+    for (const [mesh, count] of [[this.discs, d], [this.lamps, l]] as const) {
+      mesh.count = count;
+      mesh.visible = count > 0;
+      if (count) mesh.instanceMatrix.needsUpdate = true;
+    }
+    if (l) this.lamps.instanceColor!.needsUpdate = true;
+  }
+
+  /** Build the next type: one somebody is in first. */
+  private build(dt: number, calm: boolean): void {
+    this.wait -= dt;
+    if (!this.queue.length || (!calm && this.wait > 0)) return;
+    this.wait = BUILD_EVERY;
+    let next = -1, px = -1;
+    for (const v of this.views) {
+      const i = v.visible ? this.queue.indexOf(v.aircraftId) : -1;
+      if (i >= 0 && v.px > px) [next, px] = [i, v.px];
+    }
+    const id = this.queue.splice(Math.max(0, next), 1)[0];
+    const type = buildFleetType(VEHICLES[id]);
+    // Shaders are prepared in the background; until they are, it shows as a plain hull.
+    const sample = copyFleetModel(type);
+    this.samples.push(sample);
+    const g = this.far.addGeometry(type.far);
+    this.geoIds.set(id, g);
+    void this.engine.prepare(sample.root).then(() => this.types.set(id, type));
+  }
+
+  /** One copy of each type is kept, unseen, so its shaders stay ready when nobody near is in one. */
+  private samples: FleetModel[] = [];
+
+  /** The match is over: nothing drawn. The types stay built for the next one. */
+  hide(): void {
+    this.far.visible = this.discs.visible = this.lamps.visible = false;
   }
 }
