@@ -73,6 +73,15 @@ export const WX_MIX = 11;
 export const SHOT_STRIDE = 8;
 /** Numbers per missile in a `msl` event: id, x, y, z, dx, dy, dz, speed, age (s), target pilot (0 none). */
 export const MSL_STRIDE = 10;
+/** Numbers per hole in a DamageRecord. */
+export const STRIKE_STRIDE = 6;
+/** The id of a `bld` event that carries damage: no building has it. */
+export const DAMAGE_ID = 'D:';
+/** Most records in one such event, and most holes in one record. */
+export const MAX_RECORDS = 24;
+export const MAX_STRIKES = 32;
+/** Longest a damage event is made, in characters, well inside MAX_MESSAGE. */
+const DAMAGE_CHARS = 1700;
 /** Most rounds in one `shot` event, and most missiles in one `msl` event. */
 export const MAX_SHOTS = 16;
 export const MAX_TRACKS = 16;
@@ -135,8 +144,23 @@ export type GameEvent =
   | { k: 'msl'; m: number[] }
   /** The match as the host runs it (see Match.pack). */
   | { k: 'match'; m: number[] }
-  /** A building the sender's shots brought down. */
-  | { k: 'bld'; id: string };
+  /**
+   * A building the sender's shots brought down. With `d` (and DAMAGE_ID for an id) it is damage
+   * to buildings instead: a relay from before that passes it on all the same. `q`: news of
+   * something earlier, for a player who has just joined, so it is shown without the dust.
+   */
+  | { k: 'bld'; id: string; d?: DamageRecord[]; q?: boolean };
+
+/** What one player has done to one building. */
+export interface DamageRecord {
+  /** The building, and the player (a name their game made up for itself). */
+  i: string;
+  s: string;
+  /** All the damage they have done to it so far, in tenths. */
+  t: number;
+  /** Holes, STRIKE_STRIDE whole numbers each: number, face, x, y, z (cm, on the building), damage. */
+  h: number[];
+}
 
 export interface EventMsg {
   t: 'ev';
@@ -333,6 +357,11 @@ export function burstDistance(b: number[], x: number, y: number, z: number): num
 const isId = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e6;
 const isNums = (v: unknown, stride: number, most: number): v is number[] =>
   Array.isArray(v) && v.length % stride === 0 && v.length <= stride * most && v.every(Number.isFinite);
+const isRecord = (v: unknown): v is DamageRecord => {
+  const r = v as DamageRecord;
+  return !!r && typeof r.i === 'string' && r.i.length > 0 && r.i.length < 48 && typeof r.s === 'string' && r.s.length > 0 && r.s.length < 12
+    && Number.isInteger(r.t) && r.t >= 0 && r.t < 1e7 && isNums(r.h, STRIKE_STRIDE, MAX_STRIKES) && r.h.every((n) => Number.isInteger(n) && Math.abs(n) < 1e7);
+};
 const isKey = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length < 16;
 
 /** True when a decoded message is a well-formed game event. */
@@ -349,7 +378,8 @@ export function isEvent(m: unknown): m is EventMsg {
       && (e.p === undefined || (Number.isFinite(e.p) && e.p >= 0 && e.p < 5000))
       && (e.fx === undefined || Number.isFinite(e.fx)) && (e.fz === undefined || Number.isFinite(e.fz));
     case 'match': return isNums(e.m, 1, 64);
-    case 'bld': return typeof e.id === 'string' && e.id.length < 48;
+    case 'bld': return typeof e.id === 'string' && e.id.length < 48 && (e.q === undefined || typeof e.q === 'boolean')
+      && (e.d === undefined || (Array.isArray(e.d) && e.d.length <= MAX_RECORDS && e.d.every(isRecord)));
     case 'kill': return isId(e.by);
     case 'wx':
       return Number.isFinite(e.h) && e.h >= 0 && e.h <= 24 && isKey(e.m) && isKey(e.tg) && isKey(e.pv)
@@ -360,4 +390,26 @@ export function isEvent(m: unknown): m is EventMsg {
     case 'msl': return isNums(e.m, MSL_STRIDE, MAX_TRACKS);
     default: return false;
   }
+}
+
+/** Put damage records into as few events as they fit in. A record with many holes is split: each part stands on its own. */
+export function packDamage(records: DamageRecord[], quiet = false): Extract<GameEvent, { k: 'bld' }>[] {
+  const out: Extract<GameEvent, { k: 'bld' }>[] = [];
+  let d: DamageRecord[] = [], size = 0;
+  const flush = () => {
+    if (d.length) out.push({ k: 'bld', id: DAMAGE_ID, d, ...(quiet ? { q: true } : {}) });
+    d = [];
+    size = 0;
+  };
+  for (const r of records) {
+    const most = MAX_STRIKES * STRIKE_STRIDE;
+    for (let k = 0; k === 0 || k < r.h.length; k += most) {
+      const part = { ...r, h: r.h.slice(k, k + most) }, n = JSON.stringify(part).length + 1;
+      if (d.length >= MAX_RECORDS || size + n > DAMAGE_CHARS) flush();
+      d.push(part);
+      size += n;
+    }
+  }
+  flush();
+  return out;
 }

@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 /** Multiplayer on a stand-in game (this player is id 1), with the outgoing paths stubbed. */
-function harness(mode: 'ctf' | 'koth' = 'ctf', buildings?: BuildingDamage) {
+function harness(mode: 'ctf' | 'koth' = 'ctf', buildings = new BuildingDamage(new ColliderSet())) {
   vi.stubGlobal('WebSocket', FakeSocket);
   const clock = { now: 100000 };
   vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
@@ -102,6 +102,7 @@ describe('a host returning from a long hidden spell, through Multiplayer.update'
       sky: { daylight: 1 },
       sim: { body: { pos: { x: 0, y: 0, z: 0 }, tel: { radarAlt: 0 }, destroyed: false } },
       env: { ground: () => 0, colliders: new ColliderSet() },
+      buildings: new BuildingDamage(new ColliderSet()),
     };
     const client = new NetClient('ws://test', 'CTF-AAAA-BBB', 'Host');
     const mp = new Multiplayer(game as unknown as Game, client);
@@ -302,6 +303,70 @@ describe('handoffs and replays', () => {
       for (let i = 0; i < 300; i++) expect(t.colliders.topAt(10 + (i % 20) * 30, 10 + Math.floor(i / 20) * 30, 1000)).toBeLessThan(8);
     });
   }
+
+  it('holes and missing floors go to a player who joins, and new damage to everyone, within the relay\u2019s limits', () => {
+    const near = town(), far = town();
+    const recv = harness('ctf', far.buildings);
+    recv.deliver({ t: 'welcome', id: 2, peers: [{ id: 1, name: 'Host' }], parts: [], cmps: [], ages: [] });
+    const host = harness('ctf', near.buildings);
+    const sent: { e: object; at: number }[] = [];
+    host.ws.send = (m: string) => {
+      const msg = JSON.parse(m);
+      if (msg.t === 'ev' && msg.e.d) sent.push({ e: msg.e, at: host.clock.now });
+    };
+    host.deliver({ t: 'welcome', id: 1, peers: [], parts: [], cmps: [], ages: [] });
+    const frames = (n: number) => {
+      for (let f = 0; f < n; f++) {
+        host.clock.now += 1000 / 60;
+        host.mp.update(1 / 60);
+      }
+    };
+    // Alone, this player shoots up the whole town: a hole in each building, and the first ten cut short.
+    near.ids.forEach((id, i) => {
+      const x = 10 + (i % 20) * 30, z = 10 + Math.floor(i / 20) * 30;
+      near.buildings.blast(x, 5, z - 9, 60, 6);
+      const b = near.buildings.buildings.get(id)!;
+      for (let k = 0; i < 10 && k < 90 && b.cut === undefined; k++) near.buildings.blast(x, 5, z - 9, 60, 6);
+    });
+    frames(30);
+    expect(sent.length).toBe(0);
+    host.deliver({ t: 'join', id: 2, name: 'Two' });
+    host.deliver(host.pose(2, 0, 0));
+    frames(120);
+    // Then one more hole, live.
+    near.buildings.blast(10, 5, 19, 60, 6);
+    frames(30);
+    for (const m of sent) (recv.mp as unknown as { receive(m: object): void }).receive({ at: 0, msg: { t: 'ev', from: 1, e: m.e } });
+    for (const id of near.ids) expect(far.buildings.buildings.get(id)?.hp, id).toBe(near.buildings.buildings.get(id)!.hp);
+    expect(near.ids.filter((id) => far.buildings.buildings.get(id)!.cut !== undefined).length).toBe(10);
+    const ev = far.buildings.takeEvents();
+    expect(ev.filter((e) => e.type === 'damaged' && !e.quiet).length).toBe(1);
+    for (const m of sent) expect(sent.filter((o) => o.at >= m.at && o.at < m.at + 1000).length).toBeLessThanOrEqual(80);
+  });
+
+  it('damage done while the link was down reaches the others once it is back', () => {
+    const near = town(), far = town();
+    const recv = harness('ctf', far.buildings);
+    recv.deliver({ t: 'welcome', id: 1, peers: [{ id: 2, name: 'Two' }], parts: [], cmps: [], ages: [] });
+    const me = harness('ctf', near.buildings);
+    const sent: object[] = [];
+    me.ws.send = (m: string) => {
+      const msg = JSON.parse(m);
+      if (msg.t === 'ev' && msg.e.d) sent.push(msg.e);
+    };
+    me.deliver({ t: 'welcome', id: 2, peers: [{ id: 1, name: 'One' }], parts: [], cmps: [], ages: [] });
+    me.mp.update(1 / 60);
+    me.client.status = 'connecting';
+    near.buildings.blast(10, 5, 1, 60, 6);
+    me.clock.now += 200;
+    me.mp.update(1 / 60);
+    expect(sent.length).toBe(0);
+    me.deliver({ t: 'welcome', id: 3, peers: [{ id: 1, name: 'One' }], parts: [], cmps: [], ages: [] });
+    me.clock.now += 200;
+    me.mp.update(1 / 60);
+    for (const e of sent) (recv.mp as unknown as { receive(m: object): void }).receive({ at: 0, msg: { t: 'ev', from: 3, e } });
+    expect(far.buildings.buildings.get(near.ids[0])?.hp).toBe(near.buildings.buildings.get(near.ids[0])!.hp);
+  });
 
   it("a newcomer given a departed player's id does not inherit their arrival time", () => {
     const { clock, match, mp, deliver, pose } = harness();

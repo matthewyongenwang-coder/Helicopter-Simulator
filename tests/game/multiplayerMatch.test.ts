@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BuildingDamage } from '../../src/game/buildings';
+import { ColliderSet } from '../../src/game/colliders';
 import type { Game } from '../../src/game/game';
 import { FlagState, Match } from '../../src/game/match';
 import { Multiplayer } from '../../src/game/multiplayer';
@@ -40,6 +42,7 @@ function fakeGame() {
     match,
     sim: { body: { pos: { x: 0, y: 0, z: 0 }, tel: { radarAlt: 0 }, destroyed: false } },
     env: { ground: () => 0 },
+    buildings: new BuildingDamage(new ColliderSet()),
   };
 }
 
