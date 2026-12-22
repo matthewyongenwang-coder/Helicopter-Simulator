@@ -6,7 +6,8 @@ import {
   ATLAS_H, ATLAS_W, DIAL, DIAL_COLS, DIAL_ROWS, DialAtlas, drawMap, drawPFD, FACE_PARTS, FACES, liveTexture, panelAtlas,
   type DialKind, type FaceKind, type InstrumentFeed,
 } from './cockpitDisplays';
-import { bevelBox, PartBatch } from './heliDetail';
+import { PartBatch } from './heliDetail';
+import { CanopyGlass, InteriorFinish, PilotBody, softBox, type CabinShape, type Finish } from './interiorFinish';
 
 /**
  * Interiors for the jets and ground vehicles, built to the helicopter cockpits'
@@ -29,7 +30,7 @@ const pose = (x: number, y: number, z: number, tilt = 0, yaw = 0) =>
   new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(-tilt, yaw, 0, 'YXZ')), ONE);
 const basis = (o: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3) =>
   new THREE.Matrix4().makeBasis(right, up, right.clone().cross(up)).setPosition(o);
-const box = (w: number, h: number, d: number) => bevelBox(w, h, d);
+const box = softBox;
 /** Cylinders along z (r0 toward +Z), x and y. */
 const cylZ = (r0: number, r1: number, h: number, seg = 16) => new THREE.CylinderGeometry(r0, r1, h, seg).rotateX(Math.PI / 2);
 const cylX = (r0: number, r1: number, h: number, seg = 16) => new THREE.CylinderGeometry(r0, r1, h, seg).rotateZ(Math.PI / 2);
@@ -61,7 +62,8 @@ interface Palette {
 
 type MatName =
   | 'panel' | 'shield' | 'frame' | 'trim' | 'wall' | 'wallIn' | 'bezel' | 'key' | 'knob' | 'metal' | 'steel' | 'brass'
-  | 'floor' | 'seat' | 'cushion' | 'strap' | 'rubber' | 'red' | 'yellow' | 'olive' | 'cream' | 'mirror' | 'glass' | 'lens';
+  | 'floor' | 'seat' | 'cushion' | 'strap' | 'rubber' | 'red' | 'yellow' | 'olive' | 'cream' | 'mirror' | 'glass' | 'lens'
+  | 'suit' | 'glove' | 'boot';
 
 // ─── The builder shared by every interior ──────────────────────────────────
 
@@ -83,40 +85,45 @@ class Kit {
   private trail: number[] = [];
   private trailT = 0;
   private redraw = 0;
+  private look: InteriorFinish;
 
-  /** `cabin`: the least fill light, for closed compartments lit by their own lamps. */
-  constructor(private engines: number, pal: Palette, private cabin = 0) {
-    const std = (color: number, roughness: number, metalness = 0) => {
+  /** `cabin`: the least fill light, for closed compartments lit by their own lamps. `shape`: where the shade and the glow of the displays fall. */
+  constructor(private engines: number, pal: Palette, private cabin: number, shape: CabinShape) {
+    this.look = new InteriorFinish(this.group, shape);
+    const std = (color: number, roughness: number, metalness = 0, finish: Finish = 'paint') => {
       const m = this.keep(new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive: color, emissiveIntensity: 0 }));
+      this.look.apply(m, finish);
       this.fill.push(m);
       return m;
     };
     const wall = std(pal.wall, 0.86, 0.05);
-    const wallIn = this.keep(wall.clone());
+    const wallIn = std(pal.wall, 0.86, 0.05);
     wallIn.side = THREE.BackSide;
-    this.fill.push(wallIn);
     this.M = {
       panel: std(pal.panel, 0.8, 0.04),
-      shield: std(0x101112, 0.97),
+      shield: std(0x141516, 0.93, 0, 'rubber'),
       frame: std(pal.frame, 0.55, 0.35),
       trim: std(pal.trim, 0.82, 0.05),
       wall,
       wallIn,
       bezel: std(0x141618, 0.5, 0.25),
       key: std(0x4a4d52, 0.55, 0.1),
-      knob: std(0x0c0c0d, 0.4, 0.1),
-      metal: std(0xa4a8ad, 0.3, 0.85),
-      steel: std(0x5c6064, 0.45, 0.6),
-      brass: std(0xb08a3c, 0.35, 0.85),
-      floor: std(pal.floor, 0.95, 0.1),
+      knob: std(0x0e0e0f, 0.45, 0.1, 'rubber'),
+      metal: std(0xa4a8ad, 0.32, 0.85, 'metal'),
+      steel: std(0x5c6064, 0.45, 0.6, 'metal'),
+      brass: std(0xb08a3c, 0.35, 0.85, 'metal'),
+      floor: std(pal.floor, 0.95, 0.1, 'floor'),
       seat: std(pal.seat, 0.9),
-      cushion: std(pal.cushion, 0.97),
-      strap: std(pal.strap, 0.9),
-      rubber: std(0x0b0b0b, 0.92),
+      cushion: std(pal.cushion, 0.97, 0, 'fabric'),
+      strap: std(pal.strap, 0.9, 0, 'fabric'),
+      rubber: std(0x0d0d0d, 0.9, 0, 'rubber'),
       red: std(0x9c1a14, 0.5, 0.05),
       yellow: std(0xd8a818, 0.6, 0.05),
       olive: std(0x4c5434, 0.85, 0.05),
       cream: std(0xd8d2bd, 0.6),
+      suit: std(0x55593f, 0.95, 0, 'fabric'),
+      glove: std(0x4d5138, 0.85, 0, 'fabric'),
+      boot: std(0x1a1714, 0.6, 0, 'rubber'),
       mirror: this.keep(new THREE.MeshStandardMaterial({ color: 0xe4e8ec, roughness: 0.04, metalness: 1 })),
       glass: this.keep(new THREE.MeshStandardMaterial({ color: 0x9cc0b8, roughness: 0.04, metalness: 0.6, transparent: true, opacity: 0.09, depthWrite: false, side: THREE.DoubleSide })),
       lens: this.keep(new THREE.MeshStandardMaterial({ color: 0x0c1418, roughness: 0.05, metalness: 0.9 })),
@@ -301,6 +308,8 @@ class Kit {
       this.group.add(mesh);
     }
     this.quads.clear();
+    this.look.apply(this.faceMat, 'paint');
+    this.look.attach();
   }
 
   /** Lighting, lamps and pages for this frame. */
@@ -315,6 +324,7 @@ class Kit {
     const feed: InteriorFeed = { tel: f.tel, x: f.x, z: f.z, engine: f.engine, engines: this.engines, veh: f.veh ?? {}, trail: this.trail };
     const night = 1 - smooth(f.daylight, 0.12, 0.5);
     this.faceMat.emissiveIntensity = Math.max(night * 0.9, this.cabin * 0.6);
+    this.look.update(Math.max(night, this.cabin > 0.15 ? 0.5 : 0), f.engine === 'running' ? 1 : 0.7, this.cabin > 0.15 ? 0 : smooth(f.daylight, 0.05, 0.6));
     const bounce = this.cabin > 0.15 ? this.cabin : Math.max(this.cabin, 0.35 * smooth(f.daylight, 0.05, 0.6));
     for (const m of this.fill) m.emissiveIntensity = bounce;
     if (this.dialMat) this.dialMat.emissiveIntensity = 0.08 + night * 0.45;
@@ -848,9 +858,13 @@ export class JetCockpit {
   private thr = 0;
   private yaw = 0;
   private gearA = -0.45;
+  private glass: CanopyGlass;
+  private pilot: PilotBody;
 
   constructor(s: JetCockpitSpec) {
-    const kit = (this.kit = new Kit(s.engines, { panel: 0x464a4e, trim: 0x3c4044, wall: 0x363a3e, frame: 0x2a2d30, floor: 0x1e2022, seat: 0x3e4336, cushion: 0x2e3328, strap: 0x6c674b }, 0.12));
+    const kit = (this.kit = new Kit(s.engines, { panel: 0x464a4e, trim: 0x3c4044, wall: 0x363a3e, frame: 0x2a2d30, floor: 0x1e2022, seat: 0x3e4336, cushion: 0x2e3328, strap: 0x6c674b }, 0.12, {
+      floor: s.eye.y - 1.1, sill: s.sillY, panel: V(0, s.eye.y - 0.46, s.eye.z - 0.62), half: s.canopy.w * 0.8, eye: s.eye.clone(),
+    }));
     this.group = kit.group;
     const M = kit.M, put = kit.put.bind(kit), strut = kit.strut.bind(kit);
     const { eye, sillY, cz, canopy: cp } = s;
@@ -1054,6 +1068,13 @@ export class JetCockpit {
         }
       }
     }
+    this.pilot = new PilotBody(put, { suit: M.suit, glove: M.glove, boot: M.boot, paper: M.cream, board: M.bezel }, kit.group, {
+      x: 0, seat: seatY + 0.02, floor: floorY, pedal: pz - 0.18, back: ez + 0.25,
+      right: { on: this.stick, at: tr(0.002, 0.1, 0.008, -0.18) },
+      left: { on: this.throttle, at: tr(0.008, 0.172, -0.012, -0.25) },
+    });
+    this.glass = kit.keep(new CanopyGlass(eye.clone(), sillY + 0.02, 1.1));
+    kit.group.add(this.glass.mesh);
     // Standby compass on the frameless canopies, on the glareshield.
     if (!cp.framed) {
       put(box(0.06, 0.045, 0.05), M.knob, tr(0.15, gy + 0.025, pz - 0.02));
@@ -1075,6 +1096,8 @@ export class JetCockpit {
     for (const p of this.pedals) p.position.z = p.userData.z0 - p.userData.side * this.yaw * 0.05;
     this.gearA += ((v.gearDown ? -0.45 : 0.45) - this.gearA) * Math.min(1, f.dt * 10);
     this.gear.rotation.x = this.gearA;
+    this.pilot.update();
+    this.glass.update(f.dt, f.sun, f.rain, f.tel.airspeed, f.daylight);
     this.kit.update(f);
   }
 
@@ -1169,7 +1192,9 @@ export class CrewStation {
     const kit = (this.kit = new Kit(1, {
       panel: 0x3a3f3a, trim: white ? 0x7c7a70 : 0x4a5246, wall: white ? 0xb4b0a2 : 0x56604f, frame: 0x2a2d2a,
       floor: 0x2b2d2b, seat: 0x2f3329, cushion: 0x262a22, strap: 0x5e5a44,
-    }, cls === 'light' ? 0 : cls === 'mlrs' ? 0.12 : white ? 0.34 : 0.16));
+    }, cls === 'light' ? 0 : cls === 'mlrs' ? 0.12 : white ? 0.34 : 0.16, {
+      floor: c.floorY, sill: c.eye.y - 0.1, panel: V(c.eye.x, c.eye.y - 0.5, c.eye.z - 0.45), half: 0.35, eye: c.eye.clone(),
+    }));
     this.group = kit.group;
     this.breech.position.set(0, c.gunY, 0);
     kit.group.add(this.breech);
@@ -1259,6 +1284,27 @@ export class CrewStation {
       // The steel between this block and the next: flat, facing in.
       const mb = basis(V(E.x + Math.sin(b) * (rc + 0.01), (bandLo + bandHi) / 2, E.z - Math.cos(b) * (rc + 0.01)), V(Math.cos(b), 0, Math.sin(b)), V(0, 1, 0));
       put(new THREE.PlaneGeometry(chord - bw + 0.03, bh + 0.08), M.wall, mb);
+      // On that steel: bolts at its corners, and by turns a grab handle, a switch box with its conduit, a data plate.
+      const gap = chord - bw, face = (x: number, y: number, z = 0, rz = 0) => mb.clone().multiply(tr(x, y, z, 0, 0, rz));
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        put(cylZ(0.0065, 0.0065, 0.007, 6), M.steel, face(sx * (gap / 2 - 0.022), sy * (bh / 2 - 0.002), 0.003));
+        put(cylZ(0.0095, 0.0095, 0.002, 12), M.metal, face(sx * (gap / 2 - 0.022), sy * (bh / 2 - 0.002), 0.001));
+      }
+      if (i % 3 === 0) {
+        put(cylX(0.007, 0.007, gap * 0.5, 10), M.knob, face(0, 0.02, 0.034));
+        for (const sx of [-1, 1]) put(cylZ(0.006, 0.006, 0.034, 8), M.knob, face(sx * gap * 0.25, 0.02, 0.017));
+        kit.face('placard', 0.07, 0.03, face(0, -0.045, 0.002));
+      } else if (i % 3 === 1) {
+        put(box(0.078, 0.056, 0.026), M.panel, face(0.01, 0.008, 0.013));
+        put(cylZ(0.011, 0.012, 0.012, 14), M.knob, face(-0.008, 0.012, 0.031));
+        put(box(0.004, 0.018, 0.012), M.metal, face(0.024, 0.014, 0.03, 0.3));
+        kit.lamp(0.007, 0.007, face(0.036, -0.008, 0.027), 0xffa600, (f) => f.engine === 'running', 0.004);
+        put(cylY(0.005, 0.005, bh * 0.5, 8), M.rubber, face(0.01, -0.052, 0.008));
+      } else {
+        kit.face('vic', 0.09, 0.045, face(0, 0.012, 0.003));
+        put(cylX(0.005, 0.005, gap * 0.9, 8), M.rubber, face(0, -0.045, 0.007));
+        for (const sx of [-1, 0, 1]) put(box(0.01, 0.018, 0.012), M.metal, face(sx * gap * 0.34, -0.045, 0.006));
+      }
       // The block's steel sides, square and thin.
       for (const sx of [-1, 1]) put(new THREE.BoxGeometry(0.014, bh + 0.03, 0.06), M.frame, m.clone().multiply(tr(sx * (bw / 2 + 0.007), 0, 0.03)));
     }
@@ -1835,7 +1881,7 @@ export class GunshipDeck {
   private yaw = 0;
 
   constructor(eye: THREE.Vector3) {
-    const kit = (this.kit = new Kit(4, { panel: 0x3a3f44, trim: 0x4b5157, wall: 0x6d7276, frame: 0x34383c, floor: 0x26292b, seat: 0x3e4134, cushion: 0x31342b, strap: 0x6c674b }, 0.1));
+    const kit = (this.kit = new Kit(4, { panel: 0x3a3f44, trim: 0x4b5157, wall: 0x6d7276, frame: 0x34383c, floor: 0x26292b, seat: 0x3e4134, cushion: 0x31342b, strap: 0x6c674b }, 0.1, { floor: -0.45, sill: 0.5, panel: V(0, 0.2, -11.0), half: 1.4, eye: eye.clone() }));
     this.group = kit.group;
     const M = kit.M, put = kit.put.bind(kit), strut = kit.strut.bind(kit);
     const floor = -0.45, roof = 1.4, W = 1.82, zAft = -7.2, zFoot = -11.6;

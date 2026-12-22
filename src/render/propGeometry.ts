@@ -136,23 +136,16 @@ function bough(r0: number, r1: number, a: [number, number, number], b: [number, 
 }
 
 /**
- * Broadleaf tree about 11 m tall at scale 1: a lumpy main crown over two lower
- * clumps, on a flared trunk with boughs reaching into the leaves. The far version
- * is one lumpy clump.
+ * Broadleaf tree about 11 m tall at scale 1, for woods past the detailed trees: two or
+ * three lumpy clumps on a stub of trunk. The far version is a single clump.
  */
 export function broadleafGeometry(detailed: boolean): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  if (!detailed) {
-    parts.push(crown(0, 3.7, 4.3, 3.7, 0, 7.0, 0, [0.29, 0.45, 0.19], 1.3, 0.12));
-    return merge(parts);
-  }
-  parts.push(crown(1, 3.5, 3.6, 3.4, 0, 7.6, 0, [0.31, 0.47, 0.2], 1.3));
-  parts.push(crown(0, 2.5, 2.2, 2.4, 1.7, 5.6, 0.8, [0.27, 0.43, 0.17], 4.1, 0.15));
-  parts.push(crown(0, 2.3, 2.1, 2.4, -1.5, 5.9, -1.0, [0.29, 0.44, 0.18], 7.7, 0.15));
-  parts.push(bough(0.44, 0.24, [0, 0, 0], [0.1, 5.6, 0], 7));
-  parts.push(bough(0.16, 0.07, [0.05, 4.2, 0], [1.6, 5.9, 0.7], 4));
-  parts.push(bough(0.15, 0.07, [0.05, 4.6, 0], [-1.4, 6.3, -0.9], 4));
-  return merge(parts);
+  if (!detailed) return merge([crown(0, 3.7, 4.3, 3.7, 0, 7.0, 0, [0.33, 0.39, 0.18], 1.3, 0.12)]);
+  return merge([
+    crown(0, 3.3, 2.7, 3.3, 0.3, 7.7, 0.1, [0.35, 0.41, 0.19], 1.3, 0.2),
+    crown(0, 3.1, 2.0, 2.9, -0.5, 5.9, 0.2, [0.31, 0.37, 0.17], 4.1, 0.2),
+    bough(0.4, 0.3, [0, -0.4, 0], [0, 5, 0], 3),
+  ]);
 }
 
 /**
@@ -206,22 +199,16 @@ function tier(r: number, h: number, y: number, n: number, rgb: [number, number, 
   return leafy(g, 1);
 }
 
-/** Conifer about 14 m tall at scale 1: stacked, drooping tiers of boughs. */
+/** Conifer about 14 m tall at scale 1, for the same distances: stacked, drooping tiers of boughs. */
 export function coniferGeometry(detailed: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const dark: [number, number, number] = [0.15, 0.3, 0.17];
-  if (!detailed) {
-    parts.push(tier(3.0, 7.2, 2.2, 5, dark, 0.4, false));
-    parts.push(tier(2.0, 6.4, 7.4, 5, [0.18, 0.34, 0.2], 1.1, false));
-    return merge(parts);
-  }
-  const tiers = 4;
+  const dark: [number, number, number] = [0.2, 0.28, 0.17];
+  const tiers = detailed ? 3 : 2;
   for (let k = 0; k < tiers; k++) {
     const f = k / tiers;
-    const shade: [number, number, number] = [dark[0] + 0.035 * f, dark[1] + 0.05 * f, dark[2] + 0.03 * f];
-    parts.push(tier(3.1 * (1 - f * 0.78), 4.6 - f * 0.9, 1.9 + k * 2.75, 7, shade, k * 1.9, k === 0));
+    parts.push(tier(2.9 * (1 - f * 0.75), 14.2 / tiers + 1.6 - f, 1.8 + k * (11.4 / tiers), 5, [dark[0] + 0.03 * f, dark[1] + 0.04 * f, dark[2] + 0.02 * f], k * 1.9, false));
   }
-  parts.push(bough(0.34, 0.12, [0, 0, 0], [0, 9, 0], 6));
+  if (detailed) parts.push(bough(0.3, 0.2, [0, -0.4, 0], [0, 3, 0], 3));
   return merge(parts);
 }
 

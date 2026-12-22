@@ -11,6 +11,7 @@
 | 5 | HUD, cameras, audio, weather, day/night, damage, polish | **Done** |
 | 6 | Performance pass, playtest, README | **Done** |
 | 7 | Multiplayer (Cloudflare relay) and a bug and security sweep | **Done**, relay not yet deployed |
+| 8 | Graphics, damage, sound, interface and performance overhaul | **Done** |
 
 ## Milestone 1
 
@@ -253,6 +254,31 @@ down Bravo", wreck not hittable, mid-air collision).
 Checked and fine: no `innerHTML` or `eval` anywhere (all text goes through `textContent`),
 saved settings are validated field by field, `npm audit` reports no vulnerabilities in either
 package, and the relay address is fixed at build time.
+
+## Milestone 8: overhaul
+
+Frame cost on the high preset at 2880×1620, original and new code run back to back on an
+Apple M3 Pro (`tests/e2e/bench.mjs`, median ms). The new code draws at 0.75 scale internally
+and scales up, which is part of the gain.
+
+| Scene | Before | After |
+|---|---|---|
+| City | 22.3 | 18.4 |
+| City from above | 31.8 | 18.6 |
+| Forest | 22.7 | 17.6 |
+| Mountain | 25.8 | 20.7 |
+| Night city | 26.6 | 18.0 |
+| Night forest | 39.2 | 25.6 |
+| Battle | 36.3 | 22.3 |
+| Cockpit | 25.2 | 17.8 |
+
+- Craters: one blast digs 1.8 m, five in the same place 10.8 m.
+- Breaking up froze the game for 2 to 9 s while it was being built: hiding the airframe hid its
+  landing light, which rebuilt every shader. The light now hangs on the model's root.
+- Jets came down with an impact speed of zero in their telemetry, so they barely broke. The
+  break-up now uses the speed lost in the frame.
+- The multiplayer tests still looked for compounds and same-team hits, which matches do not
+  have. They now use a building and put the pilots on opposite teams.
 
 ## Decisions
 

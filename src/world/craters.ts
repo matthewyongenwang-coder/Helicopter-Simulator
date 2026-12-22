@@ -16,7 +16,9 @@ const REACH = 1.7;
 /** Grid cell for lookups, m. */
 const CELL = 16;
 /** Deepest the ground can be dug at one point, m. */
-const MAX_DIG = 7;
+const MAX_DIG = 18;
+/** How ragged a crater's outline is, as a share of its radius. */
+const RAGGED = 0.13;
 
 export interface Crater {
   x: number;
@@ -42,6 +44,16 @@ export function craterProfile(c: Crater, d: number): number {
   return rim * (1 - t * t * (3 - 2 * t));
 }
 
+/**
+ * How far out a point really is once the outline's lobes are counted: a crater is never a
+ * perfect circle. The lobes follow from its size alone, so every player digs the same hole.
+ */
+function ragged(r: number, depth: number, dx: number, dz: number, d: number): number {
+  if (r < 1 || d < 1e-3) return d;
+  const a = Math.atan2(dz, dx), p = r * 37.1 + depth * 91.7;
+  return d / (1 + RAGGED * (0.55 * Math.sin(3 * a + p) + 0.3 * Math.sin(5 * a - p * 1.7) + 0.15 * Math.sin(11 * a + p * 2.3)));
+}
+
 /** Sum of the craters in a packed list at a point: height change and scorch. */
 export function packedDelta(list: Float32Array, x: number, z: number, out: { dy: number; scorch: number }): void {
   let dy = 0, sc = 0;
@@ -50,7 +62,7 @@ export function packedDelta(list: Float32Array, x: number, z: number, out: { dy:
     const dd = dx * dx + dz * dz;
     const reach = r * REACH * 1.25;
     if (dd >= reach * reach) continue;
-    const d = Math.sqrt(dd);
+    const d = ragged(r, list[i + 3], dx, dz, Math.sqrt(dd));
     dy += craterProfile({ x: 0, z: 0, r, depth: list[i + 3], scorch: 0 }, d);
     const s = list[i + 4] * (1 - Math.min(1, d / (r * REACH * 1.25)));
     sc = Math.max(sc, s);
@@ -85,6 +97,15 @@ export class CraterField {
   }
 
   /**
+   * A blast's crater. One landing in a hole already there digs on from its floor, and
+   * breaks the sides back as it goes, so the pit widens as it deepens.
+   */
+  blast(x: number, z: number, r: number, depth: number, scorch: number): Crater {
+    const hole = Math.max(0, -this.delta(x, z));
+    return this.add(x, z, r * (1 + Math.min(1.1, (0.32 * hole) / depth)), depth * (1 + Math.min(0.35, 0.1 * hole)), scorch);
+  }
+
+  /**
    * A round into the ground: deepen a dent already there or start one. Dents are
    * shallow, so it takes a long burst on one spot to dig a pit.
    */
@@ -107,7 +128,7 @@ export class CraterField {
     if (!list) return 0;
     let dy = 0;
     for (const c of list) {
-      const d = Math.hypot(x - c.x, z - c.z);
+      const d = ragged(c.r, c.depth, x - c.x, z - c.z, Math.hypot(x - c.x, z - c.z));
       if (d < c.r * REACH) dy += craterProfile(c, d);
     }
     return Math.max(-MAX_DIG, dy);
@@ -183,7 +204,7 @@ export class CraterField {
   }
 
   private index(c: Crater, add: boolean): void {
-    const R = c.r * REACH;
+    const R = c.r * REACH * (1 + RAGGED);
     for (let j = Math.floor((c.z - R) / CELL); j <= Math.floor((c.z + R) / CELL); j++) {
       for (let i = Math.floor((c.x - R) / CELL); i <= Math.floor((c.x + R) / CELL); i++) {
         const k = tileKey(i, j);

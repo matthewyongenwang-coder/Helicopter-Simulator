@@ -393,40 +393,48 @@ let beepTimer = 0;
 /** Falling bombs that have already whistled. */
 const whistled = new WeakSet<object>();
 let crackTimer = 0;
-let batteryTick = 0;
+let impactTimer = 0;
 let tickTimer = 0;
 let mapTimer = 0;
 
 /** Sounds for this frame's shooting and blasts. */
 function combatAudio(dt: number): void {
   const h = game.sim.body, c = game.combat;
-  const heavy = (c.loadout.gun?.damage ?? 0) >= 10;
+  const gun = c.loadout.gun, cam = game.engine.camera;
+  /** Which side of the listener a point is on, -1 (left) to 1. */
+  const side = (x: number, y: number, z: number): number => {
+    const m = cam.matrixWorld.elements, w = game.rig.world, dx = x - w.x, dy = y - w.y, dz = z - w.z;
+    return (dx * m[0] + dy * m[1] + dz * m[2]) / Math.max(1, Math.hypot(dx, dy, dz));
+  };
   crackTimer -= dt;
   tickTimer -= dt;
+  impactTimer -= dt;
   for (const e of game.combatEvents) {
     const dist = 'x' in e ? Math.hypot(e.x - h.pos.x, e.y - h.pos.y, e.z - h.pos.z) : 0;
+    const pan = 'x' in e ? side(e.x, e.y, e.z) : 0;
     switch (e.type) {
-      case 'gunFire': audio.gunShot(heavy); break;
-      case 'cannonFire': audio.cannonShot(e.remote ? Math.max(12, dist) : 0); break;
-      case 'batteryFire':
-        // The rotary guns fire faster than a sound can start: one report in three for the miniguns.
-        if (e.size >= 0.3 || (batteryTick = (batteryTick + 1) % 3) === 0) audio.batteryShot(e.size);
-        break;
+      case 'gunFire': if (gun) audio.gunShot(gun.caliber, gun.rate); break;
+      case 'cannonFire': audio.cannonShot(e.remote ? Math.max(12, dist) : 0, pan); break;
+      case 'batteryFire': audio.batteryShot(e.size, c.loadout.battery?.[e.gun]?.rate ?? 1); break;
       case 'impact':
         // Shells (armour-piercing especially, which make no blast of their own) strike with a crack and a thud.
-        if (e.shell) audio.shellImpact(dist, e.hit || !!e.wall);
+        if (e.shell) audio.shellImpact(dist, e.hit || !!e.wall, pan);
+        else if (!e.water && impactTimer <= 0 && dist < 260) {
+          audio.bulletImpact(dist, e.hit || !!e.wall, pan);
+          impactTimer = 0.03;
+        }
         break;
-      case 'enemyFire': audio.enemyShot(e.dist, e.kind === Owner.Aaa); break;
-      case 'missileLaunch': audio.missileLaunch(e.enemy, dist); break;
+      case 'enemyFire': audio.enemyShot(e.dist, e.kind === Owner.Aaa, pan); break;
+      case 'missileLaunch': audio.missileLaunch(e.enemy || !!e.remote, dist, pan); break;
       case 'flare': if (!e.remote) audio.flarePop(); break;
-      case 'explosion': audio.boom(dist, e.size); break;
-      case 'partDestroyed': audio.boom(dist, e.size + 0.5); break;
+      case 'explosion': audio.boom(dist, e.size, pan); break;
+      case 'partDestroyed': audio.boom(dist, e.size + 0.5, pan); break;
       case 'compoundDestroyed': {
         const s = e.compound.site;
         audio.boom(Math.hypot(s.x - h.pos.x, s.z - h.pos.z), 4.5);
         break;
       }
-      case 'flak': audio.boom(dist, 0.35); break;
+      case 'flak': audio.boom(dist, 0.35, pan); break;
       case 'nearMiss':
         if (crackTimer <= 0) {
           audio.crack();
@@ -445,6 +453,14 @@ function combatAudio(dt: number): void {
       default: break;
     }
   }
+  for (const e of game.buildingEvents) {
+    if (e.type !== 'collapsed' && e.type !== 'sheared') continue;
+    const b = e.b, y = b.base;
+    audio.collapse(Math.hypot(b.x - h.pos.x, y - h.pos.y, b.z - h.pos.z), Math.min(1, b.height / (e.type === 'collapsed' ? 45 : 80)), side(b.x, y, b.z));
+  }
+  const knocks = game.wreckHits;
+  for (const k of knocks) audio.wreckHit(Math.hypot(k.x - game.rig.world.x, k.y - game.rig.world.y, k.z - game.rig.world.z), k.speed, k.size, side(k.x, k.y, k.z));
+  knocks.length = 0;
   // Bombs coming down near the aircraft (anyone's, a bomber's own stick included) whistle over their last seconds.
   if (game.mode === 'fly' && !game.paused) {
     for (const b of c.bullets) {

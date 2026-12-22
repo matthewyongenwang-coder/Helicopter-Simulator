@@ -96,7 +96,9 @@ bool b52Window(vec3 p) {
  * height `c`) is mapped back out to the skin first, so its openings line up with the skin's.
  */
 export function windowCut<T extends THREE.Material>(mat: T, keep: 'skin' | 'glass', k = 1, c = 0.1): T {
-  mat.onBeforeCompile = (sh) => {
+  const before = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (sh, renderer) => {
+    before.call(mat, sh, renderer);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vB52Pos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvB52Pos = position;');
@@ -107,7 +109,7 @@ export function windowCut<T extends THREE.Material>(mat: T, keep: 'skin' | 'glas
         `void main() {\n  vec3 wq = vec3(vB52Pos.x / ${k.toFixed(4)}, ${c.toFixed(4)} + (vB52Pos.y - ${c.toFixed(4)}) / ${k.toFixed(4)}, vB52Pos.z);\n  if (b52Window(wq) ${keep === 'skin' ? '==' : '!='} true) discard;`,
       );
   };
-  mat.customProgramCacheKey = () => `b52win-${keep}-${k}-${c}`;
+  mat.customProgramCacheKey = () => `${key}|b52win-${keep}-${k}-${c}`;
   return mat;
 }
 
@@ -555,7 +557,7 @@ export function buildB52Model(d: JetData): VehicleModel {
   exterior.add(under);
   L2.landingLight.position.set(0, -2.3, gp[0][2] - 0.5);
   L2.landingLight.target.position.set(0, -8, gp[0][2] - 40);
-  exterior.add(L2.landingLight, L2.landingLight.target);
+  root.add(L2.landingLight, L2.landingLight.target);
 
   const materials = finish(root, kit);
   // The eye: the aircraft commander's seat, on the left.

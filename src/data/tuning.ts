@@ -107,6 +107,12 @@ export const TUNING = {
     contactOmega: 26,
     dampingRatio: 0.7,
     friction: 0.6,
+    /** The same once wrecked: torn metal digs in. */
+    wreckFriction: 0.85,
+    /** Fastest a wreck bounces back up, m/s: crumpling takes the rest. */
+    wreckHop: 3,
+    /** How fast a wreck on the ground stops tumbling, per second. */
+    wreckSpinLoss: 2.2,
     /** Normal impact speed below which hull contact does no damage, m/s. */
     scuffSpeed: 2.0,
     /** Largest share of health one hull knock below crash speed can take. */

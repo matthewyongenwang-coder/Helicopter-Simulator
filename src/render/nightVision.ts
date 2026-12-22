@@ -96,9 +96,9 @@ export class NightVision {
   }
 
   /** Draw the scene through the goggles. `daylight` 0–1 sets the auto-gain. */
-  render(scene: THREE.Scene, camera: THREE.Camera, dt: number, daylight: number, exposure: number): void {
+  render(scene: THREE.Scene, camera: THREE.Camera, dt: number, daylight: number, exposure: number, scale = 1): void {
     const r = this.renderer;
-    r.getDrawingBufferSize(this.size);
+    r.getDrawingBufferSize(this.size).multiplyScalar(scale).floor();
     if (this.target.width !== this.size.x || this.target.height !== this.size.y) this.target.setSize(this.size.x, this.size.y);
     this.warm = Math.min(1, this.warm + dt / NVG.warmUp);
     const u = this.material.uniforms;

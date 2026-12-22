@@ -320,7 +320,8 @@ export interface Flare {
 }
 
 export type CombatEvent =
-  | { type: 'gunFire'; x: number; y: number; z: number }
+  /** `size` 1 is a 20 to 30 mm cannon, less for machine guns. */
+  | { type: 'gunFire'; x: number; y: number; z: number; dx: number; dy: number; dz: number; size: number }
   | { type: 'cannonFire'; x: number; y: number; z: number; dx: number; dy: number; dz: number; remote?: boolean }
   | { type: 'artyLaunch'; x: number; y: number; z: number; heavy: boolean }
   | { type: 'artyImpact'; x: number; y: number; z: number; heavy: boolean }
@@ -1399,7 +1400,7 @@ export class Combat {
       const b = this.bullets[this.bullets.length - 1];
       this.firedRounds.push(b.x, b.y, b.z, b.vx, b.vy, b.vz, this.time, b.tracer ? 1 : 0);
     }
-    this.events.push({ type: 'gunFire', x: ox, y: oy, z: oz });
+    this.events.push({ type: 'gunFire', x: ox, y: oy, z: oz, dx: gx / gl, dy: gy / gl, dz: gz / gl, size: Math.min(1.5, 0.45 + gun.damage / 45) });
   }
 
   /** A turret gun (autocannon, machine gun, coax): from the muzzle along the barrel, not the sight. */
@@ -1432,7 +1433,7 @@ export class Combat {
       const q = this.bullets[this.bullets.length - 1];
       this.firedRounds.push(q.x, q.y, q.z, q.vx, q.vy, q.vz, this.time, q.tracer ? 1 : 0);
     }
-    this.events.push({ type: 'gunFire', x: ox, y: oy, z: oz });
+    this.events.push({ type: 'gunFire', x: ox, y: oy, z: oz, dx: gx / gl, dy: gy / gl, dz: gz / gl, size: Math.min(1.5, 0.45 + gun.damage / 45) });
   }
 
   /** The main gun: the loaded shell leaves along the barrel. */

@@ -4,10 +4,12 @@ import { TREE_STRIDE, type ForestCell } from '../world/forest';
 import { BOAT_STRIDE, BOX_STRIDE, HOUSE_STRIDE, PAD_STRIDE, POLE_STRIDE, SLAB_STRIDE, type StructureCell } from '../world/structures';
 import type { JobHandle, WorkerPool } from '../world/workerPool';
 import type { Engine } from './engine';
+import { NOISE_GLSL, noiseUniforms } from './noise';
 import {
   boatGeometry, boxGeometry, broadleafGeometry, coniferGeometry, helipadTexture, houseGeometry, lampPoleGeometry,
   pylonGeometry, slabGeometry, turbineRotorGeometry, turbineTowerGeometry,
 } from './propGeometry';
+import { TREE_LOD, TreeLod, type BlockSlot } from './treeLod';
 
 interface Part {
   obj: THREE.Object3D;
@@ -16,6 +18,15 @@ interface Part {
   /** Only shown at night (street-light glow). */
   night?: boolean;
 }
+
+/** One drawn piece of a building: its instance, and the matrix it was built with. */
+interface Tracked {
+  mesh: THREE.InstancedMesh;
+  i: number;
+  m: THREE.Matrix4;
+}
+
+const _pivot = new THREE.Matrix4(), _turn = new THREE.Matrix4(), _axis = new THREE.Vector3();
 
 interface CellRec {
   key: string;
@@ -29,9 +40,11 @@ interface CellRec {
   ready: boolean;
   disposables: { dispose(): void }[];
   /** Building instances by where they stand (`x|z` in decimetres), to take down fallen ones. */
-  buildings?: Map<string, [THREE.InstancedMesh, number][]>;
+  buildings?: Map<string, Tracked[]>;
   /** Forest cells: each tree's instance by its key, and the stumps of those felled. */
   trees?: Map<string, TreeInstance>;
+  /** The same trees as the detailed renderer holds them. */
+  blocks?: object[];
   stumps?: THREE.InstancedMesh;
 }
 
@@ -46,10 +59,13 @@ interface TreeInstance {
   s: number;
   sy: number;
   type: number;
+  species: number;
+  slot: BlockSlot | null;
 }
 
 /** A felled tree on its way down, then lying a while before it sinks away. */
 interface Falling {
+  /** Species (see TreeLod). */
   type: number;
   slot: number;
   /** World base, yaw, scale, the way it falls, and its age. */
@@ -120,10 +136,12 @@ export class PropSystem {
   stats = { structureCells: 0, forestCells: 0, buildings: 0, trees: 0, lights: 0 };
   /** Fallen buildings (cell key → spots): not drawn, now or when their cell streams back in. */
   private fallen = new Map<string, Set<string>>();
+  /** Buildings that have lost their top, by cell and spot: the height left. */
+  private cuts = new Map<string, Map<string, number>>();
   /** Trees on their way down, and the instanced meshes that draw them. */
   private falling: Falling[] = [];
   private fallMeshes: THREE.InstancedMesh[] = [];
-  private fallFree: number[][] = [[], []];
+  private fallFree: number[][] = [[], [], [], []];
   private lastFallAt = 0;
   private gStump = new THREE.CylinderGeometry(0.24, 0.36, 0.75, 7).translate(0, 0.3, 0);
   private mStump = new THREE.MeshLambertMaterial({ color: 0x5a4632 });
@@ -138,8 +156,13 @@ export class PropSystem {
   private gTower = turbineTowerGeometry();
   private gRotor = turbineRotorGeometry();
   private gBoat = boatGeometry();
+  /** Simple crowns, for the woods beyond the detailed trees and for their shadows. */
   private gTree = [broadleafGeometry(true), coniferGeometry(true)];
   private gFarTree = [broadleafGeometry(false), coniferGeometry(false)];
+  /** Where the levels of detail are measured from (scene coordinates). */
+  readonly eye = { value: new THREE.Vector3() };
+  private near: TreeLod;
+  private mTreeDepth: THREE.MeshDepthMaterial;
   private mBuilding: THREE.MeshStandardMaterial;
   private mHouse: THREE.MeshLambertMaterial;
   private mSlab = new THREE.MeshLambertMaterial({ color: 0x8d8f92 });
@@ -179,10 +202,12 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          float bLit = 0.0, bRough = 0.9, bMetal = 0.0;
+          float bLit = 0.0, bRough = 0.9, bMetal = 0.0, bStreet = 0.0;
+          vec3 bLamp = vec3(1.0, 0.76, 0.44);
           {
             float style = mod(vStyle.x, 8.0);
-            float tower = step(7.5, vStyle.x);
+            float tower = step(7.5, mod(vStyle.x, 16.0));
+            float crown = step(15.5, vStyle.x);
             // About half the downtown towers are glass curtain wall, the rest stone and precast.
             float glassy = tower * ((abs(style - 1.0) < 0.5 || abs(style - 3.0) < 0.5 || style > 4.5) ? 1.0 : 0.0);
             float hb = hash12(vec2(style * 3.7 + 0.31, vStyle.y * 0.173 + 1.3));
@@ -224,7 +249,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
 
               // The ground floor: shopfronts on masonry, a tall lobby on glass towers.
               float gfH = mix(4.4, 6.0, tower);
-              float ground = 1.0 - smoothstep(gfH - 0.1, gfH + 0.1, y);
+              float ground = (1.0 - smoothstep(gfH - 0.1, gfH + 0.1, y)) * (1.0 - crown);
               float sx = fract(uv.x / 4.2);
               float sw = fwidth(uv.x / 4.2) * 0.75;
               float shop = bBand(sx, 0.07, 0.93, sw) * bBand(y, 0.7, gfH - 0.5, fwidth(y));
@@ -237,31 +262,52 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
 
               ph = hash12(id + vStyle.y * 0.37);
               // Curtain-wall tints: blue, sea green, bronze, silver.
-              vec3 tint = hb < 0.3 ? vec3(0.32, 0.46, 0.6) : hb < 0.55 ? vec3(0.33, 0.5, 0.48) : hb < 0.78 ? vec3(0.52, 0.42, 0.32) : vec3(0.5, 0.53, 0.57);
+              vec3 tint = hb < 0.3 ? vec3(0.45, 0.48, 0.51) : hb < 0.55 ? vec3(0.46, 0.495, 0.48) : hb < 0.78 ? vec3(0.5, 0.46, 0.41) : vec3(0.52, 0.53, 0.54);
               tint *= 0.86 + 0.24 * ph;
               // Masonry panes are dark; a few have blinds drawn.
-              vec3 pane = mix(vec3(0.07, 0.09, 0.11), vec3(0.2, 0.23, 0.27), ph);
+              vec3 pane = mix(vec3(0.17, 0.19, 0.2), vec3(0.3, 0.32, 0.34), ph);
               pane = mix(pane, vec3(0.55, 0.52, 0.46), step(0.86, ph) * (1.0 - ground));
               vec3 glass = mix(pane, tint, glassy * (1.0 - ground * 0.5));
 
               // Glass towers' opaque parts are spandrel glass and metal, not stone.
-              vec3 solid = mix(wall, tint * 0.42, glassy);
+              vec3 solid = mix(wall, mix(tint, vec3(0.5), 0.35) * 0.82, glassy);
               solid = mix(solid, solid * 0.78, cap);
               // Weathering: faint vertical streaks, and grime toward the street.
               solid *= 0.93 + 0.07 * hash12(vec2(floor(uv.x * 1.2), vStyle.y)) * (1.0 - glassy);
+              // Close up, masonry windows get what makes them windows: a pale frame with a
+              // glazing bar, a sill that catches the light, the shadow of the reveal.
+              float fine = (1.0 - glassy) * (1.0 - ground) * (1.0 - cap) * (1.0 - smoothstep(0.02, 0.07, max(w.x, w.y)));
+              if (fine > 0.0) {
+                vec2 q = (f - lo) / (hi - lo);
+                vec2 fw = vec2(0.055 / (pitch * (hi.x - lo.x)), 0.055 / (fh * (hi.y - lo.y)));
+                float frame = max(max(step(q.x, fw.x), step(1.0 - fw.x, q.x)), max(step(q.y, fw.y), step(1.0 - fw.y, q.y)));
+                frame = max(frame, max(step(abs(q.x - 0.5), fw.x * 0.45), step(abs(q.y - 0.68), fw.y * 0.45)));
+                float inside = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
+                glass = mix(glass, mix(vec3(0.62, 0.6, 0.56), vec3(0.2, 0.19, 0.18), step(0.5, hb2)), frame * inside * fine);
+                glass *= 1.0 - 0.5 * fine * smoothstep(0.86, 1.0, q.y) * inside;
+                float sill = step(-0.07, q.x) * step(q.x, 1.07) * step(-0.07, q.y) * step(q.y, 0.0);
+                solid = mix(solid, wall * 1.2, sill * fine);
+                solid *= 1.0 - 0.28 * fine * step(-0.04, q.x) * step(q.x, 1.04) * step(-0.16, q.y) * step(q.y, -0.07);
+                // Courses between the floors.
+                solid *= 1.0 - 0.14 * fine * step(f.y, 0.035);
+              }
               col = mix(solid, glass, amt);
               col *= mix(0.62, 1.0, smoothstep(0.0, 4.0, y));
 
               bRough = mix(mix(0.9, 0.3, glassy), mix(0.14, 0.04 + 0.1 * ph, glassy), amt);
-              bMetal = mix(glassy * 0.55, mix(0.55, 0.92, glassy), amt);
-              bLit = step(1.0 - mix(0.34, 0.6, ground) * uNight, hash12(id * 1.31 + vStyle.y)) * amt * uNight * (0.45 + 0.55 * ph);
+              bMetal = mix(glassy * 0.4, mix(0.45, 0.7, glassy), amt);
+              bLit = step(1.0 - mix(0.34, 0.6, ground) * uNight, hash12(id * 1.31 + vStyle.y)) * amt * uNight * (0.12 + 0.88 * fract(ph * 7.31) * fract(ph * 7.31));
+              // Ceilings glow, desks do not; every tenant picks their own lamps.
+              bLit *= mix(1.0, 0.55 + 0.7 * smoothstep(lo.y, hi.y, f.y), 1.0 - ground);
+              bLamp = mix(vec3(1.0, 0.7, 0.38), vec3(0.8, 0.92, 1.0), step(0.62, fract(ph * 13.7)));
+              bStreet = exp(-max(y, 0.0) / 13.0) * (1.0 - crown);
             }
             diffuseColor.rgb = pow(col, vec3(2.2));
           }`,
         )
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = bRough;')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = bMetal;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.76, 0.44) * bLit * 0.9;');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += bLamp * bLit * 0.95 + diffuseColor.rgb * vec3(1.0, 0.66, 0.36) * bStreet * uNight * 0.3;');
     };
 
     // Houses: walls and roof coloured per instance.
@@ -340,68 +386,40 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         );
     };
 
-    // Trees shrink away near the edge of their view radius, so they never pop. They sway in
-    // the wind, their foliage is broken up into leaf clumps, and the sun glows through it
-    // when you look toward the light.
-    const sunDir = engine.sunDir, sunCol = engine.sunColor;
-    const treeMat = (near: number, far: number, inStart: number, inEnd: number) => {
+    // Beyond the detailed trees: simple crowns, their skin broken up into clumps by a noise
+    // texture. They come in under the detailed ones as those dither out, and shrink away near
+    // the edge of the view radius, so nothing pops.
+    const sunDir = engine.sunDir, sunCol = engine.sunColor, eye = this.eye;
+    const treeMat = (near: number, far: number, inStart: number, inEnd: number, solid: boolean) => {
       const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+      m.customProgramCacheKey = () => `crowns ${solid}`;
       m.onBeforeCompile = (sh) => {
-        sh.uniforms.uFade = { value: new THREE.Vector4(near, far, inStart, inEnd) };
-        sh.uniforms.uTime = time;
-        sh.uniforms.uSunDir = sunDir;
-        sh.uniforms.uSunCol = sunCol;
+        Object.assign(sh.uniforms, noiseUniforms(), { uFade: { value: new THREE.Vector4(near, far, inStart, inEnd) }, uSunDir: sunDir, uSunCol: sunCol, uEye: eye });
         sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform vec4 uFade;\nuniform float uTime;\nattribute float leaf;\nvarying float vLeaf;\nvarying vec3 vLeafP;')
+          .replace('#include <common>', '#include <common>\nuniform vec4 uFade;\nuniform vec3 uEye;\nattribute float leaf;\nvarying float vLeaf;\nvarying vec3 vLeafP;')
           .replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
             vec3 tBase = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-            float tDist = distance(tBase.xz, cameraPosition.xz);
-            float tPh = tBase.x * 0.071 + tBase.z * 0.053;
-            float tBend = max(position.y - 2.0, 0.0);
-            tBend *= tBend * 0.0032;
-            transformed.x += tBend * (sin(uTime * 1.05 + tPh) * 0.8 + sin(uTime * 2.3 + tPh * 1.7) * 0.25);
-            transformed.z += tBend * sin(uTime * 0.83 + tPh * 1.3) * 0.5;
-            transformed += leaf * 0.035 * sin(uTime * 5.5 + dot(position, vec3(3.1, 2.3, 1.7)) + tPh) * normal;
+            float tDist = distance(tBase.xz, uEye.xz);
             vLeaf = leaf;
-            vLeafP = position * 1.7 + vec3(tPh * 13.0, 0.0, tPh * 7.0);
-            transformed *= (1.0 - smoothstep(uFade.x, uFade.y, tDist)) * smoothstep(uFade.z, uFade.w, tDist);`,
+            vLeafP = position + vec3(tBase.x * 0.37, 0.0, tBase.z * 0.29);
+            transformed *= (1.0 - smoothstep(uFade.x, uFade.y, tDist)) * ${solid ? 'step(uFade.z, distance(tBase, uEye))' : 'smoothstep(uFade.z, uFade.w, tDist)'};`,
           );
         sh.fragmentShader = sh.fragmentShader
-          .replace(
-            '#include <common>',
-            `#include <common>
-            uniform vec3 uSunDir;
-            uniform vec3 uSunCol;
-            varying float vLeaf;
-            varying vec3 vLeafP;
-            float lHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-            float lNoise(vec3 p) {
-              vec3 i = floor(p), f = fract(p);
-              f = f * f * (3.0 - 2.0 * f);
-              return mix(mix(mix(lHash(i), lHash(i + vec3(1, 0, 0)), f.x), mix(lHash(i + vec3(0, 1, 0)), lHash(i + vec3(1, 1, 0)), f.x), f.y),
-                         mix(mix(lHash(i + vec3(0, 0, 1)), lHash(i + vec3(1, 0, 1)), f.x), mix(lHash(i + vec3(0, 1, 1)), lHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-            }`,
-          )
+          .replace('#include <common>', `#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uSunCol;\nvarying float vLeaf;\nvarying vec3 vLeafP;\n${NOISE_GLSL}`)
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
-            // Leaf clumps: brighter, yellower tips over darker gaps, fading out with distance
-            // so far trees do not shimmer.
-            float lFar = smoothstep(60.0, 260.0, length(vViewPosition));
-            float lN = lNoise(vLeafP) * 0.65 + lNoise(vLeafP * 2.9) * 0.35;
-            float lAmt = vLeaf * (1.0 - lFar * 0.75);
-            diffuseColor.rgb *= mix(1.0, mix(0.62, 1.22, lN), lAmt);
-            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.06, 0.82), smoothstep(0.62, 0.85, lN) * lAmt * 0.6);`,
+            // Leaf clumps: brighter, yellower tips over dark gaps.
+            vec4 lA = field4(vLeafP.xz * 1.5 + vLeafP.y * 0.8), lB = field4(vLeafP.zy * 2.6 + vLeafP.x * 0.9);
+            float lN = lA.r * 0.55 + lB.r * 0.45;
+            diffuseColor.rgb *= mix(1.0, mix(0.4, 1.5, smoothstep(0.22, 0.78, lN)), vLeaf);`,
           )
           .replace(
             '#include <normal_fragment_maps>',
             `#include <normal_fragment_maps>
-            {
-              vec3 lJ = vec3(lNoise(vLeafP * 1.9 + 11.0), lNoise(vLeafP * 1.9 + 23.0), lNoise(vLeafP * 1.9 + 37.0)) - 0.5;
-              normal = normalize(normal + lJ * 0.9 * vLeaf * (1.0 - lFar));
-            }`,
+            normal = normalize(normal + (vec3(lA.g, lB.g, lA.b) - 0.5) * 1.3 * vLeaf);`,
           )
           .replace(
             '#include <opaque_fragment>',
@@ -419,8 +437,19 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       return m;
     };
     const tr = PROPS.treeRadius;
-    this.mTree = treeMat(tr * 0.8, tr, -2, -1);
-    this.mFarTree = treeMat(PROPS.farTreeRadius * 0.8, PROPS.farTreeRadius, tr * 0.8, tr);
+    this.mTree = treeMat(tr * 0.8, tr, TREE_LOD.mid, 0, true);
+    this.mFarTree = treeMat(PROPS.farTreeRadius * 0.8, PROPS.farTreeRadius, tr * 0.8, tr, false);
+    // In the shadow map the simple crowns stand in for every tree but the closest, a little
+    // small so a crown does not lie in its own shadow.
+    this.mTreeDepth = new THREE.MeshDepthMaterial();
+    this.mTreeDepth.onBeforeCompile = (sh) => {
+      sh.uniforms.uEye = eye;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uEye;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          transformed *= vec3(0.86, 0.95, 0.86) * step(${(TREE_LOD.near + TREE_LOD.blend / 2).toFixed(1)}, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, uEye));`);
+    };
+    this.near = new TreeLod(engine, this.eye);
 
     // Street-light glow: additive points, only at night.
     this.mGlow = new THREE.ShaderMaterial({
@@ -479,6 +508,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     }
     if (this.frame % 8 === 0) this.refreshVisibility();
     this.updateFalling();
+    this.near.update();
   }
 
   private stream(map: Map<string, CellRec>, size: number, radius: number, type: 'structures' | 'forest'): void {
@@ -730,6 +760,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     down.add(t.i);
     t.mesh.setMatrixAt(t.i, ZERO);
     t.mesh.instanceMatrix.needsUpdate = true;
+    if (t.slot) this.near.remove(t.slot);
     if (!rec.stumps) {
       const m = this.instanced(rec, this.gStump, this.mStump, rec.trees!.size, false);
       m.count = 0;
@@ -746,29 +777,29 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
 
   private startFall(x: number, y: number, z: number, t: TreeInstance, dx: number, dz: number): void {
     if (!this.fallMeshes.length) {
-      for (let type = 0; type < 2; type++) {
-        const m = new THREE.InstancedMesh(this.gTree[type], this.mTree, MAX_FALLING);
+      for (let type = 0; type < this.near.geometry.length; type++) {
+        const m = new THREE.InstancedMesh(this.near.geometry[type], this.near.fallMaterial, MAX_FALLING);
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         m.frustumCulled = false;
         m.castShadow = true;
         for (let i = 0; i < MAX_FALLING; i++) {
           m.setMatrixAt(i, ZERO);
-          m.setColorAt(i, _c.setRGB(0.9, 0.88, 0.8));
+          m.setColorAt(i, _c.setRGB(1, 1, 1));
           this.fallFree[type].push(i);
         }
         this.engine.scene.add(m);
         this.fallMeshes.push(m);
       }
     }
-    let slot = this.fallFree[t.type].pop();
+    let slot = this.fallFree[t.species].pop();
     if (slot === undefined) {
       // All in use: the oldest of this type makes way.
-      const k = this.falling.findIndex((f) => f.type === t.type);
+      const k = this.falling.findIndex((f) => f.type === t.species);
       slot = this.falling[k].slot;
       this.falling.splice(k, 1);
     }
     const l = Math.hypot(dx, dz) || 1;
-    this.falling.push({ type: t.type, slot, x, y, z, yaw: t.yaw, s: t.s, sy: t.sy, dx: dx / l, dz: dz / l, age: 0 });
+    this.falling.push({ type: t.species, slot, x, y, z, yaw: t.yaw, s: t.s, sy: t.sy, dx: dx / l, dz: dz / l, age: 0 });
   }
 
   private readonly fq = new THREE.Quaternion();
@@ -811,27 +842,39 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
   private addTrees(rec: CellRec, trees: Float32Array, geos: THREE.BufferGeometry[], mat: THREE.Material, maxDist: number, track = false): void {
     const total = trees.length / TREE_STRIDE;
     if (total === 0) return;
-    for (let type = 0; type < 2; type++) {
-      let count = 0;
-      for (let i = 0; i < total; i++) if (trees[i * TREE_STRIDE + 4] === type) count++;
-      if (count === 0) continue;
-      const mesh = this.instanced(rec, geos[type], mat, count, false);
-      let k = 0;
-      for (let i = 0; i < total; i++) {
-        const o = i * TREE_STRIDE;
-        if (trees[o + 4] !== type) continue;
-        const s = trees[o + 3];
-        const r = (trees[o] * 12.9898 + trees[o + 2] * 78.233) % 6.283;
-        const sy = s * (0.9 + 0.2 * Math.abs(Math.sin(r * 3)));
-        mesh.setMatrixAt(k, compose(trees[o], trees[o + 1], trees[o + 2], r, s, sy, s));
-        if (track) rec.trees!.set(`${trees[o + 5]},${trees[o + 6]}`, { mesh, i: k, x: trees[o], y: trees[o + 1], z: trees[o + 2], yaw: r, s, sy, type });
-        const v = 0.82 + 0.3 * Math.abs(Math.sin(r * 7.1));
-        mesh.setColorAt(k, _c.setRGB(v, v * (0.96 + 0.08 * Math.sin(r * 5)), v * 0.9));
-        k++;
+    const place = (add?: (x: number, y: number, z: number, m: THREE.Matrix4, c: THREE.Color, species: number) => BlockSlot) => {
+      for (let type = 0; type < 2; type++) {
+        let count = 0;
+        for (let i = 0; i < total; i++) if (trees[i * TREE_STRIDE + 4] === type) count++;
+        if (count === 0) continue;
+        const mesh = this.instanced(rec, geos[type], mat, count, false);
+        let k = 0;
+        for (let i = 0; i < total; i++) {
+          const o = i * TREE_STRIDE;
+          if (trees[o + 4] !== type) continue;
+          const s = trees[o + 3];
+          const r = (trees[o] * 12.9898 + trees[o + 2] * 78.233) % 6.283;
+          const sy = s * (0.9 + 0.2 * Math.abs(Math.sin(r * 3)));
+          const m = compose(trees[o], trees[o + 1], trees[o + 2], r, s, sy, s);
+          // Each tree its own green; a few on the turn.
+          const v = 0.78 + 0.34 * Math.abs(Math.sin(r * 7.1)), dry = type === 0 && Math.sin(r * 31) > 0.985 ? 1 : 0;
+          _c.setRGB(v * (1 + 0.08 * Math.sin(r * 5) + 0.4 * dry), v * (1 + 0.05 * dry), v * (0.92 - 0.3 * dry));
+          mesh.setMatrixAt(k, m);
+          mesh.setColorAt(k, _c);
+          if (add) {
+            const species = TreeLod.species(type === 1, trees[o + 5], trees[o + 6]);
+            const slot = add(trees[o], trees[o + 1], trees[o + 2], m, _c, species);
+            rec.trees!.set(`${trees[o + 5]},${trees[o + 6]}`, { mesh, i: k, x: trees[o], y: trees[o + 1], z: trees[o + 2], yaw: r, s, sy, type, species, slot });
+          }
+          k++;
+        }
+        mesh.castShadow = !!add;
+        if (add) mesh.customDepthMaterial = this.mTreeDepth;
+        this.addPart(rec, mesh, maxDist);
       }
-      mesh.castShadow = true;
-      this.addPart(rec, mesh, maxDist);
-    }
+    };
+    if (track) rec.blocks = this.near.addCell(rec.x0, rec.z0, total, place);
+    else place();
   }
 
   private refreshVisibility(): void {
@@ -844,28 +887,72 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     }
   }
 
-  /** Remember which instance stands where; hide it at once if it has already fallen. */
+  /** Remember which instance stands where; if it has already lost its top or fallen, show that at once. */
   private trackBuilding(rec: CellRec, x: number, z: number, mesh: THREE.InstancedMesh, i: number): void {
     const k = spot(x, z);
     const map = rec.buildings ?? (rec.buildings = new Map());
-    const list = map.get(k);
-    if (list) list.push([mesh, i]);
-    else map.set(k, [[mesh, i]]);
+    let list = map.get(k);
+    if (!list) map.set(k, (list = []));
+    const m = new THREE.Matrix4();
+    mesh.getMatrixAt(i, m);
+    list.push({ mesh, i, m });
     if (this.fallen.get(rec.key)?.has(k)) mesh.setMatrixAt(i, ZERO);
+    else {
+      const cut = this.cuts.get(rec.key)?.get(k);
+      if (cut !== undefined) this.applyCut(list, cut);
+    }
+  }
+
+  private standing(cell: string, x: number, z: number): Tracked[] | undefined {
+    return this.structures.get(cell)?.buildings?.get(spot(x, z));
   }
 
   /** A building came down: stop drawing it (its rubble is drawn elsewhere). `x`, `z` are cell-relative. */
   hideBuilding(cell: string, x: number, z: number): void {
-    const k = spot(x, z);
     let set = this.fallen.get(cell);
     if (!set) this.fallen.set(cell, (set = new Set()));
-    set.add(k);
-    const list = this.structures.get(cell)?.buildings?.get(k);
-    if (!list) return;
-    for (const [mesh, i] of list) {
-      mesh.setMatrixAt(i, ZERO);
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.computeBoundingSphere();
+    set.add(spot(x, z));
+    for (const t of this.standing(cell, x, z) ?? []) {
+      t.mesh.setMatrixAt(t.i, ZERO);
+      t.mesh.instanceMatrix.needsUpdate = true;
+      t.mesh.computeBoundingSphere();
+    }
+  }
+
+  /** The top of a building is gone: what is left stands `height` metres over the ground. */
+  cutBuilding(cell: string, x: number, z: number, height: number): void {
+    let map = this.cuts.get(cell);
+    if (!map) this.cuts.set(cell, (map = new Map()));
+    map.set(spot(x, z), height);
+    const list = this.standing(cell, x, z);
+    if (list) this.applyCut(list, height);
+  }
+
+  private applyCut(list: Tracked[], height: number): void {
+    const base = Math.min(...list.map((t) => t.m.elements[13]));
+    for (const t of list) {
+      const e = t.m.elements;
+      if (e[13] > base + 1) t.mesh.setMatrixAt(t.i, ZERO);
+      else {
+        // The body's box starts 0.6 m under the ground.
+        const k = (height + 0.6) / Math.hypot(e[4], e[5], e[6]);
+        e[4] *= k; e[5] *= k; e[6] *= k;
+        t.mesh.setMatrixAt(t.i, t.m);
+      }
+      t.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /** Coming down: drawn `drop` metres into the ground and leaning `tilt` radians about the axis (ax, az). */
+  sinkBuilding(cell: string, x: number, z: number, drop: number, ax: number, az: number, tilt: number): void {
+    const list = this.standing(cell, x, z);
+    if (!list?.length) return;
+    const e = list[0].m.elements;
+    _pivot.makeTranslation(e[12], e[13] - drop, e[14]).multiply(_turn.makeRotationAxis(_axis.set(ax, 0, az), tilt)).multiply(_turn.makeTranslation(-e[12], -e[13], -e[14]));
+    for (const t of list) {
+      if (this.cuts.get(cell)?.has(spot(x, z)) && t.m.elements[13] > e[13] + 1) continue;
+      t.mesh.setMatrixAt(t.i, _turn.multiplyMatrices(_pivot, t.m));
+      t.mesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -879,6 +966,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     rec.parts.length = 0;
     rec.group = null;
     rec.buildings = undefined;
+    if (rec.blocks) this.near.removeCell(rec.blocks);
+    rec.blocks = undefined;
     rec.trees = undefined;
     rec.stumps = undefined;
   }
@@ -888,6 +977,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     for (const r of this.forests.values()) this.disposeCell(r, false);
     this.structures.clear();
     this.forests.clear();
+    this.near.dispose();
     this.engine.scene.remove(this.group);
   }
 }

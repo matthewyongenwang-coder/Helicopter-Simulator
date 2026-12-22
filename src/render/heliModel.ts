@@ -79,8 +79,8 @@ export function loft(stations: Station[], paint: THREE.Color, accent: THREE.Colo
 
 /**
  * Rotor disc as the eye sees it at speed: faint near the hub, denser toward the
- * tips where the blades sweep the most area, a thin tip-path ring, and soft
- * radial streaks so it shimmers as it turns.
+ * tips, a smear behind each blade so it shimmers as it turns, and a thin
+ * tip-path ring.
  */
 function blurTexture(radius: number, blades: number): THREE.CanvasTexture {
   const S = 256, c = document.createElement('canvas');
@@ -93,10 +93,12 @@ function blurTexture(radius: number, blades: number): THREE.CanvasTexture {
       const r = Math.hypot(x, y) * 2;
       if (r > 1) continue;
       const a = Math.atan2(y, x);
-      const body = 0.35 + 0.65 * Math.pow(r, 1.3);
-      const tip = Math.exp(-Math.pow((r - 0.97) / 0.018, 2));
-      const streak = 0.85 + 0.15 * Math.sin(a * blades * 2 + r * 9);
-      const alpha = Math.min(1, (body * streak * (r > 0.05 ? 1 : 0) + tip * 0.9) * (1 - Math.pow(r, 30)));
+      // Each blade leaves a smear that fades round toward the next one, trailing further back near the root.
+      const turn = (((a * blades) / (Math.PI * 2) + 0.35 * (1 - r)) % 1 + 1) % 1;
+      const smear = 0.22 + 0.78 * Math.pow(turn, 2.2) * Math.min(1, (1 - turn) * 9);
+      const body = 0.3 + 0.5 * r;
+      const tip = Math.exp(-Math.pow((r - 0.965) / 0.014, 2));
+      const alpha = Math.min(1, (body * smear * (r > 0.05 ? 1 : 0) + tip * 0.35) * (1 - Math.pow(r, 24)));
       const k = (j * S + i) * 4;
       const shade = 26 + 40 * tip;
       img.data[k] = shade; img.data[k + 1] = shade + 2; img.data[k + 2] = shade + 4; img.data[k + 3] = alpha * 255;
@@ -295,7 +297,7 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   const landingLight = new THREE.SpotLight(0xfff2d8, 0, 260, 0.5, 0.55, 1.2);
   landingLight.position.set(0, nose[3] - nose[2], nose[0]);
   landingLight.target.position.set(0, nose[3] - nose[2] - 22, nose[0] - 26);
-  exterior.add(landingLight, landingLight.target);
+  root.add(landingLight, landingLight.target);
 
   // ---- Detail: merged per material, so it costs a handful of draws -----------------
   const batch = new PartBatch();

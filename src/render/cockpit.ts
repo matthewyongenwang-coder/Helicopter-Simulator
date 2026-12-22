@@ -6,6 +6,7 @@ import {
   FACE_PARTS, FACES, panelAtlas, type DialKind, type FaceKind, type InstrumentFeed,
 } from './cockpitDisplays';
 import { PartBatch } from './heliDetail';
+import { CanopyGlass, InteriorFinish, PilotBody, softBox, type Finish, type Grip } from './interiorFinish';
 
 /** What a cockpit is built from. */
 export interface CockpitSpec {
@@ -85,6 +86,9 @@ export interface CockpitFrame extends Omit<InstrumentFeed, 'engines'> {
   stickPitch: number;
   stickRoll: number;
   daylight: number;
+  /** World direction to the sun, and how hard it is raining (0 to 1): what shows on the canopy. */
+  sun: THREE.Vector3;
+  rain: number;
   dt: number;
   veh?: VehicleFeed;
 }
@@ -96,7 +100,7 @@ const tr = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) =>
 /** A frame with `right` as x and `up` as y (unit, at right angles), at `o`; its z faces the viewer. */
 const basis = (o: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3) =>
   new THREE.Matrix4().makeBasis(right, up, right.clone().cross(up)).setPosition(o);
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+const box = softBox;
 /** A cylinder standing out of a face (axis along z). */
 const cylZ = (r0: number, r1: number, h: number, seg = 16) => new THREE.CylinderGeometry(r0, r1, h, seg).rotateX(Math.PI / 2);
 const clamp = THREE.MathUtils.clamp;
@@ -128,35 +132,48 @@ export class Cockpit {
   private trailT = 0;
   private redraw = 0;
   private stick = V();
+  private look: InteriorFinish;
+  private glass: CanopyGlass;
+  private pilot: PilotBody | null = null;
 
   constructor(private spec: CockpitSpec) {
     const keep = <T extends { dispose(): void }>(o: T): T => {
       this.owned.push(o);
       return o;
     };
+    const { eye, c } = spec;
+    const top = c.shield - eye.y, fz = -c.reach;
+    const floor = Math.min(-1.1, top - 0.85);
+    this.look = new InteriorFinish(this.group, {
+      floor, sill: top, panel: V(0, top - 0.26, fz + 0.1), half: c.pillar * 0.9, eye: V(eye.x, 0, 0),
+    });
     // Interior surfaces carry a little emissive of their own colour: daylight bouncing round the cabin.
-    const std = (color: number, roughness: number, metalness = 0) => {
+    const std = (color: number, roughness: number, metalness = 0, finish: Finish = 'paint') => {
       const m = keep(new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive: color, emissiveIntensity: 0 }));
+      this.look.apply(m, finish);
       this.fill.push(m);
       return m;
     };
     const mil = spec.military;
     const M = {
-      panel: std(mil ? 0x343934 : 0x35373a, 0.8, 0.04),
-      shield: std(0x101112, 0.97),
+      panel: std(mil ? 0x4a4e49 : 0x4b4e52, 0.8, 0.04),
+      shield: std(0x141516, 0.93, 0, 'rubber'),
       frame: std(mil ? 0x30342f : 0x2c2f33, 0.55, 0.35),
-      trim: std(mil ? 0x3b4039 : 0x3d4046, 0.8, 0.05),
+      trim: std(mil ? 0x4c5249 : 0x4d5157, 0.8, 0.05),
       bezel: std(0x141618, 0.5, 0.25),
       key: std(0x4a4d52, 0.55, 0.1),
-      knob: std(0x0c0c0d, 0.4, 0.1),
-      metal: std(0xa4a8ad, 0.28, 0.9),
-      floor: std(0x18191a, 0.96),
+      knob: std(0x0e0e0f, 0.45, 0.1, 'rubber'),
+      metal: std(0xa4a8ad, 0.32, 0.9, 'metal'),
+      floor: std(0x222324, 0.94, 0, 'floor'),
       seat: std(mil ? 0x454a39 : 0x283040, 0.9),
-      cushion: std(mil ? 0x3b402f : 0x202837, 0.97),
-      strap: std(mil ? 0x6c674b : 0x24345a, 0.9),
-      rubber: std(0x0b0b0b, 0.92),
+      cushion: std(mil ? 0x3b402f : 0x202837, 0.97, 0, 'fabric'),
+      strap: std(mil ? 0x6c674b : 0x24345a, 0.9, 0, 'fabric'),
+      rubber: std(0x0d0d0d, 0.9, 0, 'rubber'),
       red: std(0x9c1a14, 0.5, 0.05),
       cream: std(0xd8d2bd, 0.6),
+      suit: std(mil ? 0x55593f : 0x2b3644, 0.95, 0, 'fabric'),
+      glove: std(mil ? 0x4d5138 : 0x24211d, 0.85, 0, 'fabric'),
+      boot: std(0x1a1714, 0.6, 0, 'rubber'),
     };
     this.caution = keep(new THREE.MeshBasicMaterial({ color: 0x2a1d02 }));
     this.warning = keep(new THREE.MeshBasicMaterial({ color: 0x2a0806 }));
@@ -165,14 +182,10 @@ export class Cockpit {
     keep(atlas.glow);
     this.faceMat = keep(new THREE.MeshStandardMaterial({ map: atlas.map, emissiveMap: atlas.glow, emissive: 0xd6e8c4, emissiveIntensity: 0, roughness: 0.7, metalness: 0.1 }));
 
-    const { eye, c } = spec;
     const ex = eye.x;
     const tandem = Math.abs(ex) < 0.05;
     const seats = tandem ? [0] : [ex, -ex];
     const hw = c.pillar;
-    const top = c.shield - eye.y;
-    const fz = -c.reach;
-    const floor = Math.min(-1.1, top - 0.85);
     const seatY = floor + 0.42;
     const roofY = tandem ? 0.36 : c.roof - eye.y + 0.15;
     const scout = !tandem && hw < 0.7;
@@ -435,11 +448,11 @@ export class Cockpit {
     }
 
     // ─── Floor, footwell, seats and flight controls ─────────────────────────
-    put(box(hw * 2 + 0.1, 0.03, 0.6 - fz), M.floor, tr(0, floor - 0.015, (0.6 + fz) / 2));
+    put(box(hw * 2 + 0.24, 0.03, 0.66 - fz), M.floor, tr(0, floor - 0.015, (0.54 + fz) / 2));
     // Footwell under the panel, closed off except for the scout's chin windows.
     const wellTop = bottom.y - 0.01, wellZ = fz - 0.03;
     if (!scout) {
-      put(box(PW, wellTop - floor, 0.03), M.trim, tr(0, (wellTop + floor) / 2, wellZ));
+      put(box(hw * 2 + 0.22, wellTop + 0.12 - floor, 0.03), M.trim, tr(0, (wellTop + 0.12 + floor) / 2, wellZ));
     } else {
       put(box(PW, 0.05, 0.03), M.trim, tr(0, wellTop - 0.025, wellZ));
       for (const x of [-PW / 2, 0, PW / 2]) put(box(0.04, wellTop - floor, 0.04), M.frame, tr(x, (wellTop + floor) / 2, wellZ));
@@ -449,6 +462,7 @@ export class Cockpit {
       const x = s * (hw + (tandem ? 0.03 : 0.07)), z0 = wellZ, z1 = tandem ? 0.5 : fz + 0.15;
       if (!scout || tandem) put(box(0.03, sill - floor, z1 - z0), M.trim, tr(x, (sill + floor) / 2, (z0 + z1) / 2));
     }
+    let hands: { right: Grip; left: Grip } | null = null;
     for (const sx of seats) {
       const y = seatY;
       put(box(0.5, 0.09, 0.5), M.seat, tr(sx, y - 0.06, 0.08));
@@ -489,6 +503,7 @@ export class Cockpit {
       put(box(0.014, 0.012, 0.012), M.red, tr(0, 0.044, -0.55), col);
       put(cylZ(0.006, 0.006, 0.01, 8), M.key, tr(0.02, 0.044, -0.58, -Math.PI / 2), col);
       put(cylZ(0.006, 0.006, 0.01, 8), M.metal, tr(-0.02, 0.044, -0.58, -Math.PI / 2), col);
+      if (sx === ex) hands = { right: { on: cyc, at: tr(0.004, 0.6, -0.008, -0.18) }, left: { on: col, at: tr(0, 0.002, -0.45, -1.2, 0.25) } };
 
       // Pedals.
       const pz = fz + 0.06;
@@ -503,6 +518,12 @@ export class Cockpit {
         put(box(0.07, 0.01, 0.022), M.metal, tr(0, -0.05, 0.03, -0.55), p);
         put(box(0.02, 0.02, 0.2), M.metal, tr(0, -0.06, -0.1), p);
       }
+    }
+
+    if (hands) {
+      this.pilot = new PilotBody(put, { suit: M.suit, glove: M.glove, boot: M.boot, paper: M.cream, board: M.bezel }, G, {
+        x: ex, seat: seatY, floor, pedal: fz + 0.06, back: 0.36, right: hands['right'], left: hands['left'],
+      });
     }
 
     for (const g of this.batch.flush()) keep(g);
@@ -521,6 +542,10 @@ export class Cockpit {
       mesh.receiveShadow = true;
       G.add(mesh);
     }
+    this.look.apply(this.faceMat, 'paint');
+    this.look.attach();
+    this.glass = keep(new CanopyGlass(V(ex, 0, 0), top - 0.02));
+    G.add(this.glass.mesh);
   }
 
   /** Move the controls with the pilot's inputs and refresh the instruments. */
@@ -532,6 +557,8 @@ export class Cockpit {
     for (const s of this.sticks) s.rotation.set(this.stick.x, 0, this.stick.z);
     for (const l of this.levers) l.rotation.x = 0.06 + t.collective * 0.3;
     for (const p of this.pedals) p.position.z = p.userData.z0 - p.userData.side * t.pedal * 0.05;
+    this.pilot?.update();
+    this.glass.update(dt, f.sun, f.rain, t.airspeed, f.daylight);
 
     // Master caution for any warning, master warning (flashing) for a failed engine or heavy damage.
     const caution = t.warnings !== 0 || t.fuelFraction < 0.15;
@@ -549,6 +576,7 @@ export class Cockpit {
     }
 
     const night = 1 - THREE.MathUtils.smoothstep(f.daylight, 0.12, 0.5);
+    this.look.update(night, f.engine === 'running' ? 1 : 0.7, THREE.MathUtils.smoothstep(f.daylight, 0.05, 0.6));
     this.faceMat.emissiveIntensity = night * 0.9;
     const bounce = 0.35 * THREE.MathUtils.smoothstep(f.daylight, 0.05, 0.6);
     for (const m of this.fill) m.emissiveIntensity = bounce;

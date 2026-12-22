@@ -281,6 +281,13 @@ export class Helicopter implements Body {
     this.engine = 'failed';
     this.rotorOk = false;
     this.autohover.engaged = false;
+    // With no rotor to hold it up straight, it goes down turning over.
+    if (!this.tel.onGround) {
+      const k = Math.sin(this.time * 91.7) > 0 ? 1 : -1;
+      this.omega.x -= 0.5;
+      this.omega.y += k * 1.6;
+      this.omega.z += k * 0.9;
+    }
   }
 
   private refreshAttitude(): void {
@@ -469,6 +476,8 @@ export class Helicopter implements Body {
       this.q.rotate(w, this.ww);
       radarAlt = Infinity;
       for (const p of this.points) {
+        // The blades of a wreck are gone: they hold nothing up and throw nothing about.
+        if (this.destroyed && p.kind === PointKind.Rotor) continue;
         const pw = this.q.rotate(this.t1.set(p.bx, p.by, p.bz), this.t1);
         const px = this.pos.x + pw.x, py = this.pos.y + pw.y - p.radius, pz = this.pos.z + pw.z;
         // Velocity of the contact point.
@@ -508,7 +517,8 @@ export class Helicopter implements Body {
             }
             if (fn < 0) fn = 0;
             // Stick/slip friction against an anchor.
-            const mu = p.kind === PointKind.Gear ? G_.friction : TUNING.hull.friction;
+            // Torn metal digs in: a wreck slides less than a sound hull.
+            const mu = p.kind === PointKind.Gear ? G_.friction : this.destroyed ? TUNING.hull.wreckFriction : TUNING.hull.friction;
             const kt = p.k * G_.stickFactor;
             let sx = -(px - p.ax) * kt, sy = -(py - p.ay) * kt, sz = -(pz - p.az) * kt;
             // Remove the normal component of the spring force.
@@ -581,6 +591,7 @@ export class Helicopter implements Body {
         p.compression = 0;
       }
     }
+    const before = this.vel.len(), rise = this.vel.y;
     // Contact torque into body axes.
     this.q.rotateInv(tw, tw);
     M.add(tw);
@@ -594,6 +605,14 @@ export class Helicopter implements Body {
     const wyd = (M.y - (ac.Ixx - ac.Izz) * w.z * w.x) / ac.Iyy;
     const wzd = (M.z - (ac.Iyy - ac.Ixx) * w.x * w.y) / ac.Izz;
     w.x += wxd * dt; w.y += wyd * dt; w.z += wzd * dt;
+    // Crumpling metal swallows a crash: a wreck leaves the ground slower than it came, and stops turning over.
+    if (this.destroyed && this.points.some((p) => p.touching || p.wallTouching)) {
+      const after = this.vel.len();
+      if (after > before && after > 1) this.vel.scale(Math.max(1, before) / after);
+      const hop = TUNING.hull.wreckHop;
+      if (this.vel.y > hop) this.vel.y = Math.max(hop, Math.min(this.vel.y, rise));
+      w.scale(Math.exp(-TUNING.hull.wreckSpinLoss * dt));
+    }
     // Keep the state finite whatever a contact did: a wreck may tumble, but not at any speed.
     const sp = this.vel.len();
     if (sp > 350) this.vel.scale(350 / sp);
