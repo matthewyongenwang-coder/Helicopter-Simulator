@@ -454,7 +454,7 @@ function combatAudio(dt: number): void {
     }
   }
   for (const e of game.buildingEvents) {
-    if (e.type !== 'collapsed' && e.type !== 'sheared') continue;
+    if ((e.type !== 'collapsed' && e.type !== 'sheared') || e.quiet) continue;
     const b = e.b, y = b.base;
     audio.collapse(Math.hypot(b.x - h.pos.x, y - h.pos.y, b.z - h.pos.z), Math.min(1, b.height / (e.type === 'collapsed' ? 45 : 80)), side(b.x, y, b.z));
   }

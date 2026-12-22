@@ -282,6 +282,11 @@ and scales up, which is part of the gain.
 - The multiplayer tests still looked for compounds and same-team hits, which matches do not
   have. They now use a building and put the pilots on opposite teams.
 
+- Damage to buildings is now shared in matches, not only collapses. Before, a player saw another's
+  blast holes only if they had that part of the map loaded at the time, never saw damage from
+  their guns, and joined to find every building still standing untouched. The two-player browser
+  test compares strength, holes and height between both players and a late joiner.
+
 ## Decisions
 
 - **Settlement kinds are capped by peak density**, so only cities reach tower density and
