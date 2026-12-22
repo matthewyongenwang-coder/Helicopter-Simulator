@@ -126,7 +126,12 @@ One seed drives everything. All generation is a deterministic function of positi
 - `SquadNav` finds paths with A* on a 4 m grid, at most 260 steps a frame. The grid comes in
   256 m tiles (`src/world/navTile.ts`) built in the world workers from the seed alone, so it is
   the same for everyone and does not depend on what is loaded around the player.
-- `SquadView` draws all soldiers as one instanced mesh, posed in the vertex shader.
+- `SquadFight` picks targets, fires, and decides who is hit. Squads wear each other down at a set
+  rate and their rounds at each other are only for show. Rounds at the player are real bullets.
+  `Combat` knows soldiers only through its `Troops` interface, and `blast()` reaches them once for
+  every kind of explosion.
+- `Garrisons` puts enemy squads at compounds near the player, in singleplayer only.
+- `SquadView` draws all soldiers, standing and fallen, as one instanced mesh, posed in the vertex shader.
 
 ## Multiplayer (`src/net`, `relay/`)
 

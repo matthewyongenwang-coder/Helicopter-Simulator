@@ -43,8 +43,11 @@ import { WorldEnvironment } from './worldEnv';
 import { CraterField } from '../world/craters';
 import { BuildingDamage, type BuildingEvent } from './buildings';
 import { BuildingView } from '../render/buildingView';
+import { armourFace } from './armour';
 import { SquadNav } from './squadNav';
 import { SquadSim } from './squads';
+import { SquadFight } from './squadFight';
+import { Garrisons } from './garrisons';
 import { SquadView } from '../render/squadView';
 
 export interface GameOptions {
@@ -141,6 +144,9 @@ export class Game {
   /** Infantry: squads on foot, and what they look like. */
   readonly squads: SquadSim;
   readonly squadView: SquadView;
+  /** Their part in the shooting, and the enemy's squads at the compounds (singleplayer). */
+  readonly squadFight: SquadFight;
+  readonly garrisons: Garrisons;
   /** Buildings cut through or brought down this frame, for the audio. */
   buildingEvents: BuildingEvent[] = [];
   /** Combat events from this frame, for the HUD and audio. */
@@ -164,7 +170,7 @@ export class Game {
   private readonly bPos = new Vec3();
   private readonly bDir = new Vec3();
   private readonly aimDir = new Vec3();
-  private readonly player: PlayerState = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, radius: 3, agl: 0, alive: true, fragility: 1 };
+  private readonly player: PlayerState = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, radius: 3, agl: 0, alive: true, fragility: 1, armorFrom: (x, z) => this.armorFrom(x, z) };
   private readonly combatInput: CombatInput = { gun: false, missile: false, flares: false, ray: { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: -1 } };
   private readonly aimV = new THREE.Vector3();
   sim!: Simulation;
@@ -300,6 +306,9 @@ export class Game {
     });
     this.squads = new SquadSim(nav, (x, z) => this.env.ground(x, z));
     this.squadView = new SquadView(this.engine, this.squads);
+    this.squadFight = new SquadFight(this.squads, this.combat);
+    this.combat.troops = this.squadFight;
+    this.garrisons = new Garrisons(this.squads, this.combat);
     this.supply = new Resupply(this.world);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.airfieldView = new AirfieldView(this.engine, this.world);
@@ -505,6 +514,7 @@ export class Game {
     const s = this.squadHome;
     if (!s || Math.hypot(s.x - at.x, s.z - at.z) > 150) {
       this.squads.clear();
+      this.garrisons.reset();
       this.squadHome = { x: at.x, z: at.z, heading: at.heading, placed: false };
     }
   }
@@ -718,6 +728,7 @@ export class Game {
     this.updateWeather(live || this.mode === 'menu' || this.onNet ? dt : 0, w.y);
     this.updateEffects(live ? dt : 0, dt);
     if (this.ready) this.placeHomeSquads();
+    if (this.ready && !this.match && !this.online) this.garrisons.update(live ? dt : 0, this.renderPos.x, this.renderPos.z);
     this.squads.update(live ? dt : 0);
     this.squadView.update(live ? dt : 0, w);
     this.terrain.update(w.x, w.y, w.z);
@@ -939,6 +950,12 @@ export class Game {
     this.flaresQueued = true;
   }
 
+  /** The armour on the face of this vehicle that a shot from (x, z) meets. */
+  private armorFrom(x: number, z: number): number {
+    const s = this.aircraft, h = this.sim.body;
+    return isGround(s) ? s.armor[armourFace(x, z, h.pos.x, h.pos.z, h.att.heading)] : 0;
+  }
+
   /** The sight line, the shooting, and everything it sets alight. */
   private updateCombat(dt: number, live: boolean): void {
     const h = this.sim.body, p = this.player, c = this.combat, w = this.rig.world;
@@ -951,6 +968,7 @@ export class Game {
     p.alive = !h.destroyed;
     p.fragility = spec.damage.fragility;
     p.armor = isGround(spec) ? spec.armor.side : 0;
+    p.ground = isGround(spec);
     // From the camera through the reticle.
     const cam = this.engine.camera;
     cam.updateMatrixWorld();
@@ -1063,7 +1081,10 @@ export class Game {
     if (live) c.update(dt, p, inp, true);
     else if (this.mode === 'menu' && dt > 0) c.update(dt, p, inp, false);
     this.combatEvents = c.takeEvents();
-    for (const e of this.combatEvents) if (e.type === 'bombRelease') this.bayTimer = 4;
+    for (const e of this.combatEvents) {
+      if (e.type === 'bombRelease') this.bayTimer = 4;
+      else if (e.type === 'compoundRespawned') this.garrisons.rebuilt(e.compound.site.id);
+    }
     if (this.lockEvent) {
       this.combatEvents.push(this.lockEvent);
       this.lockEvent = null;
@@ -1134,7 +1155,7 @@ export class Game {
   private dig(events: CombatEvent[]): void {
     for (const e of events) {
       if (e.type === 'impact') {
-        if (e.water || e.hit || e.wall) continue;
+        if (e.water || e.hit || e.wall || e.soft) continue;
         const cal = e.cal ?? 8;
         this.craters.dent(e.x, e.z, 0.2 + cal * 0.016, 0.02 + cal * 0.003);
         if (cal >= 10 || Math.random() < 0.5) this.combatView.groundHit(e.x, e.y, e.z, this.earthAt(e.x, e.z));

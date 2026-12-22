@@ -419,6 +419,7 @@ export class CombatView {
     for (const e of events) this.onEvent(e);
     this.syncCompounds(dt);
     this.drawTracers();
+    this.drawRockets(dt);
     this.drawMissiles(dt);
     this.drawBombs();
     this.drawFlares(dt);
@@ -599,14 +600,17 @@ export class CombatView {
       const dist = Math.hypot(vx, vy, vz);
       let sx = uy * vz - uz * vy, sy = uz * vx - ux * vz, sz = ux * vy - uy * vx;
       const sl = Math.hypot(sx, sy, sz) || 1;
-      const w = Math.max(b.owner === Owner.Player ? 0.07 : 0.1, dist * 0.0011);
+      // A rifle's tracer is a thinner streak than a machine gun's.
+      const w = b.owner === Owner.Rifle ? Math.max(0.035, dist * 0.0008) : Math.max(b.owner === Owner.Player ? 0.07 : 0.1, dist * 0.0011);
       sx = (sx / sl) * w; sy = (sy / sl) * w; sz = (sz / sl) * w;
       const i = n * 12;
       P[i] = hx - sx - o.x; P[i + 1] = hy - sy; P[i + 2] = hz - sz - o.z;
       P[i + 3] = hx + sx - o.x; P[i + 4] = hy + sy; P[i + 5] = hz + sz - o.z;
       P[i + 6] = tx - sx - o.x; P[i + 7] = ty - sy; P[i + 8] = tz - sz - o.z;
       P[i + 9] = tx + sx - o.x; P[i + 10] = ty + sy; P[i + 11] = tz + sz - o.z;
-      const r = 1, g = b.owner === Owner.Player ? 0.82 : b.owner === Owner.Aaa ? 0.62 : 0.3, bb = b.owner === Owner.Player ? 0.45 : b.owner === Owner.Aaa ? 0.22 : 0.16;
+      // Your side burns amber, theirs red.
+      const own = b.owner === Owner.Player || b.team === this.combat.side;
+      const r = 1, g = own ? 0.82 : b.owner === Owner.Aaa ? 0.62 : 0.3, bb = own ? 0.45 : b.owner === Owner.Aaa ? 0.22 : 0.16;
       Cc[i] = Cc[i + 3] = r; Cc[i + 1] = Cc[i + 4] = g; Cc[i + 2] = Cc[i + 5] = bb;
       Cc[i + 6] = Cc[i + 9] = r * 0.05; Cc[i + 7] = Cc[i + 10] = g * 0.02; Cc[i + 8] = Cc[i + 11] = 0;
       n++;
@@ -615,6 +619,21 @@ export class CombatView {
     (this.tracerGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     (this.tracerGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
     this.tracers.visible = n > 0;
+  }
+
+  /** Soldiers' rockets: a hot motor and a thin line of smoke. */
+  private drawRockets(dt: number): void {
+    if (dt <= 0) return;
+    const fx = this.fx, r = this.rnd;
+    for (const b of this.combat.bullets) {
+      if (b.owner !== Owner.Rocket) continue;
+      fx.glow(b.x, b.y, b.z, 0, 0, 0, 0.05, 0.9, 0.4, 1, 0.75, 0.4, 1, 0);
+      const n = Math.max(1, Math.round((Math.hypot(b.vx, b.vy, b.vz) * dt) / 1.6));
+      for (let k = 0; k < n; k++) {
+        const u = (k / n) * dt;
+        fx.smoke(b.x - b.vx * u, b.y - b.vy * u, b.z - b.vz * u, (r() - 0.5) * 0.6, 0.2, (r() - 0.5) * 0.6, 1.3 + r() * 0.8, 0.28, 1.3, 0.85, 0.84, 0.82, 0.42, 0.6, 0.2);
+      }
+    }
   }
 
   private drawMissiles(dt: number): void {
@@ -744,8 +763,21 @@ export class CombatView {
       }
       case 'enemyFire': {
         const d = Math.hypot(e.x - this.cam.x, e.y - this.cam.y, e.z - this.cam.z);
+        if (e.kind === Owner.Rifle) {
+          fx.glow(e.x, e.y, e.z, 0, 0, 0, 0.045, Math.max(0.34, d * 0.0028), 0.15, 1, 0.74, 0.38, 1, 0);
+          break;
+        }
         fx.glow(e.x, e.y, e.z, 0, 0, 0, 0.06, Math.max(0.9, d * 0.005), 0.3, 1, 0.7, 0.35, 1, 0);
         if (e.kind === Owner.Aaa) fx.smoke(e.x, e.y, e.z, 0, 0.8, 0, 1.4, 0.6, 3, 0.7, 0.68, 0.64, 0.3, 1, 0.4);
+        break;
+      }
+      case 'rocketFire': {
+        // A launcher on a shoulder: flame out of the front, and a long blast of smoke and dust out of the back.
+        fx.glow(e.x, e.y, e.z, e.dx * 5, e.dy * 5, e.dz * 5, 0.09, 1.1, 1.7, 1, 0.78, 0.42, 1, 3);
+        for (let k = 0; k < 9; k++) {
+          const s = 3 + r() * 12;
+          fx.smoke(e.x - e.dx * 1.8, e.y - e.dy * 1.8, e.z - e.dz * 1.8, -e.dx * s + (r() - 0.5) * 2, -e.dy * s + r(), -e.dz * s + (r() - 0.5) * 2, 1.4 + r() * 1.4, 0.5, 3.2, 0.74, 0.71, 0.66, 0.5, 1.6, 0.3);
+        }
         break;
       }
       case 'impact':
@@ -760,6 +792,11 @@ export class CombatView {
           this.shake(e.x, e.y, e.z, 0.3);
         }
         if (e.wall) break; // the building view chips the wall
+        if (e.soft) {
+          // Dust off the ground and kit where a soldier was hit.
+          for (let k = 0; k < 3; k++) fx.smoke(e.x, e.y - 0.5, e.z, (r() - 0.5) * 2.4, 0.6 + r() * 1.6, (r() - 0.5) * 2.4, 0.8 + r() * 0.6, 0.35, 1.7, 0.47, 0.41, 0.33, 0.5, 0.9, -2);
+          break;
+        }
         if (e.water) {
           for (let k = 0; k < 3; k++) fx.smoke(e.x, e.y + 0.2, e.z, (r() - 0.5) * 2, 5 + r() * 6, (r() - 0.5) * 2, 0.9 + r() * 0.5, 0.4, 2.2, 0.9, 0.93, 0.96, 0.6, 0.6, -6);
         } else if (e.hit) {

@@ -13,7 +13,7 @@
 | 7 | Multiplayer (Cloudflare relay) and a bug and security sweep | **Done** |
 | 8 | Graphics, damage, sound, interface and performance overhaul | **Done** |
 | 9 | Matches for up to 32 players | **Done** |
-| 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Step 1 of 6 done: squads stand and walk |
+| 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Steps 1 and 2 of 6 done: squads walk, shoot and get shot |
 
 ## Milestone 1
 
