@@ -214,6 +214,8 @@ export class Jet extends RigidBody {
     cl = clamp(cl, -w.clMax, w.clMax) * (1 - 0.55 * stall);
     // Past 90° (flying backwards) there is no useful lift.
     if (aDeg > 80) cl *= Math.max(0, 1 - (aDeg - 80) / 10);
+    // A wreck has lost most of its wing: it falls, and the air tears at it.
+    if (this.destroyed) cl *= 0.15;
     const lift = qd * w.area * cl;
     const wave = 0.028 * smoothstep(0.82, 1.05, this.mach) - 0.01 * smoothstep(1.2, 1.8, this.mach);
     // Form drag of the airframe at high alpha: small while the wing still flies, large once it stalls,
@@ -221,7 +223,7 @@ export class Jet extends RigidBody {
     const bluff = 0.9 * Math.sin(Math.min(Math.PI / 2, Math.abs(a))) ** 2 * (0.2 + 0.8 * stall);
     // Per-aircraft form drag with angle of attack (the F-22's big airframe and vectoring nozzles).
     const aoaDrag = (w.cdAlpha ?? 0) * Math.sin(Math.min(Math.PI / 2, Math.abs(a))) ** 2;
-    const cd = w.cd0 + w.k * cl * cl + wave + w.gearDrag * this.gearPos + w.brakeDrag * this.airbrakeOut + bluff + aoaDrag;
+    const cd = w.cd0 + w.k * cl * cl + wave + w.gearDrag * this.gearPos + w.brakeDrag * this.airbrakeOut + bluff + aoaDrag + (this.destroyed ? 0.12 : 0);
     this.cd = cd;
     const drag = qd * w.area * cd;
     if (V > 1) {
@@ -248,7 +250,7 @@ export class Jet extends RigidBody {
     this.F.addScaled(this.fwd, T);
 
     // Flight control system: rate commands, held inside the g and alpha limits.
-    const auth = h.vectoring ? clamp(0.55 + V / (h.controlSpeed * 2), 0.55, 1) : clamp((V - 15) / h.controlSpeed, 0.04, 1);
+    const auth = this.destroyed ? 0.01 : h.vectoring ? clamp(0.55 + V / (h.controlSpeed * 2), 0.55, 1) : clamp((V - 15) / h.controlSpeed, 0.04, 1);
     const air = !this.tel.onGround || V > GROUND_CONTROL_SPEED;
     // Pitch control comes in smoothly on the runway: none at a standstill, full at GROUND_CONTROL_SPEED.
     const pitchGate = this.tel.onGround ? smoothstep(0, GROUND_CONTROL_SPEED, V) : 1;
@@ -296,14 +298,14 @@ export class Jet extends RigidBody {
     // The tail and body align the nose with the flight path in pitch; with no control power left (very slow)
     // the nose drops toward the airflow.
     {
-      const alignFadeP = 1 - smoothstep(0, w.alphaStall * ALIGN_FADE_END, aDeg);
+      const alignFadeP = this.destroyed ? 0.05 : 1 - smoothstep(0, w.alphaStall * ALIGN_FADE_END, aDeg);
       this.M.x += pitchGate * (-a * qd * w.area * w.span * ALIGN_PITCH * alignFadeP - a * qd * w.area * 1.2 * (1 - authP));
     }
     if (air) {
       this.M.z += this.Izz * kr * (pc - om.z);
       this.M.y += this.Iyy * ky * (yc - om.y);
       // Alignment with the flight path, weaker as angle of attack grows (zero past 60% of the stall angle).
-      const alignFade = 1 - smoothstep(0, w.alphaStall * ALIGN_FADE_END, aDeg);
+      const alignFade = this.destroyed ? 0.05 : 1 - smoothstep(0, w.alphaStall * ALIGN_FADE_END, aDeg);
       // Weathervane: the fin turns the nose into the airflow.
       this.M.y += -this.beta * qd * w.area * w.span * 0.09 * alignFade;
     }
@@ -326,6 +328,15 @@ export class Jet extends RigidBody {
     this.fuel = Math.max(0, this.fuel - t.fuelFlow * dt);
     if (this.fuel <= 0 && running) this.engine = 'off';
     t.warnings = 0;
+  }
+
+  /** Shot down: it rolls over and drops a wing. */
+  protected override tumble(): void {
+    if (this.tel.onGround) return;
+    const k = Math.sin(this.time * 91.7) > 0 ? 1 : -1;
+    this.omega.x -= 0.35;
+    this.omega.y += k * 0.5;
+    this.omega.z += k * 1.8;
   }
 
   /** Any wheel on (or within a hand's breadth of) the ground at this moment. */

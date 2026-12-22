@@ -264,7 +264,8 @@ export class CombatHud {
         }
         const k = Math.min((W / 2 - pad) / Math.max(1e-3, Math.abs(dx)), (H / 2 - pad) / Math.max(1e-3, Math.abs(dy)));
         x = W / 2 + dx * k;
-        y = H / 2 + dy * k;
+        // Clear of the instruments and the hint line along the bottom.
+        y = Math.min(H - 64, H / 2 + dy * k);
       }
       this.supplyMark.style.display = '';
       this.supplyMark.style.transform = `translate(${x}px, ${y}px)`;
@@ -327,7 +328,8 @@ export class CombatHud {
         }
         const k = Math.min((W / 2 - pad) / Math.max(1e-3, Math.abs(dx)), (H / 2 - pad) / Math.max(1e-3, Math.abs(dy)));
         x = W / 2 + dx * k;
-        y = H / 2 + dy * k;
+        // Clear of the instruments and the hint line along the bottom.
+        y = Math.min(H - 64, H / 2 + dy * k);
       }
       m.root.style.display = '';
       m.root.style.transform = `translate(${x}px, ${y}px)`;
@@ -367,7 +369,8 @@ export class CombatHud {
         }
         const k = Math.min((W / 2 - pad) / Math.max(1e-3, Math.abs(dx)), (H / 2 - pad) / Math.max(1e-3, Math.abs(dy)));
         x = W / 2 + dx * k;
-        y = H / 2 + dy * k;
+        // Clear of the instruments and the hint line along the bottom.
+        y = Math.min(H - 64, H / 2 + dy * k);
         mk.arrow.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
       }
       mk.root.style.display = '';
@@ -404,7 +407,8 @@ export class CombatHud {
         }
         const k = Math.min((W / 2 - pad) / Math.max(1e-3, Math.abs(dx)), (H / 2 - pad) / Math.max(1e-3, Math.abs(dy)));
         x = W / 2 + dx * k;
-        y = H / 2 + dy * k;
+        // Clear of the instruments and the hint line along the bottom.
+        y = Math.min(H - 64, H / 2 + dy * k);
         this.pipperArrow.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
       }
       px = x;

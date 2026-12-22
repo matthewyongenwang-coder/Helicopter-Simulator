@@ -106,7 +106,7 @@ export class Water {
           }
           // Water body colour: darker looking straight down, lighter on wave faces toward the sun.
           float facing = max(dot(N, uSunDir), 0.0);
-          vec3 body = (uDeep + uScatter * 0.25 * facing) * (0.08 + 0.92 * uDaylight);
+          vec3 body = (uDeep + uScatter * 0.25 * facing) * (0.2 + 0.8 * uDaylight);
           vec3 col = mix(body, refl, F);
           // Sun glint.
           // Sun glint: a hot core that blooms, over a broader sheen on the wave faces.

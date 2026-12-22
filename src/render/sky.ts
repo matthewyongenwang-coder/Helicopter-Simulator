@@ -39,11 +39,14 @@ const DAY_ZENITH = new THREE.Color(0.14, 0.32, 0.72);
 const DAY_HORIZON = new THREE.Color(0.6, 0.74, 0.9);
 const DUSK_ZENITH = new THREE.Color(0.13, 0.16, 0.36);
 const DUSK_HORIZON = new THREE.Color(0.95, 0.5, 0.26);
-const NIGHT_ZENITH = new THREE.Color(0.004, 0.007, 0.02);
-const NIGHT_HORIZON = new THREE.Color(0.018, 0.028, 0.055);
+const NIGHT_ZENITH = new THREE.Color(0.011, 0.019, 0.05);
+const NIGHT_HORIZON = new THREE.Color(0.05, 0.072, 0.13);
 const SUN_DAY = new THREE.Color(1.0, 0.96, 0.88);
 const SUN_DUSK = new THREE.Color(1.0, 0.5, 0.22);
-const MOON = new THREE.Color(0.45, 0.55, 0.8);
+const _white = new THREE.Color();
+const MOON = new THREE.Color(0.58, 0.7, 1.0);
+/** What the whole night sky sheds on the ground: bright enough to fly by, blue enough to be night. */
+const NIGHT_SKYLIGHT = new THREE.Color(0.17, 0.24, 0.42);
 const OVERCAST = new THREE.Color(0.5, 0.53, 0.57);
 
 const ss = (a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b);
@@ -164,11 +167,14 @@ export class Sky {
       u.uSunDir.value.normalize();
       u.uSunColor.value.copy(MOON).multiplyScalar(0.35);
       this.sun.color.copy(MOON);
-      this.sun.intensity = 0.22 * night * (1 - 0.7 * this.overcast);
+      this.sun.intensity = 1.7 * night * (1 - 0.6 * this.overcast);
     }
-    this.hemi.color.copy(zen).lerp(hor, 0.5).multiplyScalar(1.0);
-    this.hemi.groundColor.setRGB(0.32, 0.3, 0.26).multiplyScalar(0.25 + 0.75 * this.daylight);
-    this.hemi.intensity = 0.35 + 1.5 * this.daylight + 0.5 * this.overcast * this.daylight;
+    this.hemi.color.copy(zen).lerp(hor, 0.5).lerp(NIGHT_SKYLIGHT, night);
+    // By day the ground and clouds send back white light too: shade is cool, not blue.
+    const pale = Math.max(this.hemi.color.r, this.hemi.color.g, this.hemi.color.b);
+    this.hemi.color.lerp(_white.setScalar(pale * 0.92), 0.55 * this.daylight);
+    this.hemi.groundColor.setRGB(0.36, 0.34, 0.28).multiplyScalar(0.3 + 0.7 * this.daylight);
+    this.hemi.intensity = 2.3 - 0.25 * this.daylight + 0.5 * this.overcast * this.daylight;
     this.fog.color.copy(hor);
     this.fog.density = (2.0 / this.engine.quality.viewDistance) * this.haze;
     // Mist pools low after a cold night and burns off by mid-morning; a little lingers at dusk.

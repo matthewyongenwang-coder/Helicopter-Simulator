@@ -106,9 +106,9 @@ export class ThermalSensor {
   }
 
   /** Draw the scene through the sensor. `daylight` 0–1 sets where the auto-gain settles. */
-  render(scene: THREE.Scene, camera: THREE.Camera, dt: number, daylight: number, exposure: number): void {
+  render(scene: THREE.Scene, camera: THREE.Camera, dt: number, daylight: number, exposure: number, scale = 1): void {
     const r = this.renderer;
-    r.getDrawingBufferSize(this.size);
+    r.getDrawingBufferSize(this.size).multiplyScalar(scale).floor();
     if (this.target.width !== this.size.x || this.target.height !== this.size.y) this.target.setSize(this.size.x, this.size.y);
     const u = this.material.uniforms;
     u.uMode.value = this.mode === 'tv' ? 0 : this.mode === 'bhot' ? 2 : 1;

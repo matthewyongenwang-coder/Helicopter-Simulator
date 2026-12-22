@@ -206,6 +206,18 @@ export const PROPS = {
   loneBoatChance: 0.05,
 } as const;
 
+/** Grass, bushes and stones round a camera near the ground. Only for show: nothing collides with them. */
+export const COVER = {
+  /** Cell side and the step of the scatter grid, m. */
+  cell: 32,
+  spacing: 1.45,
+  /** Drawn within this range, and only below this height over the ground, m. */
+  radius: 105,
+  maxHeight: 70,
+  /** No grass grows above this, m. */
+  grassTop: 420,
+} as const;
+
 /** Biome ids. Kept small and stable: they are written into chunk data. */
 export const enum Biome {
   Ocean = 0,

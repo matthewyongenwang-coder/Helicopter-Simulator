@@ -7,7 +7,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './launch.mjs';
 import { createServer } from 'vite';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -28,7 +28,7 @@ await server.listen();
 const seed = 'sync-' + Math.random().toString(36).slice(2, 8);
 const base = `${server.resolvedUrls.local[0]}?seed=${seed}&quality=low&online=1&autostart=1`;
 
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const browser = await launch();
 let failed = false;
 const check = (ok, label, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? '  ' + detail : ''}`);
@@ -127,6 +127,10 @@ try {
   check(firing > 0, 'with muzzle flashes at Alpha’s gun', `${firing}`);
 
   // Alpha fires a missile locked on Bravo: Bravo sees it, marked incoming.
+  // (Only the other side can be locked: put Bravo on it.)
+  await a.page.evaluate(() => window.__net().setTeam(0));
+  await b.page.evaluate(() => window.__net().setTeam(1));
+  await a.page.waitForFunction(() => window.__game.combat.pilots.length > 0, null, { timeout: 5000 }).catch(() => {});
   await a.page.evaluate(() => {
     const g = window.__game, c = g.combat;
     c.lock.pilot = c.pilots[0];
