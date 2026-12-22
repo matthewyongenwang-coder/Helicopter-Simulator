@@ -266,7 +266,12 @@ export function buildHeliModel(d: AircraftData): HeliModel {
       const cap = add(new THREE.CylinderGeometry(r * 0.18, r * 0.24, r * 0.66, 10), dark, exterior, p[0], p[1] + r, p[2]);
       cap.rotation.z = Math.PI / 2;
       // Strut up into the nearest part of the airframe.
-      const topY = Math.max(bellyY + 0.3, p[1] + r + 0.3);
+      let topY = Math.max(bellyY + 0.3, p[1] + r + 0.3);
+      if (p[2] > bz0 && p[2] < bz1) {
+        // Under the tail boom, which rides higher than the belly: reach its underside.
+        const f = (p[2] - bz0) / (bz1 - bz0);
+        topY = Math.max(topY, by0 + (by1 - by0) * f - (br0 + (br1 - br0) * f) + 0.05);
+      }
       const inX = p[0] * 0.7;
       const len = Math.hypot(topY - (p[1] + r), p[0] - inX);
       const strut = add(new THREE.CylinderGeometry(0.07, 0.07, len * 0.55, 8), dark, exterior, (p[0] * 0.25 + inX * 0.75), topY - len * 0.27, p[2]);
