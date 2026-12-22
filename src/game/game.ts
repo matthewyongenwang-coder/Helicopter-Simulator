@@ -1109,8 +1109,8 @@ export class Game {
       this.injected.length = 0;
     }
     if (this.wreck) for (const e of this.combatEvents) if (e.type === 'explosion' && !e.show) this.wreck.blast(e.x, e.y, e.z, e.size);
-    // Paused, only other pilots' blasts still change the ground and buildings, so this client
-    // keeps the same world as everyone else.
+    // Paused, only other pilots' blasts still change the ground, so this client keeps the same
+    // world as everyone else.
     this.dig(this.paused ? this.combatEvents.filter((e) => 'remote' in e && e.remote) : this.combatEvents);
     const bev = this.buildings.takeEvents();
     for (const e of bev) if (e.type === 'collapsed' && !e.remote) this.collapsedHere.push(e.b.id);
@@ -1161,7 +1161,8 @@ export class Game {
         if (cal >= 10 || Math.random() < 0.5) this.combatView.groundHit(e.x, e.y, e.z, this.earthAt(e.x, e.z));
       } else if (e.type === 'explosion') {
         if (e.show) continue;
-        this.buildings.blast(e.x, e.y, e.z, 1100 * e.size, 5 + 4.5 * e.size);
+        // What another player's blast did to buildings comes from their game (Multiplayer), exact.
+        if (!e.remote) this.buildings.blast(e.x, e.y, e.z, 1100 * e.size, 5 + 4.5 * e.size);
         this.trees.blast(e.x, e.y, e.z, 500 * e.size, 4 + 5 * e.size);
         const g = this.combat.surface(e.x, e.z, 0);
         if (g <= 0.05 || e.y - g > 1.5 + 2.5 * e.size) continue;

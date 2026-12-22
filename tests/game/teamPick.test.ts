@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { BuildingDamage } from '../../src/game/buildings';
+import { ColliderSet } from '../../src/game/colliders';
 import type { Game } from '../../src/game/game';
 import { Multiplayer } from '../../src/game/multiplayer';
 import type { NetClient } from '../../src/net/netClient';
 
 /** Just enough of a game and a relay link for team picking. */
 function setup(mode: 'fly' | 'menu', flownInMatch = false, known = true) {
-  const game = { combat: { recordShots: false }, weather: { revision: 0 }, team: 0, mode, flownInMatch };
+  const game = { combat: { recordShots: false }, weather: { revision: 0 }, team: 0, mode, flownInMatch, buildings: new BuildingDamage(new ColliderSet()) };
   const client = { status: 'connecting', id: 5, heardFrom: () => -Infinity };
   const mp = new Multiplayer(game as unknown as Game, client as unknown as NetClient);
   // Two East players and none West: auto-balance would pick West… and three West: East.

@@ -257,8 +257,8 @@ Multiplayer is played as matches on the battlefield. On the title screen choose
 who uses it lands in the same match. **Copy invite link** in the menu gives a link that
 opens the match directly. In the menu's Match page you can see both teams and switch sides.
 You see the other players' vehicles, callsigns and minimap arrows, their gunfire, missiles,
-flares and explosions, and a building one player brings down falls for everyone (a player
-who joins later finds it in ruins too). Up to 32 players share a match.
+flares and explosions, and what they do to buildings: holes, lost top floors and collapses are the same for everyone
+(a player who joins later finds them that way too). Up to 32 players share a match.
 
 Pilots can fight each other. Guns hit other aircraft, and the missile seeker locks on to a
 pilot inside its cone before any compound (the box frames them and turns red). A pilot with

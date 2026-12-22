@@ -190,8 +190,8 @@ export class BuildingView {
   update(dt: number, events: BuildingEvent[]): void {
     for (const e of events) {
       if (e.type === 'damaged') this.damaged(e);
-      else if (e.type === 'sheared') this.sheared(e.b, e.from);
-      else this.collapsed(e.b);
+      else if (e.type === 'sheared') this.sheared(e.b, e.from, e.quiet);
+      else this.collapsed(e.b, e.quiet);
     }
     this.updateFalling(dt);
     this.breaches.update();
@@ -219,6 +219,7 @@ export class BuildingView {
     if (big) {
       this.push(this.sootList, MAX_SOOT, { x: x + e.nx * 0.01, y: y + e.ny * 0.01, z: z + e.nz * 0.01, q: this.orient(e.nx, e.ny, e.nz), s: size * 2.6, id: e.b.id });
       this.dirty.soot = true;
+      if (e.quiet) return;
       // Chunks of wall and a cloud of concrete dust blown outward.
       for (let i = 0; i < 30; i++) {
         const sp = 3 + 12 * r();
@@ -226,7 +227,7 @@ export class BuildingView {
         fx.smoke(e.x, e.y, e.z, e.nx * sp + (r() - 0.5) * 5, e.ny * sp + r() * 3, e.nz * sp + (r() - 0.5) * 5, 2.5 + 3 * r(), 0.8, 4 + 4 * r(), c, c * 0.97, c * 0.92, 0.6, 0.9, 0.4);
       }
       this.combatView.wallDebris(e.x, e.y, e.z, e.nx, e.nz, Math.min(2.2, size * 0.5));
-    } else {
+    } else if (!e.quiet) {
       const c = 0.55 + 0.15 * r();
       for (let k = 0; k < 2; k++) fx.sparks.add(e.x, e.y, e.z, e.nx * 14 + (r() - 0.5) * 16, e.ny * 14 + r() * 9, e.nz * 14 + (r() - 0.5) * 16, 0.1 + 0.25 * r(), 0.018, 0.02, 2.4, 1.6, 0.7);
       fx.smoke(e.x, e.y, e.z, e.nx * 2, e.ny * 2 + 0.5, e.nz * 2, 1.2 + 0.9 * r(), 0.2, 2, c, c * 0.97, c * 0.93, 0.55, 1.2, 0.2);
@@ -237,7 +238,7 @@ export class BuildingView {
   /** A breach in the wall: the hole itself, wall hanging off its edge, and what fell out of it below. */
   private breach(e: Extract<BuildingEvent, { type: 'damaged' }>, x: number, y: number, z: number, size: number): void {
     const r = this.rnd, b = e.b;
-    const burns = r() < 0.6;
+    const burns = !e.quiet && r() < 0.6;
     const seconds = 40 + 70 * r();
     // Where on the wall it is: along it (the quad's own x), and the wall's half length.
     const lx = (x - b.x) * b.cos + (z - b.z) * b.sin, lz = -(x - b.x) * b.sin + (z - b.z) * b.cos;
@@ -278,7 +279,7 @@ export class BuildingView {
   }
 
   /** The top floors come off: broken wall and columns stand round the edge of what is left. */
-  private sheared(b: Building, from: number): void {
+  private sheared(b: Building, from: number, quiet = false): void {
     const r = this.rnd, cut = b.cut!, y = b.base + cut;
     this.props.cutBuilding(b.cell, b.lx, b.lz, cut);
     this.breaches.remove(b.id, cut - 1);
@@ -321,7 +322,7 @@ export class BuildingView {
     }
     this.writeSolid(this.heaps, this.heapList);
     this.writeSolid(this.slabs, this.slabList);
-    this.combatView.topple(b.x, b.base, b.z, b.hx, b.hz, cut, from);
+    if (!quiet) this.combatView.topple(b.x, b.base, b.z, b.hx, b.hz, cut, from);
   }
 
   /** Buildings on their way down: they sink into their own dust, leaning a little further all the while. */
@@ -340,7 +341,7 @@ export class BuildingView {
     });
   }
 
-  private collapsed(b: Building): void {
+  private collapsed(b: Building, quiet = false): void {
     // Its holes go with it.
     this.breaches.remove(b.id);
     this.holeList = this.holeList.filter((d) => d.id !== b.id);
@@ -351,6 +352,12 @@ export class BuildingView {
     this.heapList = this.heapList.filter((s) => s.id !== b.id);
     this.writeSolid(this.heaps, this.heapList);
     this.writeSolid(this.slabs, this.slabList);
+    if (quiet) {
+      // It fell before this player was there: the heap is simply there.
+      this.props.hideBuilding(b.cell, b.lx, b.lz);
+      this.rubble(b);
+      return;
+    }
     const a = this.rnd() * Math.PI * 2;
     this.falling.push({ b, t: 0, ax: Math.cos(a), az: Math.sin(a) });
     this.combatView.collapse(b.x, b.base, b.z, b.hx, b.hz, b.cut ?? b.height);
