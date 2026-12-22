@@ -134,7 +134,9 @@ export class B52Cockpit {
   private gearA = -0.45;
 
   constructor(s: B52CockpitSpec) {
-    const kit = (this.kit = new InteriorKit(s.engines, { panel: 0x3b4043, trim: 0x2f3437, wall: 0x50564e, frame: 0x2a2d30, floor: 0x24272a, seat: 0x3c4236, cushion: 0x2d3229, strap: 0x6c674b }, 0.1));
+    const kit = (this.kit = new InteriorKit(s.engines, { panel: 0x3b4043, trim: 0x2f3437, wall: 0x50564e, frame: 0x2a2d30, floor: 0x24272a, seat: 0x3c4236, cushion: 0x2d3229, strap: 0x6c674b }, 0.1, {
+      floor: s.eye.y - 1.15, sill: 1.0, panel: V(0, 0.8, -19.5), half: 1.1, eye: s.eye.clone(),
+    }));
     this.group = kit.group;
     const M = kit.M, put = kit.put.bind(kit), strut = kit.strut.bind(kit);
     const ey = s.eye.y, ez = s.eye.z;

@@ -29,6 +29,21 @@ describe('buildings', () => {
     expect(c.topAt(100, 100, 1000)).toBeLessThan(8);
   });
 
+  it('loses its top floors before it falls, and what is left still stands', () => {
+    const { c, b } = setup();
+    let sheared = 0;
+    for (let i = 0; i < 60 && !sheared; i++) {
+      b.blast(100, 10, 88, 260, 12);
+      const ev = b.takeEvents();
+      expect(ev.some((e) => e.type === 'collapsed')).toBe(false);
+      sheared = ev.filter((e) => e.type === 'sheared').length;
+    }
+    expect(sheared).toBe(1);
+    const top = c.topAt(100, 100, 1000);
+    expect(top).toBeLessThan(25);
+    expect(top).toBeGreaterThan(12);
+  });
+
   it('falls at once when another player brings it down, untouched here and already loaded', () => {
     const { c, b } = setup();
     b.collapse(buildingId('0,0', 100, 100));

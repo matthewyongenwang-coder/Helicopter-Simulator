@@ -19,6 +19,15 @@ export function terrainVertexCount(cells: number): number {
   return n * n + 4 * n;
 }
 
+/** Ground by depth, m: r, g, b (sRGB). */
+const STRATA = [
+  [0, 0.4, 0.33, 0.24],
+  [0.7, 0.33, 0.25, 0.17],
+  [2, 0.52, 0.39, 0.25],
+  [4.5, 0.44, 0.42, 0.38],
+  [9, 0.62, 0.6, 0.56],
+];
+
 /**
  * Index buffer for a node mesh. The same for every node with the same
  * resolution, so the renderer builds it once.
@@ -113,7 +122,16 @@ export function buildTerrainMesh(world: World, x0: number, z0: number, size: num
         if (earth > 0 || sc > 0) {
           blendCover(surf);
           const e = Math.min(1, earth);
-          surf.r += (0.4 - surf.r) * e; surf.g += (0.35 - surf.g) * e; surf.b += (0.28 - surf.b) * e;
+          // What the hole has cut through: dark topsoil, ochre subsoil, grey clay, then pale broken stone.
+          const wx = x0 + i * step, wz = z0 + j * step;
+          const at = Math.max(0, -dy) + 0.35 * Math.sin(wx * 0.9 + Math.sin(wz * 0.7) * 2) * Math.min(1, -dy);
+          let k = 0;
+          while (k < STRATA.length - 2 && at > STRATA[k + 1][0]) k++;
+          const A = STRATA[k], B = STRATA[k + 1];
+          const t = Math.max(0, Math.min(1, (at - A[0]) / (B[0] - A[0]))) ** 2;
+          surf.r += (A[1] + (B[1] - A[1]) * t - surf.r) * e;
+          surf.g += (A[2] + (B[2] - A[2]) * t - surf.g) * e;
+          surf.b += (A[3] + (B[3] - A[3]) * t - surf.b) * e;
           const k2 = 1 - 0.5 * sc * sc;
           surf.r *= k2; surf.g *= k2; surf.b *= k2;
         }

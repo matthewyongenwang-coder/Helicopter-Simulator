@@ -9,6 +9,11 @@ export interface GraphicsPreset {
   viewDistance: number;
   /** Cap on device pixel ratio. */
   pixelRatio: number;
+  /**
+   * Size of the 3-D picture as a fraction of the canvas: where it starts, and how far it may
+   * move to hold the frame rate (it is sharpened up to the canvas; needs postfx).
+   */
+  renderScale: { start: number; min: number; max: number };
   antialias: boolean;
   shadows: boolean;
   shadowMapSize: number;
@@ -39,6 +44,7 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     splitFactor: 1.5,
     viewDistance: 12000,
     pixelRatio: 1,
+    renderScale: { start: 1, min: 1, max: 1 },
     antialias: false,
     shadows: false,
     shadowMapSize: 1024,
@@ -60,6 +66,7 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     splitFactor: 1.75,
     viewDistance: 18000,
     pixelRatio: 1.5,
+    renderScale: { start: 0.8, min: 0.55, max: 1 },
     antialias: true,
     shadows: true,
     shadowMapSize: 2048,
@@ -81,6 +88,7 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     splitFactor: 2.0,
     viewDistance: 24000,
     pixelRatio: 2,
+    renderScale: { start: 0.75, min: 0.5, max: 1 },
     antialias: true,
     shadows: true,
     shadowMapSize: 4096,

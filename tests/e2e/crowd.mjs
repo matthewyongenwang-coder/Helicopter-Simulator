@@ -2,12 +2,12 @@
 // spread from 80 m to 7 km, through a local relay. Measures what they cost to draw (draw calls,
 // time a frame, the worst hitch as they appear) and checks they are where they should be.
 //
-//   RELAY=ws://localhost:8787 PW_CHANNEL=chrome node tests/e2e/crowd.mjs [low|medium|high]
+//   RELAY=ws://localhost:8787 node tests/e2e/crowd.mjs [low|medium|high]
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
 import { createServer } from 'vite';
+import { launch } from './launch.mjs';
 import { encodePoseBytes, PROTOCOL, ROOM_LIMIT, VEHICLE_CODES } from '../../src/net/protocol.ts';
 
 const here = dirname(fileURLToPath(import.meta.url)), root = join(here, '..', '..'), out = join(here, 'out');
@@ -21,7 +21,7 @@ process.env.VITE_RELAY_URL = relay;
 const server = await createServer({ root, logLevel: 'error', server: { port: 5231, strictPort: false, hmr: false, watch: null } });
 await server.listen();
 const seed = 'CROWD' + Math.random().toString(36).slice(2, 7).toUpperCase();
-const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const browser = await launch();
 let failed = false;
 const check = (ok, label, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? '  ' + detail : ''}`);
@@ -86,7 +86,7 @@ try {
     const t = (performance.now() - t0) / 1000;
     for (const b of bots) {
       const w = 0.4, x = b.x + Math.sin(t * w + b.i) * 10, vx = Math.cos(t * w + b.i) * 10 * w;
-      b.ws.send(encodePoseBytes({ t: 'p', a: b.a, s: [x, b.y, b.z, 0, 0.5, 0, 0.866, vx, 0, 0], r: 1, f: 2 | 8 | 16 }));
+      b.ws.send(encodePoseBytes({ t: 'p', a: b.a, s: [x, b.y, b.z, 0, 0.5, 0, 0.866, vx, 0, 0], r: b.down ? 0 : 1, f: b.down ? 4 : 2 | 8 | 16 }));
     }
   }, 1000 / 12);
   const arriving = await measure(page, 6000);
@@ -110,6 +110,18 @@ try {
   check(full.netMs < 1.5, 'and under 1.5 ms of script a frame', `${full.netMs} ms`);
   check(arriving.netWorstMs < 40, 'no hitch over 40 ms as they all arrive', `${arriving.netWorstMs} ms`);
   check(full.frameMs - hidden.frameMs < 3, 'drawing them adds under 3 ms a frame', `${(full.frameMs - hidden.frameMs).toFixed(1)} ms`);
+  // The six nearest are shot down at once: they break into pieces, and are whole again when they respawn.
+  for (const b of bots.slice(0, 6)) b.down = true;
+  const falling = await measure(page, 3000);
+  console.log('falling ', JSON.stringify(falling));
+  const broken = () => page.evaluate(() => [...window.__net().peers.values()].filter((p) => p.view?.wreck?.loose.length > 0).length);
+  await page.screenshot({ path: join(out, `crowd-wrecks-${quality}.png`) });
+  const pieces = await broken();
+  check(pieces === 6, 'those shot down break into pieces', `${pieces} of 6`);
+  check(falling.netWorstMs < 80, 'no hitch over 80 ms as they do', `${falling.netWorstMs} ms`);
+  for (const b of bots) b.down = false;
+  await page.waitForTimeout(1500);
+  check((await page.evaluate(() => [...window.__net().peers.values()].filter((p) => p.view?.wreck).length)) === 0, 'and the pieces go when they respawn');
   check(errors.length === 0, 'no console errors', errors.slice(0, 3).join(' | '));
 } catch (err) {
   check(false, 'test ran', String(err?.stack ?? err));

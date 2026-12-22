@@ -149,7 +149,7 @@ export class Multiplayer {
   private awayTo = 0;
   private wasDown = false;
   private readonly tmp = new Array<number>(10).fill(0);
-  private readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
+  private readonly pose: RemotePose = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
   /** Seconds since welcome, until a team is picked. */
   private teamClock = -1;
   /** A team has been picked for this player (automatically, or from the menu). */
@@ -921,7 +921,7 @@ export class Multiplayer {
       }
       g.effects.trail(peer.trail, s[0], s[1] + 0.6, s[2], s[7], s[8], s[9], peer.health, peer.destroyed, dt);
       peer.swapTimer -= dt;
-      if (!peer.view) peer.view = new RemoteAircraft(this.fleet, sample.a);
+      if (!peer.view) peer.view = new RemoteAircraft(this.fleet, g.effects, g.env, sample.a);
       else if (sample.a !== peer.view.aircraftId && peer.swapTimer <= 0) {
         // At most one swap a second per pilot.
         peer.swapTimer = 1;
@@ -929,6 +929,7 @@ export class Multiplayer {
       }
       peer.view.visible = true;
       pose.x = s[0]; pose.y = s[1]; pose.z = s[2];
+      pose.vx = s[7]; pose.vy = s[8]; pose.vz = s[9];
       pose.qx = qx; pose.qy = qy; pose.qz = qz; pose.qw = qw;
       pose.rotorN = peer.rotorN;
       if (kind === 'ground') [pose.turretYaw, pose.gunPitch] = unpackTurret(sample.r);

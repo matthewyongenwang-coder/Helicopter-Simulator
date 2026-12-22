@@ -87,18 +87,37 @@ One seed drives everything. All generation is a deterministic function of positi
 
 ## Rendering, UI, audio
 
-- Terrain quadtree with skirts, vertex-coloured biomes, distance fog matched to the sky.
+- Terrain quadtree with skirts, distance fog matched to the sky. Vertices carry a cover code;
+  the shader turns it into turf, soil, rock and snow per pixel. Far ground skips the finest
+  layers. Only squares that hold a crater patch use the shader variant that can `discard`.
+- Dug ground is drawn as finer 32 m patches (`deformTiles.ts`). `CraterField.blast` starts
+  from the floor of the hole already there, so repeated hits dig deeper and wider.
+- Trees (`foliage*.ts`, `treeLod.ts`) have three levels of detail with a dithered change
+  between them; grass and shrubs (`groundCover.ts`) follow the camera.
+- Building damage: `game/buildings.ts` decides (holes, `sheared` top floors, `collapsed`),
+  `buildingView.ts` and `wallHoles.ts` draw it. Only collapses are shared online.
+- Wrecks (`wreck.ts`): the model is cut into parts at the moment it is destroyed. Each part has
+  a strength in m/s; an impact above it tears the part off to run its own simple physics.
+- `dynamicResolution.ts` lowers the internal resolution when frames run long.
+- **Never change how many lights are visible during play.** Three.js builds the light count into
+  every shader, so one light hidden or shown rebuilds them all and freezes the game for seconds.
+  Set `intensity` to 0 instead. `npm run e2e` checks this across a break-up.
 - Instanced props in cell layers with their own view radii and distance fade.
 - Water plane with analytic waves, fresnel sky reflection and sun glint.
 - Procedural aircraft built from primitives per spec.
-- HUD and menus as a DOM/canvas overlay; minimap samples the world functions directly.
-- Audio graph per aircraft: blade-pass thump, turbine whine, wind, warnings.
+- HUD and menus as a DOM/canvas overlay; minimap samples the world functions directly. The
+  flight instruments (`ui/flightDisplay.ts`) are drawn without boxes, as head-up symbology.
+- Audio graph per aircraft: blade-pass thump, turbine whine, wind, warnings. One-shot sounds
+  (`audio/synth.ts`) are baked once in `audio/synthWorker.ts` and played from buffers.
 
 ## Verification
 
 - `npm test`: Vitest physics and world tests (headless, scripted inputs).
 - `npm run e2e`: Playwright loads the built game, checks console errors and frame
   rate, drives a flight, and saves screenshots.
+- `tests/e2e/bench.mjs`: GPU frame cost of fixed scenes, for before and after comparisons.
+- The browser tests start through `tests/e2e/launch.mjs`, which falls back to an installed
+  Chrome when Playwright's own browser is missing.
 
 ## Soldiers (`src/game/squads.ts`)
 
@@ -132,6 +151,8 @@ One seed drives everything. All generation is a deterministic function of positi
   ahead of need, with its parts merged where nothing between them moves; players share the
   geometry. Only the largest on screen (8, 12 or 20 by quality) are full models. The rest are
   one draw call of coarse meshes, one of rotor discs and one of lights.
+  One shot down is cut into a `Wreck` from the type's untouched model if it is at least 8 px
+  long on screen, one a frame; further off it only turns black.
 - A start is picked clear of everyone else (`Match.clearStart`): another slot, or a step higher.
   There are only three helipads to a base.
 - Wrecks travel as events (`part`, `cmp`). The relay keeps the set in Durable Object storage

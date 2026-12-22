@@ -9,6 +9,8 @@ export type V3 = [number, number, number];
 
 export interface GunSpec {
   name: string;
+  /** Bore, mm: what it sounds like. */
+  caliber: number;
   /** Rounds per second. */
   rate: number;
   ammo: number;
@@ -228,7 +230,7 @@ const hellfire = (rails: V3[]): MissileSpec => ({
 export const LOADOUTS: Record<string, Loadout> = {
   scout: {
     gun: {
-      name: '12.7 mm pods', rate: 15, ammo: 900, speed: 900, damage: 7, splash: 0, spread: 0.0035,
+      name: '12.7 mm pods', caliber: 12.7, rate: 15, ammo: 900, speed: 900, damage: 7, splash: 0, spread: 0.0035,
       muzzles: [[-1.05, -0.62, -1.3], [1.05, -0.62, -1.3]], yawLimit: 180, pitchMin: -90, pitchMax: 90, tracerEvery: 3,
     },
     missile: hellfire([[-1.42, -0.62, -0.45], [1.42, -0.62, -0.45]]),
@@ -239,7 +241,7 @@ export const LOADOUTS: Record<string, Loadout> = {
   utility: { flares: 30, salvo: 4, dispensers: [[-1.2, -0.6, 1.8], [1.2, -0.6, 1.8]] },
   medium: {
     gun: {
-      name: '20 mm turret', rate: 12, ammo: 750, speed: 1000, damage: 10, splash: 2, spread: 0.0035,
+      name: '20 mm turret', caliber: 20, rate: 12, ammo: 750, speed: 1000, damage: 10, splash: 2, spread: 0.0035,
       muzzles: [[0, -1.24, -5.75]], yawLimit: 180, pitchMin: -90, pitchMax: 90, tracerEvery: 3,
     },
     missile: hellfire([[-2.05, -0.78, -0.55], [2.05, -0.78, -0.55], [-2.42, -0.78, -0.55], [2.42, -0.78, -0.55]]),
@@ -250,7 +252,7 @@ export const LOADOUTS: Record<string, Loadout> = {
   heavy: { flares: 90, salvo: 6, dispensers: [[-1.9, -0.9, 4.2], [1.9, -0.9, 4.2]] },
   attack: {
     gun: {
-      name: '30 mm chin turret', rate: 10, ammo: 600, speed: 1050, damage: 16, splash: 3, spread: 0.003,
+      name: '30 mm chin turret', caliber: 30, rate: 10, ammo: 600, speed: 1050, damage: 16, splash: 3, spread: 0.003,
       muzzles: [[0, -1.05, -5.2]], yawLimit: 180, pitchMin: -90, pitchMax: 90, tracerEvery: 2,
     },
     missile: hellfire([
@@ -264,7 +266,7 @@ export const LOADOUTS: Record<string, Loadout> = {
   rescue: { flares: 30, salvo: 4, dispensers: [[-1.1, -0.5, 1.8], [1.1, -0.5, 1.8]] },
   gunship: {
     gun: {
-      name: '30 mm chin turret', rate: 10, ammo: 900, speed: 1050, damage: 16, splash: 3, spread: 0.003,
+      name: '30 mm chin turret', caliber: 30, rate: 10, ammo: 900, speed: 1050, damage: 16, splash: 3, spread: 0.003,
       muzzles: [[0, -1.12, -5.6]], yawLimit: 180, pitchMin: -90, pitchMax: 90, tracerEvery: 2,
     },
     // Four pylons, each a pack of six; ripples out faster than the others' single rails.
@@ -285,7 +287,7 @@ const aam = (rails: V3[], range: number): MissileSpec => ({
   reload: 0.6, lockTime: 1.0, lockRange: range, lockCone: 14, guidance: 'lock', pen: 300, pvpScale: 3,
 });
 const jetGun = (name: string, rate: number, ammo: number, damage: number, mz: V3): GunSpec => ({
-  name, rate, ammo, speed: 1050, damage, splash: 1.2, spread: 0.0022, muzzles: [mz],
+  name, caliber: parseFloat(name), rate, ammo, speed: 1050, damage, splash: 1.2, spread: 0.0022, muzzles: [mz],
   yawLimit: 1.2, pitchMin: -1.2, pitchMax: 1.2, tracerEvery: 4, pen: 40,
 });
 const mk82 = (count: number): BombSpec => ({ name: 'Mk 82 bombs', short: 'MK82', kind: 'mk82', count, damage: 2600, radius: 34 });
@@ -402,14 +404,14 @@ Object.assign(LOADOUTS, {
       ],
     },
     gun: {
-      name: '7.62 mm coax', rate: 14, ammo: 2400, speed: 850, damage: 4, splash: 0, spread: 0.003,
+      name: '7.62 mm coax', caliber: 7.62, rate: 14, ammo: 2400, speed: 850, damage: 4, splash: 0, spread: 0.003,
       muzzles: [[0.45, 0, -2]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 4, pen: 8, onTurret: true,
     },
     flares: 0, salvo: 0, dispensers: [],
   },
   ifv: {
     gun: {
-      name: '25 mm M242', rate: 3.4, ammo: 900, speed: 1100, damage: 26, splash: 1.5, spread: 0.0015,
+      name: '25 mm M242', caliber: 25, rate: 3.4, ammo: 900, speed: 1100, damage: 26, splash: 1.5, spread: 0.0015,
       muzzles: [[0, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 2, pen: 65, onTurret: true,
     },
     missile: {
@@ -421,7 +423,7 @@ Object.assign(LOADOUTS, {
   spaa: {
     gun: {
       // Two six-barrel rotary guns: a wall of lighter rounds, laid by the radar onto the lead.
-      name: '20 mm rotary', rate: 50, ammo: 2400, speed: 1100, damage: 11, splash: 3, spread: 0.003,
+      name: '20 mm rotary', caliber: 20, rate: 50, ammo: 2400, speed: 1100, damage: 11, splash: 3, spread: 0.003,
       muzzles: [[-1.25, 0, 0], [1.25, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 3, pen: 45, onTurret: true, lead: 4,
     },
     flares: 0, salvo: 0, dispensers: [],
@@ -454,7 +456,7 @@ Object.assign(LOADOUTS, {
   },
   humvee: {
     gun: {
-      name: '.50 cal M2', rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,
+      name: '.50 cal M2', caliber: 12.7, rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,
       muzzles: [[0, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 3, pen: 25, onTurret: true,
     },
     flares: 0, salvo: 0, dispensers: [],

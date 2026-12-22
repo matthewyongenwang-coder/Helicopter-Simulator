@@ -10,8 +10,10 @@ export const POST = {
   bloomRadius: 1.0,
   shaftStrength: 0.42,
   vignette: 0.32,
-  saturation: 1.1,
-  contrast: 1.06,
+  saturation: 1.02,
+  contrast: 1.02,
+  /** Lift of the deepest shadows, so shade has something in it (0 none). */
+  toe: 0.035,
   /** Colour fringe at the screen edge, in pixels at 1080p. */
   aberration: 1.2,
   /** Ambient occlusion: how dark the creases get (0 none … 1 full), and its reach as a fraction of the distance. */
@@ -32,8 +34,8 @@ export const POST = {
   adaptDeadZone: 0.45,
   adaptAmount: 0.5,
   adaptMin: 0.75,
-  /** Night and dusk stay dark: the eye lifts them only a little. */
-  adaptMax: 1.3,
+  /** The eye opens up well at night, as a pilot's does, but night still reads as night. */
+  adaptMax: 2.3,
   adaptSpeedUp: 0.9,
   adaptSpeedDown: 2.2,
 };
@@ -263,7 +265,7 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform sampler2D tAO;
   uniform sampler2D tAdapt;
   uniform float uBloom, uShafts, uExposure, uVignette, uSaturation, uContrast, uAberration, uTime, uFlash;
-  uniform float uAO, uSharpen, uFlare;
+  uniform float uAO, uSharpen, uFlare, uToe;
   uniform vec3 uShaftColor;
   uniform vec2 uRes;
   uniform vec2 uSun;
@@ -350,8 +352,13 @@ const COMPOSITE_FRAG = /* glsl */ `
     col = aces(col * uExposure * adapt);
     // Grade: a gentle S-curve, a little more colour, warm highlights and cool shadows.
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    // In the dark the eye loses colour and leans blue.
+    float dim = smoothstep(1.15, 1.9, adapt) * (1.0 - smoothstep(0.02, 0.3, l));
+    col = mix(col, l * vec3(0.8, 0.96, 1.28), dim * 0.6);
     col = mix(vec3(l), col, uSaturation);
     col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
+    // Open the shadows: strongest at black, nothing by the mid tones.
+    col += uToe * sqrt(col) * (1.0 - smoothstep(0.0, 0.35, col));
     col *= mix(vec3(0.965, 0.99, 1.04), vec3(1.035, 1.0, 0.955), smoothstep(0.05, 0.7, l));
     vec2 v = fromC * vec2(uRes.x / uRes.y, 1.0);
     col *= 1.0 - uVignette * smoothstep(0.35, 1.05, length(v));
@@ -372,6 +379,8 @@ export interface PostFrame {
   flash: number;
   /** Share of the ambient occlusion to keep (default all): screen-space occlusion smears inside a closed turret. */
   ao?: number;
+  /** Size of the scene's picture as a fraction of the canvas (default 1); the composite scales it up. */
+  scale?: number;
 }
 
 /**
@@ -423,7 +432,7 @@ export class PostFX {
     this.lum = new THREE.WebGLRenderTarget(16, 16, rt);
     const point = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
     this.adapt = [new THREE.WebGLRenderTarget(1, 1, point), new THREE.WebGLRenderTarget(1, 1, point)];
-    const mat = (frag: string, uniforms: Record<string, THREE.IUniform>, blending: THREE.Blending = THREE.NoBlending, defines?: Record<string, number>) =>
+    const mat = (frag: string, uniforms: Record<string, THREE.IUniform>, blending: THREE.Blending = THREE.NoBlending, defines: Record<string, number> = {}) =>
       new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, defines, depthTest: false, depthWrite: false, blending, toneMapped: false });
     this.down = mat(DOWN_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 }, uThreshold: { value: new THREE.Vector2() } });
     this.up = mat(UP_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 } }, THREE.AdditiveBlending);
@@ -482,6 +491,7 @@ export class PostFX {
       uVignette: { value: POST.vignette },
       uSaturation: { value: POST.saturation },
       uContrast: { value: POST.contrast },
+      uToe: { value: POST.toe },
       uAberration: { value: POST.aberration },
       uTime: { value: 0 },
       uFlash: { value: 0 },
@@ -505,8 +515,8 @@ export class PostFX {
     this.adaptReset = true;
   }
 
-  private resize(): void {
-    this.renderer.getDrawingBufferSize(this.size);
+  private resize(scale: number): void {
+    this.renderer.getDrawingBufferSize(this.size).multiplyScalar(scale).floor();
     const w = Math.max(1, this.size.x), h = Math.max(1, this.size.y);
     if (this.target.width === w && this.target.height === h) return;
     this.target.setSize(w, h);
@@ -539,7 +549,7 @@ export class PostFX {
 
   render(scene: THREE.Scene, camera: THREE.Camera, f: PostFrame): void {
     const r = this.renderer;
-    this.resize();
+    this.resize(f.scale ?? 1);
     this.time += f.dt;
     const autoClear = r.autoClear;
 

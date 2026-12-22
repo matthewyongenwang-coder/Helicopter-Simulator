@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GRAPHICS, TERRAIN_LOD, type GraphicsPreset, type QualityName } from '../data/graphics';
 import { installAtmosphere } from './atmosphere';
+import { DynamicResolution } from './dynamicResolution';
 import { NightVision } from './nightVision';
 import { ThermalSensor } from './thermal';
 import { PostFX } from './postfx';
@@ -30,12 +31,17 @@ export class Engine {
   private preRender: (() => void)[] = [];
   /** Shared uniform: the origin wrapped to a tile period, for world-anchored shader noise. */
   readonly originUniform = { value: new THREE.Vector2() };
+  /** The same, wrapped over a far longer period, for noise too broad to repeat within the short one. */
+  readonly originFarUniform = { value: new THREE.Vector2() };
   readonly timeUniform = { value: 0 };
   readonly nightVision: NightVision;
   /** The gunship's sensor picture (drawn instead of the scene while its view is up). */
   readonly sensor: ThermalSensor;
   /** HDR bloom, sun shafts and grading (null on low quality). */
   postfx: PostFX | null = null;
+  /** How much of the canvas's resolution the 3-D picture is drawn at. */
+  resolution!: DynamicResolution;
+  private lastRender = 0;
   /** Share of the screen-space ambient occlusion to draw (less inside a closed compartment). */
   aoAmount = 1;
   /** Sun direction (world) and its colour × strength, shared with particle lighting. Set by the sky. */
@@ -96,6 +102,8 @@ export class Engine {
       this.postKey = key;
     }
     this.hdrGain.value = want ? 1.9 : 1.1;
+    const S = q.renderScale;
+    this.resolution = new DynamicResolution(S.start, S.min, S.max);
   }
 
   resize(): void {
@@ -127,7 +135,9 @@ export class Engine {
     if (Math.abs(focusX - this.origin.x) < L.rebaseDistance && Math.abs(focusZ - this.origin.z) < L.rebaseDistance) return false;
     this.origin.x = Math.round(focusX / L.rebaseSnap) * L.rebaseSnap;
     this.origin.z = Math.round(focusZ / L.rebaseSnap) * L.rebaseSnap;
-    this.originUniform.value.set(((this.origin.x % 4096) + 4096) % 4096, ((this.origin.z % 4096) + 4096) % 4096);
+    const wrap = (v: number, period: number) => ((v % period) + period) % period;
+    this.originUniform.value.set(wrap(this.origin.x, 4096), wrap(this.origin.z, 4096));
+    this.originFarUniform.value.set(wrap(this.origin.x, 262144), wrap(this.origin.z, 262144));
     for (const fn of this.rebaseListeners) fn();
     return true;
   }
@@ -145,14 +155,19 @@ export class Engine {
   /** Draw a frame, through the night-vision goggles when they are on. */
   render(dt = 0, daylight = 1): void {
     const flash = this.flash;
+    // Real time between frames, not the game's clamped step.
+    const now = performance.now();
+    this.resolution.frame((now - this.lastRender) / 1000);
+    this.lastRender = now;
+    const scale = this.resolution.scale;
     this.flash *= Math.exp(-dt * 4);
     for (const fn of this.preRender) fn();
     if (this.sensor.on) {
-      this.sensor.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure);
+      this.sensor.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure, scale);
       return;
     }
     if (this.nightVision.enabled) {
-      this.nightVision.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure);
+      this.nightVision.render(this.scene, this.camera, dt, daylight, this.renderer.toneMappingExposure, scale);
       return;
     }
     if (!this.postfx) {
@@ -178,6 +193,7 @@ export class Engine {
       sunColor: c,
       flash,
       ao: this.aoAmount,
+      scale,
     });
   }
 }

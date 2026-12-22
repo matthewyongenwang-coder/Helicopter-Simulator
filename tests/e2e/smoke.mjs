@@ -5,7 +5,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './launch.mjs';
 import { createServer } from 'vite';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -22,11 +22,7 @@ const server = await createServer({ root, logLevel: 'error', server: { port: 519
 await server.listen();
 const url = `${server.resolvedUrls.local[0]}?seed=${seed}&quality=${quality}${extra}`;
 
-const browser = await chromium.launch({
-  channel: process.env.PW_CHANNEL,
-  headless: true,
-  args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu', '--enable-precise-memory-info'],
-});
+const browser = await launch(['--enable-unsafe-webgpu', '--enable-precise-memory-info']);
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 const errors = [];
 page.on('console', (m) => {
@@ -145,8 +141,9 @@ try {
       await page.waitForTimeout(ms);
       await page.waitForFunction(() => window.__game.ready && window.__game.terrain.settled && window.__game.props.settled, null, { timeout: 90000 });
     };
-    const hudText = await page.$eval('#ui', (n) => n.textContent);
-    check(/IAS/.test(hudText) && /ALT/.test(hudText) && /Seed/.test(hudText), 'HUD shows airspeed, altitude and the seed');
+    // The instruments are drawn; their label says what they read.
+    const hudText = await page.$eval('#ui', (n) => n.textContent + n.querySelector('canvas.flight').getAttribute('aria-label'));
+    check(/Airspeed \d+ knots/.test(hudText) && /altitude -?\d+ metres/.test(hudText) && /Seed/.test(hudText), 'HUD shows airspeed, altitude and the seed');
     // Find open water and open grass near the start for downwash.
     const spots = await page.evaluate(() => {
       const g = window.__game, p = g.sim.heli.pos, w = g.world;
@@ -206,8 +203,15 @@ try {
       await page.evaluate(() => (window.__game.sim.heli.health = 0.25));
       await page.waitForTimeout(2500);
       await page.screenshot({ path: join(out, 'damaged.png') });
+      // A light that comes or goes makes every shader in the scene rebuild: seconds of freeze.
+      const lights = () => page.evaluate(() => { let n = 0; window.__game.engine.scene.traverseVisible((o) => { if (o.isLight) n++; }); return n; });
+      const lit = await lights();
       await page.evaluate(() => window.__game.sim.heli.destroy('Test'));
       await page.waitForTimeout(700);
+      const litAfter = await lights();
+      const wreck = await page.evaluate(() => ({ loose: window.__game.wreck?.loose.length ?? 0, whole: window.__game.model.exterior.visible }));
+      check(litAfter === lit, 'breaking up does not change the number of lights', `${lit} then ${litAfter}`);
+      check(wreck.loose > 0 && !wreck.whole, 'the airframe breaks into pieces', JSON.stringify(wreck));
       await page.screenshot({ path: join(out, 'destroyed.png') });
       const banner = await page.$eval('.banner', (n) => getComputedStyle(n).display !== 'none');
       check(banner, 'crash banner offers a respawn');
@@ -260,7 +264,7 @@ try {
     await page.keyboard.press('KeyH');
     await page.waitForTimeout(500);
     await page.screenshot({ path: join(out, 'controls.png') });
-    const ov = await page.evaluate(() => ({ open: [...document.querySelectorAll('.scrim')].some((s) => s.classList.contains('open')), paused: window.__game.paused, rows: document.querySelectorAll('.bind').length }));
+    const ov = await page.evaluate(() => ({ open: !!document.querySelector('.scrim.open .bind'), paused: window.__game.paused, rows: document.querySelectorAll('.bind').length }));
     check(ov.open && ov.paused && ov.rows >= 18, 'H opens the controls overlay and pauses', JSON.stringify(ov));
     // Rebind collective up to K, check it works, then restore.
     await page.click('.bind button');

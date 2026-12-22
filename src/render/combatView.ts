@@ -426,8 +426,11 @@ export class CombatView {
     this.updateDebris(dt);
     this.updateFires(dt);
     this.updateBursts(dt);
-    this.light.intensity *= Math.exp(-dt * 4.5);
+    // A muzzle flash is gone in a blink; a blast dies away.
+    this.light.intensity *= Math.exp(-dt * (this.light.intensity < 900 ? 22 : 4.5));
     if (this.light.intensity < 1) this.light.intensity = 0;
+    const lp = this.light.position;
+    this.fx.setBlast(lp.x, lp.y, lp.z, Math.min(3, this.light.intensity / 2200));
     this.screenFlash *= Math.exp(-dt * 3.2);
   }
 
@@ -711,8 +714,8 @@ export class CombatView {
     const fx = this.fx, r = this.rnd;
     switch (e.type) {
       case 'gunFire':
-        fx.glow(e.x, e.y, e.z, 0, 0, 0, 0.05, 1.1, 0.4, 1, 0.8, 0.4, 1, 0);
-        if (r() < 0.4) fx.smoke(e.x, e.y, e.z, 0, 0.5, 0, 0.8, 0.3, 1.6, 0.8, 0.8, 0.78, 0.25, 1.5, 0.3);
+        this.muzzleFlash(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.size);
+        this.brass(e.x - e.dx, e.y - e.dy, e.z - e.dz, e.dx, e.dz, e.size);
         break;
       case 'cannonFire': {
         // A tank's main gun: a fireball out of the muzzle, gas thrown sideways off the brake,
@@ -749,7 +752,7 @@ export class CombatView {
         if (e.shell && !e.water) {
           // A shell strike: a shower of sparks off steel, or a fountain of earth.
           const n = e.hit ? 18 : 6;
-          for (let k = 0; k < n; k++) fx.glow(e.x, e.y + 0.3, e.z, (r() - 0.5) * 40, r() * 26, (r() - 0.5) * 40, 0.25 + r() * 0.35, 0.35, 0.08, 1, 0.8, 0.4, 1, 0.4, -9);
+          for (let k = 0; k < n * 2; k++) fx.sparks.add(e.x, e.y + 0.3, e.z, (r() - 0.5) * 60, r() * 34, (r() - 0.5) * 60, 0.3 + r() * 0.7, 0.04, 0.025, 3.2, 2.2, 1);
           fx.glow(e.x, e.y + 0.3, e.z, 0, 0, 0, 0.08, 3, 1.2, 1, 0.75, 0.4, 1, 0);
           for (let k = 0; k < (e.hit ? 4 : 10); k++) {
             fx.smoke(e.x, e.y + 0.3, e.z, (r() - 0.5) * 6, 4 + r() * 12, (r() - 0.5) * 6, 1.5 + r() * 2, 1, 5, e.hit ? 0.3 : 0.45, e.hit ? 0.29 : 0.38, e.hit ? 0.28 : 0.3, 0.6, 1, -4);
@@ -760,17 +763,21 @@ export class CombatView {
         if (e.water) {
           for (let k = 0; k < 3; k++) fx.smoke(e.x, e.y + 0.2, e.z, (r() - 0.5) * 2, 5 + r() * 6, (r() - 0.5) * 2, 0.9 + r() * 0.5, 0.4, 2.2, 0.9, 0.93, 0.96, 0.6, 0.6, -6);
         } else if (e.hit) {
-          for (let k = 0; k < 5; k++) fx.glow(e.x, e.y, e.z, (r() - 0.5) * 22, r() * 14, (r() - 0.5) * 22, 0.2 + r() * 0.25, 0.25, 0.05, 1, 0.75, 0.35, 1, 0.5, -9);
+          for (let k = 0; k < 9; k++) fx.sparks.add(e.x, e.y, e.z, (r() - 0.5) * 34, r() * 20, (r() - 0.5) * 34, 0.18 + r() * 0.45, 0.022, 0.02, 3, 2, 0.9);
           fx.smoke(e.x, e.y, e.z, 0, 1.5, 0, 1.4, 0.6, 3.2, 0.3, 0.29, 0.27, 0.55, 0.8, 0.8);
           if (e.player) fx.glow(e.x, e.y, e.z, 0, 0, 0, 0.07, 1.8, 0.6, 1, 0.7, 0.3, 1, 0);
         } else {
           for (let k = 0; k < 2; k++) fx.smoke(e.x, e.y + 0.3, e.z, (r() - 0.5) * 3, 2 + r() * 4, (r() - 0.5) * 3, 1.0 + r() * 0.8, 0.5, 2.6, 0.5, 0.44, 0.35, 0.55, 0.9, -3);
-          if (e.player) fx.glow(e.x, e.y + 0.3, e.z, 0, 0, 0, 0.06, 1.4, 0.4, 1, 0.7, 0.3, 0.9, 0);
+          if (e.player) {
+            fx.glow(e.x, e.y + 0.3, e.z, 0, 0, 0, 0.06, 1.1, 0.4, 1, 0.7, 0.3, 0.9, 0);
+            for (let k = 0; k < 3; k++) fx.sparks.add(e.x, e.y + 0.2, e.z, (r() - 0.5) * 24, 4 + r() * 16, (r() - 0.5) * 24, 0.12 + r() * 0.3, 0.02, 0.02, 2.4, 1.4, 0.6);
+          }
         }
         break;
       case 'flak':
         fx.glow(e.x, e.y, e.z, 0, 0, 0, 0.09, 4, 2, 1, 0.65, 0.3, 1, 0);
-        for (let k = 0; k < 4; k++) fx.smoke(e.x + (r() - 0.5) * 2, e.y + (r() - 0.5) * 2, e.z + (r() - 0.5) * 2, (r() - 0.5) * 4, (r() - 0.5) * 4, (r() - 0.5) * 4, 3 + r() * 2, 2, 7, 0.07, 0.065, 0.06, 0.8, 1.2, 0.2);
+        for (let k = 0; k < 10; k++) fx.sparks.add(e.x, e.y, e.z, (r() - 0.5) * 90, (r() - 0.5) * 90, (r() - 0.5) * 90, 0.12 + r() * 0.25, 0.04, 0.02, 2.6, 1.5, 0.6);
+        for (let k = 0; k < 4; k++) fx.smoke(e.x + (r() - 0.5) * 2, e.y + (r() - 0.5) * 2, e.z + (r() - 0.5) * 2, (r() - 0.5) * 4, (r() - 0.5) * 4, (r() - 0.5) * 4, 3 + r() * 2, 2, 7, 0.07, 0.065, 0.06, 0.85, 1.2, 0.2, 0.5);
         this.shake(e.x, e.y, e.z, 0.25);
         break;
       case 'explosion':
@@ -809,7 +816,7 @@ export class CombatView {
         // along the fuselage, the Bofors' bark, the Gatling's and miniguns' flicker.
         const { dx, dy, dz } = e, s = e.size;
         if (s < 0.5) {
-          fx.glow(e.x, e.y, e.z, dx * 8, dy * 8, dz * 8, 0.04, 0.9 + s * 1.5, 0.6, 1, 0.82, 0.45, 1, 0);
+          this.muzzleFlash(e.x, e.y, e.z, dx, dy, dz, 0.5 + s * 1.6);
           if (r() < 0.15 + s * 0.4) fx.smoke(e.x, e.y, e.z, dx * 3, dy * 3 + 0.3, dz * 3, 0.9, 0.4, 2.4, 0.82, 0.8, 0.77, 0.22, 1.5, 0.2);
           break;
         }
@@ -838,35 +845,75 @@ export class CombatView {
     this.kick = Math.max(this.kick, (amount * 120) / (120 + d));
   }
 
-  /** A blast of a given size (1 ≈ a missile warhead). */
+  /**
+   * A gun going off: tongues of burning gas out of the bore, a white core, a light on
+   * whatever is near, and a wisp of smoke left hanging. `size` 1 is a 20 to 30 mm cannon.
+   */
+  private muzzleFlash(x: number, y: number, z: number, dx: number, dy: number, dz: number, size: number): void {
+    const fx = this.fx, r = this.rnd;
+    const n = 4 + Math.round(size * 3);
+    for (let k = 0; k < n; k++) {
+      // One long tongue straight ahead, shorter ones splayed round it.
+      const splay = k === 0 ? 0.03 : 0.34, len = (k === 0 ? 2.1 : 0.7 + 0.8 * r()) * size;
+      const vx = dx + (r() - 0.5) * splay * 2, vy = dy + (r() - 0.5) * splay * 2, vz = dz + (r() - 0.5) * splay * 2;
+      const v = 40;
+      fx.sparks.add(x + vx * len, y + vy * len, z + vz * len, vx * v, vy * v, vz * v, 0.035 + 0.02 * r(), (k === 0 ? 0.16 : 0.09) * size, len / v, 3.4, 2.1, 0.9, 0);
+    }
+    fx.glow(x + dx * 0.3 * size, y + dy * 0.3 * size, z + dz * 0.3 * size, dx * 6, dy * 6, dz * 6, 0.045, 0.75 * size, 1.1 * size, 1, 0.8, 0.45, 1, 0);
+    if (r() < 0.5) fx.smoke(x + dx * size, y + dy * size, z + dz * size, dx * 7 + (r() - 0.5), dy * 7 + 0.4, dz * 7 + (r() - 0.5), 0.7 + 0.7 * r(), 0.3 * size, (1.6 + r()) * size, 0.74, 0.72, 0.69, 0.2, 2.6, 0.4);
+    this.flashLight(x, y - 3, z, 420 * size);
+  }
+
+  /** Spent cases tumbling away from the gun. */
+  private brass(x: number, y: number, z: number, dx: number, dz: number, size: number): void {
+    const r = this.rnd;
+    if (this.debris.length >= MAX_DEBRIS - 100 || Math.hypot(x - this.cam.x, y - this.cam.y, z - this.cam.z) > 120) return;
+    this.debris.push({
+      x, y: y - 0.2, z, vx: -dz * (2 + 2 * r()) + (r() - 0.5), vy: 0.5 + r(), vz: dx * (2 + 2 * r()) + (r() - 0.5),
+      ax: r() * 6, ay: r() * 6, az: r() * 6, spin: 14 + r() * 12,
+      size: 0.05 + 0.05 * size, age: 0, life: 3 + r() * 2, burning: false, resting: false, color: 0xb8893a, flat: 0.32,
+    });
+  }
+
+  /**
+   * A blast of a given size (1 ≈ a missile warhead). Fire rolls out and up and turns to
+   * black smoke as it cools; hot fragments arc away; near the ground a ring of dust runs out.
+   */
   private explode(x: number, y: number, z: number, s: number): void {
     const fx = this.fx, r = this.rnd;
-    const g = this.ground(x, z);
-    const nFire = Math.min(140, Math.round(22 * s * s + 14));
-    for (let i = 0; i < nFire; i++) {
-      const a = r() * Math.PI * 2, e = Math.asin(r() * 2 - 1), sp = (3 + 11 * r()) * Math.sqrt(s);
-      fx.glow(x, y, z, Math.cos(a) * Math.cos(e) * sp, Math.abs(Math.sin(e)) * sp * 0.9 + 2, Math.sin(a) * Math.cos(e) * sp, (0.45 + 0.6 * r()) * (0.7 + 0.3 * s), 1.2 * s, (3.5 + 4 * r()) * s, 1, 0.3 + 0.25 * r(), 0.06 + 0.05 * r(), 0.5, 2.4, 3.5);
+    const g = this.ground(x, z), sq = Math.sqrt(s);
+    // The flash: one white-hot instant.
+    fx.glow(x, y, z, 0, 0, 0, 0.1, 5 * s, 9 * s, 1, 0.9, 0.7, 1, 0);
+    // Rolling fire that becomes the smoke.
+    const nRoll = Math.min(110, Math.round(20 * s * s + 14));
+    for (let i = 0; i < nRoll; i++) {
+      const a = r() * Math.PI * 2, e = Math.asin(r() * 1.7 - 0.7), sp = (2 + 11 * r()) * sq;
+      const gr = 0.055 + 0.05 * r();
+      fx.smoke(x + (r() - 0.5) * s, y + r() * s, z + (r() - 0.5) * s, Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp * 0.8 + 3.5 * sq, Math.sin(a) * Math.cos(e) * sp,
+        (2.6 + 4.6 * r()) * (0.6 + 0.4 * s), 1.6 * s, (5.5 + 5.5 * r()) * s, gr, gr * 0.95, gr * 0.9, 0.94, 1.1, 2.6, 0.75 + 0.6 * r());
     }
-    for (let i = 0; i < Math.round(10 * s + 4); i++) {
-      const a = r() * Math.PI * 2, sp = 25 + 45 * r();
-      fx.glow(x, y, z, Math.cos(a) * sp * 0.7, 10 + r() * 30, Math.sin(a) * sp * 0.7, 0.6 + r() * 0.8, 0.35, 0.12, 1, 0.78, 0.4, 1, 0.5, -9.8);
+    // Loose flame at its edge.
+    for (let i = 0; i < Math.min(50, Math.round(9 * s + 6)); i++) {
+      const a = r() * Math.PI * 2, e = Math.asin(r() * 2 - 1), sp = (5 + 14 * r()) * sq;
+      fx.glow(x, y, z, Math.cos(a) * Math.cos(e) * sp, Math.abs(Math.sin(e)) * sp + 2, Math.sin(a) * Math.cos(e) * sp, (0.25 + 0.4 * r()) * (0.7 + 0.3 * s), 1.2 * s, (2.5 + 3 * r()) * s, 1, 0.32 + 0.25 * r(), 0.06, 0.6, 2.6, 3.5);
     }
-    const nSmoke = Math.min(90, Math.round(14 * s * s + 8));
-    for (let i = 0; i < nSmoke; i++) {
-      const a = r() * Math.PI * 2, sp = (1 + 5 * r()) * Math.sqrt(s);
-      const gr = 0.1 + 0.1 * r();
-      fx.smoke(x + (r() - 0.5) * s * 2, y + r() * s * 2, z + (r() - 0.5) * s * 2, Math.cos(a) * sp, 2 + 5 * r() * Math.sqrt(s), Math.sin(a) * sp, (4 + 5 * r()) * (0.6 + 0.4 * s), 2 * s, (7 + 6 * r()) * s, gr, gr * 0.95, gr * 0.9, 0.72, 0.7, 2.2);
+    // Fragments, some fast and gone at once, some slow and falling a long way.
+    for (let i = 0; i < Math.min(160, Math.round(34 * s + 10)); i++) {
+      const a = r() * Math.PI * 2, slow = r() < 0.45, sp = (slow ? 8 + 22 * r() : 40 + 80 * r()) * sq;
+      const e = Math.asin(r() * 1.4 - 0.4);
+      fx.sparks.add(x, y, z, Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp + (slow ? 12 : 0), Math.sin(a) * Math.cos(e) * sp, slow ? 0.8 + 1.8 * r() : 0.15 + 0.3 * r(), 0.045 + 0.05 * s * r(), slow ? 0.035 : 0.018, 3.4, 2, 0.8);
     }
     // Dust kicked out along the ground.
     if (y - g < 8 * s) {
       const c = 0.45 + 0.1 * r();
-      const n = Math.round(12 * s);
+      const n = Math.round(14 * s + 4);
       for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2 + r() * 0.3, sp = (14 + 14 * r()) * Math.sqrt(s);
-        fx.smoke(x, Math.max(g, 0) + 0.6, z, Math.cos(a) * sp, 1 + r() * 2, Math.sin(a) * sp, 2 + r() * 2, 1.5 * s, (6 + 4 * r()) * s, c, c * 0.9, c * 0.75, 0.5, 1.4, 0.3);
+        const a = (i / n) * Math.PI * 2 + r() * 0.3, sp = (16 + 16 * r()) * sq;
+        fx.smoke(x, Math.max(g, 0) + 0.6, z, Math.cos(a) * sp, 1 + r() * 2, Math.sin(a) * sp, 2.2 + r() * 2.4, 1.5 * s, (6 + 5 * r()) * s, c, c * 0.9, c * 0.75, 0.5, 1.5, 0.3);
       }
+      if (s >= 0.8) this.addBurst(true, x, Math.max(0, g) + 0.8, z, s, 26 * sq, 0.35 + 0.1 * s, 0.3);
     }
-    if (s >= 0.3) this.addBurst(false, x, y, z, 0.3 * s, 4.6 * s, 0.6 + 0.3 * s, 0.95, undefined, 1, 0.12, 1.2 * s);
+    if (s >= 0.3) this.addBurst(false, x, y, z, 0.3 * s, 3.9 * s, 0.4 + 0.22 * s, 0.95, undefined, 1, 0.12, 1.2 * s);
     {
       const d = Math.hypot(x - this.cam.x, y - this.cam.y, z - this.cam.z);
       this.engine.flash = Math.max(this.engine.flash, Math.min(0.5, (6 * s) / (d + 30)));
@@ -905,9 +952,11 @@ export class CombatView {
     const fx = this.fx, r = this.rnd;
     const sq = Math.sqrt(s);
     // The fountain: dark earth thrown up in a cone, falling back.
-    const n = Math.min(120, Math.round(46 * s + 8));
+    const n = Math.min(130, Math.round(52 * s + 8));
     for (let i = 0; i < n; i++) {
-      const a = r() * Math.PI * 2, out = (2 + 9 * r()) * sq, up = (9 + 22 * r()) * sq;
+      // Jets of earth in a few directions, thinner stuff between them.
+      const jet = i % 3 ? Math.floor(r() * 9) * 0.698 + (r() - 0.5) * 0.22 : r() * Math.PI * 2;
+      const a = jet, out = (3 + 11 * r()) * sq, up = (11 + 26 * r()) * sq;
       const k = 0.55 + 0.35 * r();
       fx.smoke(x + (r() - 0.5) * s, y + 0.3, z + (r() - 0.5) * s, Math.cos(a) * out, up, Math.sin(a) * out, 1.3 + 1.4 * r(), 0.5 * s, (1.8 + 1.6 * r()) * s,
         earth.r * k, earth.g * k, earth.b * k, 0.92, 0.35, -9.8);
@@ -919,7 +968,7 @@ export class CombatView {
       fx.smoke(x, y + 0.5, z, Math.cos(a) * sp, 0.6 + r() * 1.5, Math.sin(a) * sp, 4 + 4 * r(), 1.5 * s, (8 + 6 * r()) * s, c * earth.r * 2.2, c * earth.g * 2.2, c * earth.b * 2.2, 0.45, 0.9, 0.25);
     }
     // Clods and stones: most land within a few crater radii and stay there a while.
-    const pieces = Math.min(80, Math.round(18 * s + 6));
+    const pieces = Math.min(110, Math.round(28 * s + 8));
     const stone = new THREE.Color(0.075, 0.072, 0.068);
     const soil = earth.clone().convertSRGBToLinear().multiplyScalar(0.8);
     const tmp = new THREE.Color();
@@ -932,7 +981,7 @@ export class CombatView {
         x: x + (r() - 0.5) * s, y: y + 0.4, z: z + (r() - 0.5) * s,
         vx: Math.cos(a) * sp, vy: (6 + 18 * r()) * sq, vz: Math.sin(a) * sp,
         ax: r() * 6, ay: r() * 6, az: r() * 6, spin: 3 + r() * 8,
-        size: 0.08 + r() * r() * 0.55 * sq, age: 0, life: 70 + r() * 60, burning: false, resting: false,
+        size: 0.1 + r() * r() * 0.85 * sq, age: 0, life: 70 + r() * 60, burning: false, resting: false,
         color: tmp.getHex(), flat: isRock ? 0.55 : 0.8,
       });
     }
@@ -944,6 +993,11 @@ export class CombatView {
   /** A fire that burns for `seconds` (inside a building, in rubble). */
   addFire(x: number, y: number, z: number, seconds: number, size: number): void {
     this.fires.push({ x, y, z, until: this.time + seconds, rate: 8 * size, size, acc: 0, column: false });
+  }
+
+  /** Fires above a height near a point go out: what they burned on is gone. */
+  private quench(x: number, z: number, radius: number, over: number): void {
+    this.fires = this.fires.filter((f) => f.y < over || Math.hypot(f.x - x, f.z - z) > radius);
   }
 
   /** Pieces of wall blown out of a hole facing (nx, nz). */
@@ -968,6 +1022,7 @@ export class CombatView {
    * thrown clear, a shudder, and fires in the heap.
    */
   collapse(x: number, base: number, z: number, hx: number, hz: number, height: number): void {
+    this.quench(x, z, Math.hypot(hx, hz) + 2, base + 3);
     const fx = this.fx, r = this.rnd;
     const size = Math.max(hx, hz);
     const n = Math.min(160, Math.round(30 + size * 3 + height));
@@ -1000,6 +1055,27 @@ export class CombatView {
     }
     this.fires.push({ x, y: base + 4, z, until: this.time + 70 + 40 * r(), rate: 1.4, size: Math.min(2.5, 0.6 + size / 15), acc: 0, column: true });
     this.shake(x, base + height / 2, z, Math.min(2.5, 0.4 + height / 25));
+  }
+
+  /** The top of a building breaks off: dust bursts out all round the break and pours down the walls. */
+  topple(x: number, base: number, z: number, hx: number, hz: number, cut: number, from: number): void {
+    const fx = this.fx, r = this.rnd, size = Math.max(hx, hz), y = base + cut;
+    this.quench(x, z, Math.hypot(hx, hz) + 2, y);
+    for (let i = 0; i < 70; i++) {
+      const a = r() * Math.PI * 2, sp = 3 + 11 * r(), c = 0.44 + 0.14 * r();
+      fx.smoke(x + Math.cos(a) * hx, y + r() * (from - cut) * 0.5, z + Math.sin(a) * hz, Math.cos(a) * sp, 2 - 9 * r(), Math.sin(a) * sp, 6 + 7 * r(), size * 0.35, size * (0.9 + 0.7 * r()), c, c * 0.96, c * 0.9, 0.75, 0.6, -0.6);
+    }
+    for (let i = 0; i < 46; i++) {
+      if (this.debris.length >= MAX_DEBRIS) this.debris.shift();
+      const a = r() * Math.PI * 2, sp = 3 + 9 * r(), g = 0.2 + 0.1 * r();
+      this.debris.push({
+        x: x + Math.cos(a) * hx, y: y + r() * (from - cut) * 0.7, z: z + Math.sin(a) * hz, vx: Math.cos(a) * sp, vy: 3 * r(), vz: Math.sin(a) * sp,
+        ax: r() * 6, ay: r() * 6, az: r() * 6, spin: 1 + r() * 4,
+        size: 0.4 + r() * r() * 2.4, age: 0, life: 80 + 60 * r(), burning: r() < 0.1, resting: false, color: this.c3.setRGB(g, g * 0.97, g * 0.92).getHex(), flat: 0.35,
+      });
+    }
+    this.addFire(x, y + 0.6, z, 60 + 60 * r(), 1.3);
+    this.shake(x, y, z, Math.min(1.6, 0.4 + (from - cut) / 25));
   }
 
   /**
@@ -1259,7 +1335,8 @@ export class CombatView {
         fx.glow(f.x + (r() - 0.5) * 3 * f.size, f.y, f.z + (r() - 0.5) * 3 * f.size, (r() - 0.5) * 1.5, 3 + r() * 3, (r() - 0.5) * 1.5, 0.45 + r() * 0.4, 2.2 * f.size, 0.6 * f.size, 1, 0.42 + r() * 0.25, 0.1, 0.8, 1.6, 4);
         if (r() < 0.45) {
           const gr = 0.08 + 0.06 * r();
-          fx.smoke(f.x, f.y + 2, f.z, (r() - 0.5) * 1.5, 3 + r() * 2, (r() - 0.5) * 1.5, 7 + r() * 5, 2 * f.size, 13 * f.size, gr, gr * 0.96, gr * 0.92, 0.6, 0.35, 1.6);
+          fx.smoke(f.x + (r() - 0.5) * f.size, f.y + 0.6, f.z + (r() - 0.5) * f.size, (r() - 0.5) * 1.5, 3 + r() * 2, (r() - 0.5) * 1.5, 6 + r() * 5, 1.6 * f.size, 12 * f.size, gr, gr * 0.96, gr * 0.92, 0.7, 0.35, 1.6, 0.5);
+          if (r() < 0.3) fx.sparks.add(f.x + (r() - 0.5) * 2 * f.size, f.y + 1, f.z + (r() - 0.5) * 2 * f.size, (r() - 0.5) * 3, 4 + r() * 5, (r() - 0.5) * 3, 0.8 + r() * 1.4, 0.03, 0.02, 2.6, 1.3, 0.4, -1);
         }
       }
     }

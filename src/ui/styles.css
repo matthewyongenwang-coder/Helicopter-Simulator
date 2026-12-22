@@ -1,18 +1,23 @@
 :root {
-  --text: #f3f5f8;
-  --dim: rgba(236, 240, 246, 0.64);
-  --faint: rgba(236, 240, 246, 0.38);
-  --glass: rgba(16, 20, 26, 0.56);
-  --glass-heavy: rgba(14, 17, 22, 0.74);
-  --stroke: rgba(255, 255, 255, 0.13);
-  --edge: rgba(255, 255, 255, 0.22);
-  --fill: rgba(255, 255, 255, 0.08);
-  --fill-strong: rgba(255, 255, 255, 0.16);
-  --accent: #64d2ff;
-  --ok: #30d158;
-  --warn: #ffd60a;
-  --danger: #ff453a;
-  --radius: 16px;
+  --text: #f6f3ea;
+  --dim: rgba(246, 243, 234, 0.7);
+  --faint: rgba(246, 243, 234, 0.38);
+  --glass: rgba(20, 17, 12, 0.66);
+  --glass-heavy: rgba(20, 16, 11, 0.84);
+  --stroke: rgba(255, 240, 212, 0.13);
+  --edge: rgba(255, 240, 212, 0.22);
+  --fill: rgba(255, 244, 222, 0.07);
+  --fill-strong: rgba(255, 244, 222, 0.15);
+  /* Gold is what you chose or can press; amber and red are only ever warnings; blue is a friend. */
+  --accent: #f2c14e;
+  --accent-ink: #1f1604;
+  --friend: #64d2ff;
+  --ok: #5fdc83;
+  --warn: #ffb52e;
+  --danger: #ff5a4a;
+  --radius: 8px;
+  /* A dark edge round bare text on the view, so it reads over sky and forest alike. */
+  --halo: 0 1px 2px rgba(8, 8, 6, 0.75), 0 0 4px rgba(8, 8, 6, 0.55);
   --blur: blur(22px) saturate(160%);
   --spring: cubic-bezier(0.22, 1, 0.36, 1);
   font: 100%/1.45 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
@@ -97,7 +102,7 @@ select:focus-visible {
 
 .btn {
   padding: 0.62rem 1.05rem;
-  border-radius: 12px;
+  border-radius: 6px;
   background: var(--fill);
   border: 1px solid var(--stroke);
   font-weight: 590;
@@ -113,11 +118,11 @@ select:focus-visible {
 .btn.primary {
   background: var(--accent);
   border-color: transparent;
-  color: #04202c;
+  color: var(--accent-ink);
   font-weight: 650;
 }
 .btn.primary:hover {
-  background: #86dcff;
+  background: #ffd36b;
 }
 .btn.wide {
   width: 100%;
@@ -199,10 +204,9 @@ select:focus-visible {
 }
 #menu .btn.wide {
   padding: 0.9rem 1rem;
-  font-size: 0.9375rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 1.0625rem;
+  font-weight: 720;
+  letter-spacing: 0;
 }
 
 /* ---- Rail ---- */
@@ -250,17 +254,15 @@ select:focus-visible {
   display: block;
 }
 .brand-name {
-  font-size: 0.9375rem;
-  font-weight: 800;
+  font-size: 1.0625rem;
+  font-weight: 780;
   line-height: 1.1;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: -0.01em;
 }
 .brand-sub {
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.26em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 550;
+  letter-spacing: 0;
   color: var(--m-dim);
 }
 
@@ -277,10 +279,9 @@ select:focus-visible {
   width: 100%;
   padding: 0.72rem 0.8rem;
   border-radius: var(--m-r);
-  font-size: 0.875rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 0.9375rem;
+  font-weight: 620;
+  letter-spacing: 0;
   color: var(--m-dim);
   text-align: left;
   transition: background 140ms ease-out, color 140ms ease-out, transform 120ms ease-out;
@@ -298,8 +299,23 @@ select:focus-visible {
   transform: scale(0.98);
 }
 .nav-item[aria-selected='true'] {
+  background: var(--m-gold-soft);
+  color: var(--m-text);
+}
+.nav-item .ico {
+  transition: color 140ms ease-out;
+}
+.nav-item[aria-selected='true'] .ico {
+  color: var(--m-gold);
+}
+.nav-item[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
   background: var(--m-gold);
-  color: var(--m-ink);
 }
 /* Connected: a green light on the Online tab. */
 .nav-item.live::after {
@@ -329,17 +345,15 @@ select:focus-visible {
   background: var(--m-tile);
 }
 .summary-label {
-  font-size: 0.625rem;
-  font-weight: 800;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0;
   color: var(--m-gold);
 }
 .summary-name {
   font-size: 1.0625rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 720;
+  letter-spacing: 0;
 }
 .summary-pad {
   font-size: 0.8125rem;
@@ -381,23 +395,13 @@ select:focus-visible {
 }
 .page-head h2 {
   margin: 0;
-  font-size: 2rem;
+  font-size: 2.25rem;
   line-height: 1;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.page-head h2::after {
-  content: '';
-  display: block;
-  width: 36px;
-  height: 3px;
-  margin-top: 12px;
-  border-radius: 2px;
-  background: var(--m-gold);
+  letter-spacing: -0.022em;
 }
 .page-head p {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   font-size: 0.9375rem;
   color: var(--m-dim);
 }
@@ -424,10 +428,9 @@ select:focus-visible {
   min-height: 96px;
 }
 .panel-title {
-  font-size: 0.6875rem;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: 0;
   color: var(--m-dim);
 }
 
@@ -584,6 +587,10 @@ select:focus-visible {
   opacity: 0;
   transition: opacity 320ms ease-out;
 }
+#menu .det-thumb img {
+  position: absolute;
+  inset: 0;
+}
 #menu .ready img {
   opacity: 1;
 }
@@ -621,10 +628,9 @@ select:focus-visible {
   height: 64px;
 }
 .chosen-change {
-  font-size: 0.6875rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: 0;
   color: var(--m-gold);
 }
 
@@ -636,9 +642,8 @@ select:focus-visible {
 }
 .card-name {
   font-size: 1rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0;
 }
 .card-role {
   font-size: 0.8125rem;
@@ -658,7 +663,7 @@ select:focus-visible {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   align-content: start;
-  gap: 12px;
+  gap: 0;
   min-height: 0;
   overflow-y: auto;
   margin: -3px;
@@ -673,16 +678,16 @@ select:focus-visible {
   gap: 10px;
   padding: 8px 8px 12px;
   text-align: left;
-  border-radius: var(--m-r);
-  background: var(--m-panel);
+  border-radius: 0;
+  background: rgba(24, 19, 14, 0.82);
   border: 1px solid var(--m-line);
-  -webkit-backdrop-filter: var(--m-blur);
-  backdrop-filter: var(--m-blur);
   transition: border-color 140ms ease-out, background 140ms ease-out, transform 160ms var(--spring);
+  margin: 0 -1px -1px 0;
 }
 .card:hover {
   border-color: var(--m-gold-line);
   background: rgba(44, 34, 22, 0.82);
+  z-index: 1;
 }
 .card:active {
   transform: scale(0.98);
@@ -690,6 +695,7 @@ select:focus-visible {
 .card[aria-selected='true'] {
   border-color: var(--m-gold);
   box-shadow: inset 0 0 0 1px var(--m-gold);
+  z-index: 2;
 }
 .card[aria-selected='true']::before {
   content: 'Selected';
@@ -701,10 +707,9 @@ select:focus-visible {
   border-radius: 3px;
   background: var(--m-gold);
   color: var(--m-ink);
-  font-size: 0.5625rem;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0;
 }
 .card .thumb {
   aspect-ratio: 9 / 5;
@@ -768,19 +773,17 @@ select:focus-visible {
 }
 .det-head h3 {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 1.75rem;
   line-height: 1.05;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-weight: 780;
+  letter-spacing: -0.02em;
 }
 .det-sub {
   display: block;
   margin-top: 5px;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0;
   color: var(--m-gold);
 }
 .det-blurb {
@@ -796,16 +799,15 @@ select:focus-visible {
 }
 .perks-title {
   margin: 0;
-  font-size: 0.625rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0;
   color: var(--m-dim);
 }
 .perk-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 9px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -814,10 +816,10 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px 10px 8px 12px;
+  padding: 0;
   border-radius: var(--m-r);
-  background: var(--m-gold-soft);
-  box-shadow: inset 2px 0 0 var(--m-gold);
+  background: none;
+  box-shadow: none;
 }
 .perk-name {
   font-size: 0.8125rem;
@@ -833,17 +835,17 @@ select:focus-visible {
 .arms {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 0 18px;
 }
 .arm {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: 10px;
   align-content: start;
-  padding: 10px;
-  border-radius: var(--m-r);
-  background: var(--m-tile);
-  border: 1px solid var(--m-line);
+  padding: 10px 0;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--m-line);
 }
 .arm .ico {
   grid-row: 1 / span 3;
@@ -855,10 +857,9 @@ select:focus-visible {
   display: block;
 }
 .arm-label {
-  font-size: 0.625rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0;
   color: var(--m-dim);
 }
 .arm-value {
@@ -887,10 +888,9 @@ select:focus-visible {
   font-size: 0.8125rem;
 }
 .bar-label {
-  font-size: 0.625rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0;
   color: var(--m-dim);
 }
 .bar-track {
@@ -938,10 +938,9 @@ select:focus-visible {
   border: 1px dashed var(--m-gold-line);
   border-radius: var(--m-r);
   text-align: center;
-  font-size: 0.8125rem;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 0.875rem;
+  font-weight: 650;
+  letter-spacing: 0;
   color: var(--m-gold);
 }
 #menu .btn.choose {
@@ -1061,69 +1060,70 @@ select:focus-visible {
 #ui canvas {
   display: block;
 }
+/* Two soft shades behind the instruments. They cost one flat layer; a blurred panel would have
+   the whole view re-filtered every frame. */
+.hud-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(460px 300px at 0% 100%, rgba(10, 9, 6, 0.5), transparent 72%),
+    radial-gradient(420px 220px at 50% 100%, rgba(10, 9, 6, 0.46), transparent 74%),
+    linear-gradient(180deg, rgba(10, 9, 6, 0.28), transparent 96px);
+}
 .hud-panel {
   position: absolute;
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  backdrop-filter: blur(14px) saturate(150%);
-  border: 1px solid var(--stroke);
-  border-radius: 14px;
+  text-shadow: var(--halo);
+  --dim: rgba(246, 243, 234, 0.94);
 }
 .hud-top {
-  top: 14px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 4px 6px 2px;
 }
 .hud-flight {
-  bottom: 16px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 8px 10px;
 }
 .hud-engine {
-  left: 16px;
-  bottom: 16px;
-  padding: 10px 12px 8px;
+  left: 22px;
+  bottom: 18px;
 }
 .hud-map {
-  right: 16px;
-  top: 14px;
-  padding: 6px;
-  border-radius: 18px;
+  right: 18px;
+  top: 16px;
 }
 .hud-map .cap {
   display: flex;
   justify-content: space-between;
-  padding: 4px 4px 0;
+  padding: 6px 1px 0;
   font-size: 0.6875rem;
+  font-weight: 600;
   color: var(--dim);
 }
 .hud-seed {
-  left: 16px;
-  top: 76px;
-  padding: 6px 11px;
-  font-size: 0.75rem;
+  left: 22px;
+  top: 66px;
+  font-size: 0.6875rem;
+  font-weight: 600;
   color: var(--dim);
   display: flex;
-  gap: 10px;
+  gap: 7px;
   align-items: baseline;
 }
 .hud-seed b {
-  font: 600 0.8125rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
-  letter-spacing: 0.06em;
-  color: var(--text);
+  font: 600 0.6875rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  letter-spacing: 0.04em;
+  color: var(--dim);
 }
 /* Time and weather card, top left. */
 .hud-sky {
-  left: 16px;
-  top: 14px;
-  height: 54px;
-  box-sizing: border-box;
-  padding: 7px 12px 7px 8px;
+  left: 20px;
+  top: 16px;
+  height: 42px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
 }
 .hud-sky .dial {
   flex: none;
@@ -1195,11 +1195,12 @@ select:focus-visible {
 }
 
 .hud-hint {
-  right: 16px;
-  bottom: 16px;
-  padding: 6px 11px;
+  right: 22px;
+  bottom: 20px;
   font-size: 0.75rem;
-  color: var(--dim);
+  font-weight: 550;
+  color: var(--text);
+  transition: opacity 900ms ease-out;
 }
 kbd {
   font: 600 0.6875rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
@@ -1210,6 +1211,12 @@ kbd {
   color: var(--text);
 }
 
+/* Read once, a hint steps back; a new one comes up at full strength. */
+.hud-hint.old {
+  opacity: 0.45;
+}
+
+/* Warnings are the caution panel's lamps: a dark lens in a frame, lit from behind. */
 .pills {
   position: absolute;
   top: 78px;
@@ -1221,43 +1228,41 @@ kbd {
   gap: 6px;
 }
 .pill {
-  padding: 0.3rem 0.8rem;
-  border-radius: 999px;
+  min-width: 132px;
+  padding: 0.36rem 0.8rem;
+  box-sizing: border-box;
+  text-align: center;
+  border-radius: 3px;
   font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-weight: 750;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
-  background: var(--glass-heavy);
-  border: 1px solid var(--stroke);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  animation: pill-in 220ms var(--spring) both;
+  background: rgba(16, 13, 9, 0.8);
+  border: 1.5px solid var(--stroke);
+  animation: pill-in 160ms ease-out both;
 }
 @keyframes pill-in {
   from { opacity: 0; transform: scale(0.92); }
 }
 .pill.caution {
-  color: #1b1500;
-  background: var(--warn);
-  border-color: transparent;
+  color: var(--warn);
+  border-color: var(--warn);
 }
 .pill.warning {
-  color: #fff;
-  background: var(--danger);
-  border-color: transparent;
+  color: #fff6f0;
+  background: #b5261b;
+  border-color: #ff7a66;
 }
 .pill.info {
-  color: var(--accent);
+  color: var(--text);
 }
 .pill.autohover {
-  color: #03210c;
-  background: var(--ok);
-  border-color: transparent;
+  color: var(--ok);
+  border-color: var(--ok);
 }
 .pill.autohover.standby {
-  color: var(--ok);
-  background: var(--glass-heavy);
-  border-color: rgba(48, 209, 88, 0.5);
+  color: var(--dim);
+  border-color: var(--stroke);
 }
 
 .banner {
@@ -1364,7 +1369,7 @@ kbd {
 }
 .bind button.listening {
   background: var(--accent);
-  color: #04202c;
+  color: var(--accent-ink);
 }
 .group-title {
   grid-column: 1 / -1;
@@ -1426,7 +1431,7 @@ kbd {
   color: var(--text);
   background: var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffffffa0' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
   border: 1px solid var(--stroke);
-  border-radius: 9px;
+  border-radius: 6px;
   padding: 0.38rem 1.8rem 0.38rem 0.7rem;
   cursor: pointer;
   transition: background-color 140ms ease-out;
@@ -1438,46 +1443,15 @@ kbd {
   color: #111;
 }
 
-.hud-flight {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.hud-flight .col {
-  width: 78px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.hud-flight .col.left {
-  align-items: flex-end;
-  text-align: right;
-}
-.hud-flight .col.right {
-  align-items: flex-start;
-}
-.hud-flight .big {
-  font-size: 1.75rem;
-  font-weight: 650;
-  line-height: 1.05;
-  letter-spacing: -0.02em;
-}
-.hud-flight .small {
-  font-size: 0.75rem;
-  color: var(--dim);
-  letter-spacing: 0.01em;
-}
-.hud-flight .small.alert {
-  color: var(--danger);
-  font-weight: 700;
-}
 .hud-top canvas,
 .hud-flight canvas,
 .hud-engine canvas {
   display: block;
 }
 .hud-map canvas.minimap {
-  border-radius: 12px;
+  border-radius: 4px;
+  outline: 1.5px solid rgba(246, 243, 234, 0.72);
+  box-shadow: 0 0 0 3px rgba(8, 8, 6, 0.4);
 }
 .hud-hint {
   display: flex;
@@ -1641,8 +1615,19 @@ kbd {
   gap: 8px;
   pointer-events: none;
 }
+/* In a match the score sits there first. */
+#ui:has(.match-hud) .hud-topstack {
+  top: 122px;
+}
+#ui:has(.mh-obj:not(:empty)) .hud-topstack {
+  top: 150px;
+}
+/* Compound and supply cards carry more than a line of text, so they alone get a backing. */
 .hud-topstack > .hud-panel {
   position: relative;
+  border-radius: 4px;
+  background: rgba(16, 13, 9, 0.72);
+  text-shadow: none;
 }
 .target-card {
   min-width: 230px;
@@ -1774,28 +1759,32 @@ kbd {
 }
 
 .hud-weapons {
-  left: 16px;
-  bottom: 178px;
-  min-width: 228px;
-  box-sizing: border-box;
-  padding: 8px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  left: 22px;
+  bottom: 172px;
+  display: grid;
+  /* One grid for all the rows, so the counts line up whatever the names are. */
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  gap: 5px 10px;
 }
 .hud-weapons .wrow {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 20px;
+  display: contents;
+}
+.hud-weapons .wrow > b {
+  justify-self: end;
 }
 .hud-weapons .wrow b {
-  font-size: 0.875rem;
-  font-weight: 650;
+  font-size: 1rem;
+  font-weight: 680;
 }
 .hud-weapons .wrow.low b {
   color: var(--warn);
+}
+.hud-weapons .label {
+  letter-spacing: 0.02em;
+  text-transform: none;
+  font-size: 0.8125rem;
+  white-space: nowrap;
 }
 /* The rest of a bomb bay's load: smaller, dimmer, so the selected type leads. */
 .hud-weapons .wrow b.small {
@@ -1805,19 +1794,23 @@ kbd {
   letter-spacing: 0.01em;
 }
 .hud-weapons kbd {
+  justify-self: start;
   white-space: nowrap;
   font-size: 0.625rem;
   color: var(--dim);
+  background: rgba(14, 12, 8, 0.4);
+  text-shadow: none;
 }
 .hud-weapons .pips {
   display: flex;
   gap: 3px;
 }
 .hud-weapons .pips i {
-  width: 6px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--fill-strong);
+  width: 5px;
+  height: 13px;
+  border-radius: 1px;
+  background: rgba(14, 12, 8, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 234, 0.35);
 }
 .hud-weapons .pips.dense {
   gap: 2px;
@@ -1827,8 +1820,10 @@ kbd {
 }
 .hud-weapons .pips i.full {
   background: var(--text);
+  box-shadow: 0 0 0 1px rgba(8, 8, 6, 0.55);
 }
 .hud-weapons .note {
+  grid-column: 1 / -1;
   font-size: 0.6875rem;
   color: var(--dim);
 }
@@ -1837,22 +1832,19 @@ kbd {
   position: absolute;
   left: 50%;
   top: 22%;
-  transform: translate(-50%, 6px) scale(0.96);
-  padding: 0.55rem 1.1rem;
-  border-radius: 999px;
+  transform: translate(-50%, 6px);
+  padding: 0.5rem 1.1rem;
+  border-radius: 4px;
   font-size: 0.9375rem;
   font-weight: 650;
-  letter-spacing: -0.005em;
   background: var(--glass-heavy);
   border: 1px solid var(--stroke);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
   opacity: 0;
-  transition: opacity 260ms ease-out, transform 360ms var(--spring);
+  transition: opacity 220ms ease-out, transform 320ms var(--spring);
 }
 .toast.on {
   opacity: 1;
-  transform: translate(-50%, 0) scale(1);
+  transform: translate(-50%, 0);
 }
 .toast.ok {
   color: #04210d;
@@ -1991,7 +1983,7 @@ kbd {
   box-shadow: none;
   border-left: 8px solid transparent;
   border-right: 8px solid transparent;
-  border-top: 11px solid var(--accent);
+  border-top: 11px solid var(--friend);
   filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9));
 }
 .marker.pilot span {
@@ -2158,48 +2150,80 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 40px;
-  width: min(380px, 100%);
+  width: min(560px, 100%);
 }
 #title.open .title-col {
   animation: slide-in 460ms var(--spring) both;
 }
 .title-brand h1 {
   margin: 0;
-  font-size: clamp(2.4rem, 4.6vw, 3.6rem);
-  line-height: 1;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-size: clamp(3.2rem, 7.2vw, 6.2rem);
+  line-height: 0.86;
+  font-weight: 900;
+  letter-spacing: -0.045em;
+  text-transform: uppercase;
 }
 .title-brand p {
-  margin: 10px 0 0;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--m-gold);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 0 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--m-text);
 }
+/* The hazard tape painted round the bay floor, at the head of the line. */
+.title-brand p::before {
+  content: '';
+  flex: none;
+  width: 64px;
+  height: 12px;
+  background: repeating-linear-gradient(115deg, var(--m-gold) 0 9px, #17120a 9px 18px);
+}
+
 .title-list {
+  width: min(400px, 100%);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 .title-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
-  padding: 14px 16px;
+  gap: 3px;
+  padding: 11px 16px 12px 20px;
   text-align: left;
-  border-radius: var(--m-r);
-  border: 1px solid transparent;
-  background: transparent;
   color: inherit;
-  transition: background 140ms ease-out, border-color 140ms ease-out, transform 100ms ease-out;
+  transition: background 140ms ease-out, transform 100ms ease-out;
+}
+/* A painted line down the left: faint for each way in, solid on the one you are at. */
+.title-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--m-gold);
+  opacity: 0.22;
+  transform-origin: 0 50%;
+  transition: opacity 120ms ease-out, transform 240ms var(--spring);
 }
 .title-item:hover,
+.title-item:focus-visible,
 .title-item[aria-expanded='true'] {
-  background: var(--m-tile);
-  border-color: var(--m-line-hi);
+  background: linear-gradient(90deg, rgba(242, 193, 78, 0.14), transparent 86%);
+}
+.title-item:hover::before,
+.title-item:focus-visible::before,
+.title-item[aria-expanded='true']::before {
+  opacity: 1;
+  transform: scaleX(1.6);
+}
+#title .title-item:focus-visible {
+  outline: none;
 }
 .title-item:active {
   transform: scale(0.98);
@@ -2230,8 +2254,8 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border-radius: 10px;
-  background: rgba(24, 19, 14, 0.8);
+  border-radius: var(--m-r);
+  background: rgba(24, 19, 14, 0.86);
   border-color: var(--m-line-hi);
 }
 .title-panel[hidden] {
@@ -2266,10 +2290,9 @@ kbd {
   background: var(--m-gold);
   border-color: transparent;
   color: var(--m-ink);
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  font-size: 0.875rem;
+  font-weight: 720;
+  letter-spacing: 0;
+  font-size: 1rem;
 }
 .title-panel .btn.primary:hover {
   background: var(--m-gold-hi);
@@ -2339,12 +2362,11 @@ kbd {
 }
 .card-group {
   grid-column: 1 / -1;
-  margin: 10px 2px 2px;
-  font-size: 0.6875rem;
+  margin: 18px 2px 8px;
+  font-size: 1rem;
   font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--m-gold);
+  letter-spacing: 0;
+  color: var(--m-text);
 }
 .card-group:first-child {
   margin-top: 0;
@@ -2354,7 +2376,7 @@ kbd {
 
 .match-hud {
   position: fixed;
-  top: 96px;
+  top: 62px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -2367,7 +2389,7 @@ kbd {
 .mh-bar {
   display: flex;
   align-items: stretch;
-  border-radius: 12px;
+  border-radius: 4px;
   overflow: hidden;
   padding: 0;
 }
@@ -2378,8 +2400,6 @@ kbd {
   padding: 6px 14px;
   font-size: 0.75rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .mh-side b {
   font-size: 1.375rem;
@@ -2408,8 +2428,6 @@ kbd {
 .mh-mode {
   font-size: 0.625rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--dim);
 }
 .mh-clock {
@@ -2424,7 +2442,7 @@ kbd {
   position: relative;
   min-width: 26px;
   padding: 3px 9px;
-  border-radius: 8px;
+  border-radius: 3px;
   font-size: 0.75rem;
   font-weight: 700;
   text-align: center;

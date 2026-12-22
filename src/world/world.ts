@@ -236,6 +236,11 @@ export class World {
     return this.arenaRunways;
   }
 
+  /** The runway whose graded ground is near this point, on either map. */
+  runwayAt(x: number, z: number): Airfield | null {
+    return this.arena ? this.arenaAirfieldAt(x, z) : this.airfieldAt(x, z);
+  }
+
   /** The battlefield runway whose graded ground is near this point, if any. */
   private arenaAirfieldAt(x: number, z: number): Airfield | null {
     for (const a of this.arenaAirfields()) if (Math.abs(a.x - x) < 600 && Math.abs(a.z - z) < a.length) return a;
@@ -311,7 +316,7 @@ export class World {
       // Lawns and yards in the suburbs, paving downtown.
       const paved = smoothstep(0.3, 0.75, dens);
       const k = smoothstep(0.02, 0.16, dens);
-      const lr = 0.33 + (0.47 - 0.33) * paved, lg = 0.46 + (0.47 - 0.46) * paved, lb = 0.24 + (0.46 - 0.24) * paved;
+      const lr = 0.33 + (0.41 - 0.33) * paved, lg = 0.44 + (0.405 - 0.44) * paved, lb = 0.24 + (0.395 - 0.24) * paved;
       out.r += (lr - out.r) * k;
       out.g += (lg - out.g) * k;
       out.b += (lb - out.b) * k;
@@ -347,7 +352,7 @@ export class World {
       }
     }
     // Airfields: mown grass, no trees, anywhere near the graded ground.
-    const air = this.arena ? this.arenaAirfieldAt(x, z) : this.airfieldAt(x, z);
+    const air = this.runwayAt(x, z);
     if (air) {
       const d = airfieldOutside(air, x, z);
       if (d < 60) {

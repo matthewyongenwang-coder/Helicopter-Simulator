@@ -19,10 +19,12 @@ import { Clouds } from '../render/clouds';
 import { Effects } from '../render/effects';
 import { Engine } from '../render/engine';
 import { Hangar } from '../render/hangar';
+import { GroundCover } from '../render/groundCover';
 import { PropSystem } from '../render/propSystem';
 import { Sky } from '../render/sky';
 import { TerrainSystem } from '../render/terrainSystem';
 import { Water } from '../render/water';
+import { warmWreckShader, Wreck, type WreckHit } from '../render/wreck';
 import type { Bindings } from '../sim/controls';
 import { KTS, Quat, RAD, Vec3 } from '../sim/math';
 import { FIXED_DT, Simulation } from '../sim/simulation';
@@ -39,7 +41,7 @@ import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
 import { WeatherSystem } from './weather';
 import { WorldEnvironment } from './worldEnv';
 import { CraterField } from '../world/craters';
-import { BuildingDamage } from './buildings';
+import { BuildingDamage, type BuildingEvent } from './buildings';
 import { BuildingView } from '../render/buildingView';
 import { SquadNav } from './squadNav';
 import { SquadSim } from './squads';
@@ -118,6 +120,7 @@ export class Game {
   readonly terrain: TerrainSystem;
   readonly water: Water;
   readonly props: PropSystem;
+  readonly cover: GroundCover;
   readonly sky: Sky;
   readonly rig: CameraRig;
   /** The menu's backdrop: the chosen aircraft parked indoors, away from the helipads. */
@@ -138,6 +141,8 @@ export class Game {
   /** Infantry: squads on foot, and what they look like. */
   readonly squads: SquadSim;
   readonly squadView: SquadView;
+  /** Buildings cut through or brought down this frame, for the audio. */
+  buildingEvents: BuildingEvent[] = [];
   /** Combat events from this frame, for the HUD and audio. */
   combatEvents: CombatEvent[] = [];
   /** Supply points and the ground crew; events from this frame. */
@@ -227,12 +232,22 @@ export class Game {
   private readonly camVel = { x: 0, y: 0, z: 0 };
   private discX = 0;
   private discZ = 0;
-  private charred = false;
+  /** The broken-up airframe, once this aircraft is destroyed. */
+  wreck: Wreck | null = null;
+  /** Knocks our own wreckage took this frame; whoever hears them empties the list. */
+  get wreckHits(): WreckHit[] {
+    return this.wreck?.hits ?? [];
+  }
+  private wreckImpacts = 0;
+  /** It has hit the ground hard enough to blow up there: once is enough. */
+  private wreckBlast = false;
   private castsShadow = true;
   private envScene = new THREE.Scene();
   private pmrem!: THREE.PMREMGenerator;
   private envTarget: THREE.WebGLRenderTarget | null = null;
   private envTimer = 0;
+  /** The light the environment map was drawn in (hours and overcast, in steps worth a redraw). */
+  private envKey = 0;
   private shadowR = 0;
   private readonly shadowTmp = { fwd: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), c: new THREE.Vector3() };
   private cloudDrift = new THREE.Vector2();
@@ -262,9 +277,11 @@ export class Game {
       onForestRemove: (cx, cz) => this.trees.removeCell(cx, cz),
       isFelled: (key) => this.trees.felled.has(key),
     });
+    this.cover = new GroundCover(this.engine, this.pool, this.props.eye);
     this.hangar = new Hangar(this.engine);
     this.rig = new CameraRig(this.engine, (x, z) => this.env.ground(x, z));
     this.effects = new Effects(this.engine);
+    warmWreckShader(this.engine.scene);
     this.combat = new Combat(this.world, { hit: (amount, reason, crit) => this.sim.body.takeHit(amount, reason, crit) });
     this.combat.craters = this.craters;
     this.buildings = new BuildingDamage(this.env.colliders);
@@ -448,7 +465,9 @@ export class Game {
     this.model = buildVehicleModel(data);
     this.hangar.show(data);
     this.engine.scene.add(this.model.root);
-    this.charred = false;
+    this.wreck?.dispose();
+    this.wreck = null;
+    this.wreckBlast = false;
     this.castsShadow = true;
     this.effects.reset();
     this.combat.matchRules = !!this.match;
@@ -657,6 +676,7 @@ export class Game {
     e.toScene(this.renderPos.x, this.renderPos.y, this.renderPos.z, m.root.position);
     m.root.quaternion.set(this.renderQ.x, this.renderQ.y, this.renderQ.z, this.renderQ.w);
     this.animateModel(dt);
+    this.updateWreck(live ? dt : 0);
     // Multiplayer: other aircraft are posed once the origin for this frame is set.
     this.onNet?.(dt);
     const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside;
@@ -678,6 +698,8 @@ export class Game {
     // Inside, the parts that would block the view go; the gunner's sight hides only the hull, as before.
     for (const o of m.hideInside ?? []) o.visible = true;
     m.shell.visible = true;
+    // (The landing light hangs on the root, not in here: a light that comes or goes makes every shader rebuild.)
+    m.exterior.visible = !this.wreck;
     if (inside) for (const o of m.hideInside ?? [m.shell]) o.visible = false;
     if (sight) m.shell.visible = false;
     // The gunship's sensor looks out from under the nose: none of the airframe is in its picture.
@@ -687,7 +709,7 @@ export class Game {
     // A tank's or IFV's turret is a small closed space: screen-space occlusion only smears its walls.
     this.engine.aoAmount = inside && m.kind === 'ground' ? 0.15 : 1;
     if (inside) {
-      m.updateCockpit({ tel: h.tel, x: h.pos.x, z: h.pos.z, engine: h.engine, stickPitch: h.cmd.wx, stickRoll: h.cmd.wz, daylight: this.sky.daylight, dt, veh: this.vehicleFeed() });
+      m.updateCockpit({ tel: h.tel, x: h.pos.x, z: h.pos.z, engine: h.engine, stickPitch: h.cmd.wx, stickRoll: h.cmd.wz, daylight: this.sky.daylight, sun: this.sky.uniforms.uSunDir.value, rain: this.weather.cur.precip * (1 - this.weather.cur.snow), dt, veh: this.vehicleFeed() });
     }
 
     const w = this.rig.world;
@@ -701,6 +723,7 @@ export class Game {
     this.terrain.update(w.x, w.y, w.z);
     const night = 1 - THREE.MathUtils.smoothstep(this.sky.daylight, 0.12, 0.5);
     this.props.update(w.x, w.y, w.z, night, this.sky.fog.density);
+    this.cover.update(w.x, w.z, w.y - this.env.ground(w.x, w.z));
     if (!this.ready && this.terrain.settled && this.props.settled && this.terrain.stats.generated > 0) this.ready = true;
     this.focus.copy(m.root.position);
     this.sky.update(this.focus);
@@ -748,14 +771,6 @@ export class Game {
         if ((o as THREE.Mesh).isMesh && o.parent !== m.cockpit) o.castShadow = casts && !(o === m.rotorBlur || o === m.tailBlur);
       });
     }
-    if (h.destroyed && !this.charred) {
-      this.charred = true;
-      for (const mat of m.materials) {
-        mat.color.multiplyScalar(0.16);
-        mat.roughness = 1;
-        mat.metalness = 0;
-      }
-    }
     // Lights: steady nav lights and a flashing beacon whenever the aircraft has power.
     const powered = h.engine !== 'off' || n > 0.05;
     const t = this.engine.timeUniform.value;
@@ -764,6 +779,50 @@ export class Game {
     m.beacon.color.setHex(0xff2010).multiplyScalar(powered && t % 1.1 < 0.12 ? 4 : 0.05);
     m.landingLight.intensity += ((this.landingLightOn && powered ? 900 : 0) - m.landingLight.intensity) * Math.min(1, dt * 8);
   }
+
+  /**
+   * Destroyed: the airframe comes apart. Being shot down or blown up tears off most of what can
+   * come off; a crash takes what the speed of it would, and every later knock may take more.
+   */
+  private updateWreck(dt: number): void {
+    const h = this.sim.body, t = h.tel, speed = h.vel.len();
+    // How much speed the last frame took off: by the time a crash is seen here, the body has already stopped.
+    const lost = Math.max(0, this.pace - speed);
+    this.pace = speed;
+    if (!h.destroyed) return;
+    const W = this.wreckSpin.set(h.omega.x, h.omega.y, h.omega.z).applyQuaternion(this.model.root.quaternion);
+    let blow = 0;
+    if (!this.wreck) {
+      const d = this.aircraft;
+      this.wreck = new Wreck(this.engine, this.effects, this.env, d, this.model);
+      this.wreck.update(0, this.renderPos.x, this.renderPos.y, this.renderPos.z, this.model.root.quaternion, h.vel, W);
+      const wet = /ditch|drown|water/i.test(h.destroyedReason);
+      const crash = /crash|strike|struck|landing|wreck|damage/i.test(h.destroyedReason);
+      const hard = wet ? 4 : crash ? 4 + Math.max(t.lastImpact, lost, speed * 0.5) : 25;
+      this.wreck.shatter(hard, isHeli(d) ? d.rotor.tipSpeed * Math.max(0.3, h.rotorN) : 0);
+      this.wreckImpacts = t.impactCount;
+      if (crash) blow = Math.max(t.lastImpact, lost, speed * 0.6);
+      // Nobody is left inside to look out.
+      if (this.rig.mode === 'cockpit') this.rig.mode = 'chase';
+      this.rig.gunship = false;
+      this.rig.kick(1.2);
+    } else if (t.impactCount !== this.wreckImpacts) {
+      this.wreckImpacts = t.impactCount;
+      blow = Math.max(t.lastImpact, lost);
+      this.wreck.shatter(blow * 1.1);
+      if (blow > 5) this.rig.kick(Math.min(1.2, blow / 20));
+    }
+    // Hitting the ground at speed: what fuel is left goes up, and the wreck digs itself a hole.
+    if (blow > 14 && !this.wreckBlast && t.surfaceKind !== 1 && t.radarAlt < 12) {
+      this.wreckBlast = true;
+      const p = this.renderPos;
+      this.injected.push({ type: 'explosion', x: p.x, y: Math.max(p.y - h.restHeight, this.env.ground(p.x, p.z)) + 0.3, z: p.z, size: Math.min(1.7, 0.45 + blow / 60) });
+    }
+    this.wreck.update(dt, this.renderPos.x, this.renderPos.y, this.renderPos.z, this.model.root.quaternion, h.vel, W);
+  }
+  private readonly wreckSpin = new THREE.Vector3();
+  /** The body's speed when last looked at, m/s. */
+  private pace = 0;
 
   /** Sun shadows around the aircraft, and an environment map of the sky for reflections. */
   private setupLighting(): void {
@@ -833,16 +892,19 @@ export class Game {
     sun.updateMatrixWorld();
   }
 
-  /** Re-render the sky into the environment map every couple of seconds as the light changes. */
+  /** Re-render the sky into the environment map once the light has changed enough to show (it costs a hitch). */
   private updateEnvironmentMap(dt: number): void {
     this.envTimer -= dt;
     if (this.envTimer > 0 && this.envTarget) return;
     this.envTimer = 2;
+    const s = this.sky, key = s.timeOfDay * 6 + s.overcast * 12;
+    if (this.envTarget && Math.abs(key - this.envKey) < 1) return;
+    this.envKey = key;
     const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 100);
     this.envTarget?.dispose();
     this.envTarget = rt;
     this.engine.scene.environment = rt.texture;
-    this.engine.scene.environmentIntensity = 0.35 + 0.45 * this.sky.daylight;
+    this.engine.scene.environmentIntensity = 0.8 + 0.3 * this.sky.daylight;
   }
 
   /** The gunship's reticle on screen (normalised device coordinates), outside the sensor's own view. */
@@ -1025,13 +1087,15 @@ export class Game {
       this.combatEvents.push(...this.injected);
       this.injected.length = 0;
     }
+    if (this.wreck) for (const e of this.combatEvents) if (e.type === 'explosion' && !e.show) this.wreck.blast(e.x, e.y, e.z, e.size);
     // Paused, only other pilots' blasts still change the ground and buildings, so this client
     // keeps the same world as everyone else.
     this.dig(this.paused ? this.combatEvents.filter((e) => 'remote' in e && e.remote) : this.combatEvents);
     const bev = this.buildings.takeEvents();
     for (const e of bev) if (e.type === 'collapsed' && !e.remote) this.collapsedHere.push(e.b.id);
+    this.buildingEvents = bev;
     if (this.collapsedHere.length > 50) this.collapsedHere.splice(0, this.collapsedHere.length - 50);
-    this.buildingView.update(bev);
+    this.buildingView.update(this.paused ? 0 : dt, bev);
     this.updateTrees(h);
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
@@ -1076,14 +1140,15 @@ export class Game {
         if (cal >= 10 || Math.random() < 0.5) this.combatView.groundHit(e.x, e.y, e.z, this.earthAt(e.x, e.z));
       } else if (e.type === 'explosion') {
         if (e.show) continue;
-        this.buildings.blast(e.x, e.y, e.z, 750 * e.size, 4 + 3.5 * e.size);
+        this.buildings.blast(e.x, e.y, e.z, 1100 * e.size, 5 + 4.5 * e.size);
         this.trees.blast(e.x, e.y, e.z, 500 * e.size, 4 + 5 * e.size);
         const g = this.combat.surface(e.x, e.z, 0);
         if (g <= 0.05 || e.y - g > 1.5 + 2.5 * e.size) continue;
         const s = e.size;
         // Closer to the ground digs deeper; an airburst a few metres up only scorches and scoops.
         const near = 1 - Math.max(0, e.y - g) / (1.5 + 2.5 * s);
-        this.craters.add(e.x, e.z, 1.0 + 1.6 * s, (0.3 + 0.75 * s) * (0.35 + 0.65 * near), 0.9);
+        this.craters.blast(e.x, e.z, 1.5 + 2.6 * s, (0.6 + 1.35 * s) * (0.35 + 0.65 * near), 0.95);
+        this.cover.clear(e.x, e.z, 2.4 + 3.9 * s);
         this.combatView.groundBlast(e.x, g, e.z, s, this.rockAt(e.x, e.z), this.earthAt(e.x, e.z));
       }
     }
@@ -1177,7 +1242,7 @@ export class Game {
     this.water.setWind(W.windX, W.windZ, cur.chop * (0.7 + W.windSpeed / 14));
   }
 
-  /** Jets: gear travel, afterburner, control surfaces. Ground: turret, gun, wheels. Both: scorched when wrecked. */
+  /** Jets: gear travel, afterburner, control surfaces. Ground: turret, gun, wheels. */
   private animateVehicle(dt: number): void {
     const b = this.sim.body, m = this.model;
     if (b instanceof Jet) {
@@ -1252,14 +1317,6 @@ export class Game {
         const firing = this.combatInput.gun && this.combat.gunAmmo > 0 && !b.destroyed;
         this.gatlingSpin += ((firing ? 60 : 0) - this.gatlingSpin) * Math.min(1, dt * (firing ? 8 : 1.5));
         for (const g of m.gatlings) g.rotation.z += this.gatlingSpin * dt;
-      }
-    }
-    if (b.destroyed && !this.charred) {
-      this.charred = true;
-      for (const mat of m.materials) {
-        mat.color.multiplyScalar(0.16);
-        mat.roughness = 1;
-        mat.metalness = 0;
       }
     }
   }

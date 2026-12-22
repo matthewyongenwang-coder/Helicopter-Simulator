@@ -20,7 +20,7 @@ export function renderThumbnails(ids: readonly string[], width = 360, height = 2
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.25;
+  renderer.toneMappingExposure = 1.9;
 
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xfff1dc, 0x2a2118, 1.6));
@@ -47,11 +47,12 @@ export function renderThumbnails(ids: readonly string[], width = 360, height = 2
     box.setFromObject(m.exterior);
     box.getCenter(centre);
     box.getSize(size);
-    // Fit the bounding sphere to the narrower of the two view angles.
+    // Fit the bounding sphere to the narrower of the two view angles, then come closer: the
+    // sphere is mostly rotor or wing, and the hull is what tells one from another.
     const radius = size.length() / 2;
     const vFov = THREE.MathUtils.degToRad(camera.fov);
     const fit = Math.min(vFov, 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect));
-    const dist = (radius / Math.sin(fit / 2)) * 0.66;
+    const dist = (radius / Math.sin(fit / 2)) * 0.5;
     camera.position.copy(centre).addScaledVector(view, dist);
     camera.lookAt(centre);
     renderer.render(scene, camera);

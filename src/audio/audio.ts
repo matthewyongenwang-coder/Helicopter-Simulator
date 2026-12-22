@@ -1,6 +1,7 @@
 import { isHeli, kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import type { AircraftVisual } from '../data/aircraftVisual';
 import { Warn } from '../sim/types';
+import type { SynthJob, SynthTake } from './synthWorker';
 
 /** What the sound needs from the simulation each frame. */
 export interface AudioFrame {
@@ -30,15 +31,18 @@ export interface AudioFrame {
 /**
  * Engine and rotor sound synthesised with Web Audio, no samples.
  *
- *   rotor:   noise amplitude-modulated by a pulse train at the blade-passing
- *            frequency (the "wop"), plus a low thump at the same rate
+ *   rotor:   baked blade passages at the blade-passing rate: the push of each blade,
+ *            and over it the hard slap of a blade cutting its own wake; plus the
+ *            tail rotor's buzz
  *   turbine: two detuned tones at the gas-generator frequency and a hiss
  *   gearbox: a filtered sawtooth rumble
+ *   ground:  a diesel's firing or a turbine's whine, and track links on the sprocket
  *   wind, rain: filtered noise
  *   alerts:  master caution chime, autohover tones
- *   events:  layered blasts (shock, thump, body, rumble, debris), ground
- *            impacts and thunder, built from brown and pink noise through an
- *            outdoor reverb, so they land as dull and heavy, never metallic
+ *   events:  guns, blasts, strikes, crashes and falling masonry, modelled sample by
+ *            sample and baked once in a worker (see `synth`), then placed: late by the
+ *            distance, dulled by the air, to the side they came from, with an outdoor
+ *            reverb behind them
  */
 export class FlightAudio {
   private ctx: AudioContext | null = null;
@@ -52,14 +56,22 @@ export class FlightAudio {
   private reverbIn!: GainNode;
   /** Soft saturation for blasts: weight without the harsh edge of clipping. */
   private boomBus!: WaveShaperNode;
+  /** The baked sounds, by name, each with its takes. */
+  private bank = new Map<string, AudioBuffer[]>();
+  private baker: Worker | null = null;
+  private lastTake = new Map<string, number>();
+  /** One-shots sounding now. */
+  private voices = 0;
+  /** A rotary gun held down, and when it falls silent unless another round goes. */
+  private burst: { src: AudioBufferSourceNode; gain: GainNode; key: string; until: number; mm: number } | null = null;
   private nodes: { stop(): void }[] = [];
   private p: {
-    slapOsc: OscillatorNode;
-    slapDepth: GainNode;
+    push: AudioBufferSourceNode;
+    pushGain: GainNode;
+    slap: AudioBufferSourceNode;
     slapGain: GainNode;
-    slapFilter: BiquadFilterNode;
-    thumpOsc: OscillatorNode;
-    thumpGain: GainNode;
+    tail: OscillatorNode;
+    tailGain: GainNode;
     turbA: OscillatorNode;
     turbB: OscillatorNode;
     turbGain: GainNode;
@@ -83,10 +95,12 @@ export class FlightAudio {
     abGain: GainNode;
     engine: OscillatorNode;
     engine2: OscillatorNode;
+    diesel: AudioBufferSourceNode;
+    dieselGain: GainNode;
+    dieselFilter: BiquadFilterNode;
     engineGain: GainNode;
     engineFilter: BiquadFilterNode;
-    clatter: OscillatorNode;
-    clatterDepth: GainNode;
+    clatter: AudioBufferSourceNode;
     clatterGain: GainNode;
     windGain: GainNode;
     windFilter: BiquadFilterNode;
@@ -145,7 +159,47 @@ export class FlightAudio {
     this.boomBus.curve = softClipCurve(2.0);
     this.boomBus.oversample = '2x';
     this.boomBus.connect(this.outside);
+    this.bake();
     if (this.aircraft && this.visual) this.build();
+  }
+
+  /** Have the worker make the sounds; each is usable as soon as it lands. */
+  private bake(): void {
+    const w = (this.baker = new Worker(new URL('./synthWorker.ts', import.meta.url), { type: 'module' }));
+    w.onmessage = (e: MessageEvent<SynthTake>) => {
+      const { name, data } = e.data, ctx = this.ctx!;
+      const buf = ctx.createBuffer(1, data.length, BAKE_RATE);
+      buf.copyToChannel(data as Float32Array<ArrayBuffer>, 0);
+      const takes = this.bank.get(name);
+      if (takes) takes.push(buf);
+      else this.bank.set(name, [buf]);
+      // The running engine was built before its own sound was ready.
+      if (name.endsWith(':slap') || name === 'burner') this.build();
+    };
+    // The rotor first: it is heard at once.
+    if (this.aircraft) this.rotorKey(this.aircraft);
+    w.postMessage({ sr: BAKE_RATE } satisfies SynthJob);
+  }
+
+  /** This helicopter's rotor, baked on first use. */
+  private rotorKey(d: VehicleSpec): string {
+    if (!isHeli(d)) return '';
+    const bpf = (d.rotor.tipSpeed / (Math.PI * d.rotor.diameter)) * d.rotor.blades, key = `rotor${d.rotor.blades}@${bpf.toFixed(1)}`;
+    if (!this.bank.has(`${key}:push`) && this.baker) {
+      this.bank.set(`${key}:push`, []);
+      this.baker.postMessage({ sr: BAKE_RATE, rotor: { key, blades: d.rotor.blades, bpf } } satisfies SynthJob);
+    }
+    return key;
+  }
+
+  /** A baked loop as a source, silent until it has been baked. */
+  private loopOf(name: string): AudioBufferSourceNode {
+    const s = this.ctx!.createBufferSource();
+    s.buffer = this.bank.get(name)?.[0] ?? null;
+    s.loop = true;
+    s.start();
+    this.nodes.push(s);
+    return s;
   }
 
   setVolume(v: number): void {
@@ -209,27 +263,17 @@ export class FlightAudio {
       return;
     }
     this.e = null;
-    const ctx = this.ctx!, v = this.visual!.audio;
+    const v = this.visual!.audio;
     const out = this.outside;
 
-    // A sharp, one-sided pulse per blade passage: the sum of harmonics with a soft rolloff.
-    const H = 24;
-    const real = new Float32Array(H), imag = new Float32Array(H);
-    for (let k = 1; k < H; k++) real[k] = Math.pow(0.86 - 0.18 * (1 - v.slap), k) * (1 + 0.6 * v.slap);
-    const pulse = ctx.createPeriodicWave(real, imag);
-
-    // Rotor "wop": band-passed noise whose loudness follows the pulse.
-    const slapGain = this.gain(0);
-    const slapDepth = this.gain(0);
-    const slapOsc = this.osc(pulse, 15);
-    slapOsc.connect(slapDepth).connect(slapGain.gain);
-    const slapFilter = this.filter('bandpass', 420, 0.8);
-    this.noiseSource().connect(slapFilter).connect(slapGain).connect(out);
-
-    // Low thump at the same rate.
-    const thumpGain = this.gain(0);
-    const thumpOsc = this.osc(pulse, 15);
-    thumpOsc.connect(this.filter('lowpass', 140, 0.9)).connect(thumpGain).connect(out);
+    const key = this.rotorKey(this.aircraft!);
+    const pushGain = this.gain(0), slapGain = this.gain(0), tailGain = this.gain(0);
+    const push = this.loopOf(`${key}:push`), slap = this.loopOf(`${key}:slap`);
+    push.connect(pushGain).connect(out);
+    slap.connect(slapGain).connect(out);
+    // The tail rotor: small, fast blades, so a buzz rather than a beat.
+    const tail = this.osc('sawtooth', 60);
+    tail.connect(this.filter('lowpass', 420, 0.8)).connect(tailGain).connect(out);
 
     // Turbine whine: two tones a little apart, and combustion hiss.
     const turbGain = this.gain(0);
@@ -255,8 +299,7 @@ export class FlightAudio {
     const rainFilter = this.filter('highpass', 1800, 0.4);
     this.noiseSource().connect(rainFilter).connect(rainGain).connect(this.master);
 
-
-    this.p = { slapOsc, slapDepth, slapGain, slapFilter, thumpOsc, thumpGain, turbA, turbB, turbGain, hissGain, hissFilter, rumble, rumbleGain, windGain, windFilter, rainGain, rainFilter };
+    this.p = { push, pushGain, slap, slapGain, tail, tailGain, turbA, turbB, turbGain, hissGain, hissFilter, rumble, rumbleGain, windGain, windFilter, rainGain, rainFilter };
   }
 
   /**
@@ -279,12 +322,7 @@ export class FlightAudio {
     this.nodes.push(roar);
     roar.connect(roarFilter).connect(roarGain).connect(out);
     const abGain = this.gain(0);
-    const ab = ctx.createBufferSource();
-    ab.buffer = this.brown;
-    ab.loop = true;
-    ab.start();
-    this.nodes.push(ab);
-    ab.connect(this.filter('lowpass', 220, 0.8)).connect(abGain).connect(out);
+    this.loopOf('burner').connect(abGain).connect(out);
     const engineGain = this.gain(0);
     const engineFilter = this.filter('lowpass', 300, 1.4);
     const engine = this.osc('sawtooth', 30);
@@ -292,17 +330,16 @@ export class FlightAudio {
     engine.connect(engineFilter);
     engine2.connect(this.gain(0.5)).connect(engineFilter);
     engineFilter.connect(engineGain).connect(out);
-    const clatterGain = this.gain(0);
-    const clatterDepth = this.gain(0);
-    const clatter = this.osc('square', 10);
-    clatter.connect(clatterDepth).connect(clatterGain.gain);
-    this.noiseSource().connect(this.filter('bandpass', 900, 1.2)).connect(clatterGain).connect(out);
+    const diesel = this.loopOf('diesel'), dieselGain = this.gain(0), dieselFilter = this.filter('lowpass', 900, 0.7);
+    diesel.connect(dieselFilter).connect(dieselGain).connect(out);
+    const clatter = this.loopOf('tracks'), clatterGain = this.gain(0);
+    clatter.connect(clatterGain).connect(out);
     const windGain = this.gain(0);
     const windFilter = this.filter('lowpass', 400, 0.5);
     this.noiseSource().connect(windFilter).connect(windGain).connect(this.master);
     const rainGain = this.gain(0);
     this.noiseSource().connect(this.filter('highpass', 1800, 0.4)).connect(rainGain).connect(this.master);
-    this.e = { whine, whineGain, roarGain, roarFilter, abGain, engine, engine2, engineGain, engineFilter, clatter, clatterDepth, clatterGain, windGain, windFilter, rainGain };
+    this.e = { whine, whineGain, roarGain, roarFilter, abGain, engine, engine2, engineGain, engineFilter, diesel, dieselGain, dieselFilter, clatter, clatterGain, windGain, windFilter, rainGain };
   }
 
   private updateEngine(f: AudioFrame): void {
@@ -320,41 +357,42 @@ export class FlightAudio {
       set(e.engine.frequency, bpf, 0.3);
       set(e.engine2.frequency, bpf * 0.5 + 0.7, 0.3);
       set(e.engineFilter.frequency, 180 + 420 * n * (0.6 + 0.4 * f.torque));
-      set(e.engineGain.gain, 0.14 * n * (0.5 + 0.5 * f.torque) * quiet * (f.cockpit ? 0.8 : 1));
+      set(e.engineGain.gain, 0.3 * n * (0.5 + 0.5 * f.torque) * quiet * (f.cockpit ? 0.8 : 1));
       set(e.whine.frequency, 700 + 1500 * n, 0.25);
       set(e.whineGain.gain, 0.006 * n * n * quiet);
-      set(e.roarGain.gain, 0.07 * n * n * (0.5 + 0.5 * f.torque) * quiet * inside);
+      set(e.roarGain.gain, 0.18 * n * n * (0.5 + 0.5 * f.torque) * quiet * inside);
       set(e.roarFilter.frequency, 220 + 700 * n);
       set(e.abGain.gain, 0);
       set(e.clatterGain.gain, 0);
+      set(e.dieselGain.gain, 0);
     } else if (this.mode === 'jet') {
       set(e.whine.frequency, 900 + 4200 * n, 0.2);
-      set(e.whineGain.gain, 0.012 * n * n * quiet * (f.cockpit ? 1.4 : 1));
-      set(e.roarGain.gain, 0.16 * n * n * (0.6 + 0.4 * f.torque) * quiet * inside);
+      set(e.whineGain.gain, 0.022 * n * n * quiet * (f.cockpit ? 1.4 : 1));
+      set(e.roarGain.gain, 0.6 * n * n * (0.6 + 0.4 * f.torque) * quiet * inside);
       set(e.roarFilter.frequency, 300 + 1500 * n);
-      set(e.abGain.gain, (f.afterburner ? 0.55 : 0) * quiet * inside, 0.25);
+      set(e.abGain.gain, (f.afterburner ? 0.6 : 0.14 * n * f.torque) * quiet * inside, 0.25);
       set(e.engineGain.gain, 0);
       set(e.clatterGain.gain, 0);
+      set(e.dieselGain.gain, 0);
     } else {
       const g = d as { class?: string; tracked?: boolean };
       const turbine = g.class === 'mbt';
       const speed = f.groundSpeed ?? 0;
       // Firing note: about 25 Hz at idle to 75 Hz flat out (diesels); the tank's turbine whines instead.
       const fire = 22 + 55 * n;
-      set(e.engine.frequency, fire, 0.12);
-      set(e.engine2.frequency, fire / 2, 0.12);
-      set(e.engineFilter.frequency, 160 + 500 * n * (0.5 + 0.5 * f.torque));
-      set(e.engineGain.gain, (turbine ? 0.05 : 0.16) * (0.4 + 0.6 * n) * quiet);
+      set(e.engineGain.gain, 0);
+      set(e.diesel.playbackRate, fire / 50, 0.12);
+      set(e.dieselFilter.frequency, 500 + 2200 * n * (0.4 + 0.6 * f.torque));
+      set(e.dieselGain.gain, (turbine ? 0 : 0.36) * (0.45 + 0.55 * n) * (0.7 + 0.3 * f.torque) * quiet);
       set(e.whine.frequency, turbine ? 1800 + 2600 * n : 700 + 500 * n, 0.2);
-      set(e.whineGain.gain, (turbine ? 0.02 : 0.003) * n * quiet);
-      set(e.roarGain.gain, (turbine ? 0.08 : 0.03) * n * (0.4 + 0.6 * f.torque) * quiet);
+      set(e.whineGain.gain, (turbine ? 0.026 : 0.003) * n * quiet);
+      set(e.roarGain.gain, (turbine ? 0.24 : 0.05) * n * (0.4 + 0.6 * f.torque) * quiet);
       set(e.roarFilter.frequency, 250 + 700 * n);
       set(e.abGain.gain, 0);
       // Track links strike the sprocket about every 15 cm; tyres only hiss.
-      const clat = g.tracked ? Math.min(140, speed / 0.15) : speed / 0.9;
-      set(e.clatter.frequency, Math.max(0.5, clat));
-      set(e.clatterDepth.gain, g.tracked ? 0.5 : 0.15);
-      set(e.clatterGain.gain, (g.tracked ? 0.06 : 0.02) * Math.min(1, speed / 3) * quiet);
+      set(e.clatter.playbackRate, Math.max(0.12, Math.min(2.4, speed / (g.tracked ? 0.15 : 0.9) / 20)));
+      set(e.clatterGain.gain, (g.tracked ? 0.26 : 0) * Math.min(1, speed / 3) * quiet);
+      if (!g.tracked) set(e.roarGain.gain, (0.03 * n + 0.05 * Math.min(1, speed / 22)) * quiet);
     }
     const w = Math.min(1, f.airspeed / (this.mode === 'jet' ? 250 : 40));
     set(e.windGain.gain, (0.01 + 0.2 * w * w) * quiet * (f.cockpit ? 0.4 : 1));
@@ -364,6 +402,7 @@ export class FlightAudio {
   }
 
   update(f: AudioFrame): void {
+    if (this.ctx && this.burst && this.ctx.currentTime > this.burst.until) this.endBurst();
     if (this.ctx && this.e && this.aircraft && this.mode !== 'heli') {
       this.updateEngine(f);
       return;
@@ -378,19 +417,18 @@ export class FlightAudio {
     const ngTarget = f.engineOn ? Math.max(0.62, f.rotorN * (0.9 + 0.12 * f.torque)) : 0;
     this.ng += (ngTarget - this.ng) * Math.min(1, f.dt * (f.engineOn ? 0.9 : 0.35));
 
-    const R = d.rotor.diameter / 2;
-    const rps = (d.rotor.tipSpeed / (2 * Math.PI * R)) * f.rotorN;
-    const bpf = Math.max(0.01, rps * d.rotor.blades);
     const n = Math.min(1, f.rotorN);
     const load = Math.max(0, Math.min(1.6, f.load));
     // Slap grows with blade load, airspeed and descent through the wake.
     const slap = n * n * (0.25 + 0.5 * load + 0.008 * f.airspeed + 0.9 * f.slapBoost) * (0.6 + 0.6 * v.slap);
-    set(p.slapOsc.frequency, bpf);
-    set(p.thumpOsc.frequency, bpf);
-    set(p.slapDepth.gain, 0.5 * slap * v.gain * quiet);
-    set(p.slapGain.gain, 0.04 * slap * v.gain * quiet);
-    set(p.slapFilter.frequency, 280 + 260 * load + 300 * f.slapBoost);
-    set(p.thumpGain.gain, 0.22 * n * n * (0.4 + 0.6 * load) * v.gain * quiet);
+    const turn = Math.max(0.03, f.rotorN), tr = this.visual.tailRotor;
+    set(p.push.playbackRate, turn);
+    set(p.slap.playbackRate, turn);
+    set(p.pushGain.gain, 0.42 * n * n * (0.4 + 0.6 * load) * v.gain * quiet);
+    set(p.slapGain.gain, 0.26 * slap * v.gain * quiet);
+    // Tail blades run at about the main rotor's tip speed on a far smaller circle.
+    set(p.tail.frequency, Math.max(1, (d.rotor.tipSpeed / (2 * Math.PI * Math.max(0.3, tr[1]))) * tr[2] * f.rotorN));
+    set(p.tailGain.gain, 0.022 * n * n * (0.6 + 0.4 * f.torque) * v.gain * (f.cockpit ? 0.5 : 1) * quiet);
 
     const ng = this.ng;
     set(p.turbA.frequency, v.turbineHz * (0.25 + 0.75 * ng), 0.15);
@@ -476,94 +514,140 @@ export class FlightAudio {
     o.stop(t + dur + 0.15);
   }
 
-  /** One round from the aircraft's own gun: a sharp report over a low thump. */
-  gunShot(heavy: boolean): void {
-    this.noiseHit(heavy ? 0.42 : 0.3, 'lowpass', heavy ? 2600 : 3600, 160, heavy ? 0.1 : 0.07);
-    this.thump(heavy ? 0.5 : 0.3, heavy ? 140 : 180, 55, heavy ? 0.09 : 0.06);
-    this.layer(this.brown, heavy ? 0.35 : 0.2, 'lowpass', 900, 120, 0.002, heavy ? 0.16 : 0.1, 0, 0.7, this.outside, 0.12);
+  // ---- Baked one-shots ------------------------------------------------------------
+
+  /**
+   * Play a take of a baked sound. `distance` makes it late and dull and `pan` puts it to a side;
+   * `level` is what it would be at the source, already allowing for how far off it is.
+   */
+  private shot(name: string, level: number, o: { distance?: number; pan?: number; rate?: number; delay?: number; send?: number; dest?: AudioNode; lowpass?: number } = {}): void {
+    const takes = this.bank.get(name);
+    if (!this.ctx || !takes?.length || level < 0.004) return;
+    // A crowded sky: past this many at once the quiet ones could not be made out anyway.
+    if (this.voices > 48 || (this.voices > 28 && level < 0.12)) return;
+    const ctx = this.ctx, distance = o.distance ?? 0;
+    let i = Math.floor(Math.random() * takes.length);
+    if (takes.length > 1 && i === this.lastTake.get(name)) i = (i + 1) % takes.length;
+    this.lastTake.set(name, i);
+    const s = ctx.createBufferSource(), g = ctx.createGain();
+    s.buffer = takes[i];
+    s.playbackRate.value = (o.rate ?? 1) * (0.96 + 0.08 * Math.random());
+    g.gain.value = level;
+    let tip: AudioNode = s;
+    // The air eats the highs first.
+    const cut = Math.min(o.lowpass ?? 20000, Math.max(260, 17000 * Math.exp(-distance / 620)));
+    if (cut < 15000) tip = tip.connect(this.filter('lowpass', cut, 0.5));
+    tip = tip.connect(g);
+    if (o.send !== 0) {
+      const wet = this.gain(o.send ?? 0.12 + 0.5 * Math.min(1, distance / 1500));
+      g.connect(wet).connect(this.reverbIn);
+    }
+    if (o.pan) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, o.pan)) * 0.8;
+      tip = tip.connect(p);
+    }
+    tip.connect(o.dest ?? this.outside);
+    this.voices++;
+    s.onended = () => {
+      this.voices--;
+      g.disconnect();
+    };
+    s.start(ctx.currentTime + 0.004 + (o.delay ?? 0) + Math.min(9, distance / 343));
+  }
+
+  /** The report nearest a gun's calibre. */
+  private report(mm: number): string {
+    return mm < 10 ? 'gun7' : mm < 16 ? 'gun12' : mm < 26 ? 'gun20' : mm < 36 ? 'gun30' : 'gun40';
+  }
+
+  /** A round from our own gun, `mm` calibre at `rate` a second. Rotary guns run together into one tearing note. */
+  gunShot(mm: number, rate: number): void {
+    if (!this.ctx) return;
+    // The structure it is bolted to carries it straight into the cabin too.
+    if (rate < 40) {
+      const k = Math.min(1.25, 0.45 + mm / 40);
+      this.shot(this.report(mm), 0.62 * k, { dest: this.boomBus });
+      this.thump(0.16 * k, 150 - mm, 60, 0.05, 0, this.master);
+      return;
+    }
+    const key = rate > 75 ? 'burst100' : rate > 52 ? 'burst55' : 'burst50', now = this.ctx.currentTime;
+    if (this.burst?.key !== key) {
+      this.endBurst(false);
+      const buf = this.bank.get(key)?.[0];
+      if (!buf) return;
+      const src = this.ctx.createBufferSource(), gain = this.gain(0);
+      src.buffer = buf;
+      src.loop = true;
+      gain.gain.setTargetAtTime(0.5, now, 0.008);
+      src.connect(gain).connect(this.boomBus);
+      const wet = this.gain(0.16);
+      gain.connect(wet).connect(this.reverbIn);
+      // The barrels take a moment to come up to speed.
+      src.playbackRate.setValueAtTime(0.72, now);
+      src.playbackRate.linearRampToValueAtTime(1, now + 0.22);
+      src.start(now, Math.random() * 0.4);
+      this.burst = { src, gain, key, until: 0, mm };
+    }
+    this.burst!.until = now + 0.075;
+  }
+
+  private endBurst(tail = true): void {
+    const b = this.burst;
+    if (!b || !this.ctx) return;
+    this.burst = null;
+    const now = this.ctx.currentTime;
+    b.gain.gain.setTargetAtTime(0, now, 0.018);
+    b.src.playbackRate.setTargetAtTime(0.6, now, 0.09);
+    b.src.stop(now + 0.25);
+    // The last round's report runs off over the land.
+    if (tail) this.shot(this.report(b.mm), 0.4, { send: 0.6 });
   }
 
   /** One round from a gunship's battery, by the size of its blast: the howitzer, the Bofors, the rotary guns. */
-  batteryShot(size: number): void {
+  batteryShot(size: number, rate: number): void {
     if (size > 2) this.cannonShot(0);
-    else if (size > 0.8) {
-      this.noiseHit(0.55, 'lowpass', 2200, 140, 0.12);
-      this.thump(0.9, 95, 38, 0.2);
-      this.layer(this.brown, 0.5, 'lowpass', 700, 90, 0.003, 0.5, 0, 0.7, this.outside, 0.4);
-    } else this.gunShot(size > 0.3);
+    else if (size > 0.8) this.shot('gun40', 0.95, { dest: this.boomBus, send: 0.3 });
+    else this.gunShot(size > 0.3 ? 30 : 20, rate);
   }
 
-  /**
-   * A tank's main gun. Our own: a cracking muzzle blast, a deep chest punch, the
-   * breech slamming back and the report rolling off the land. Someone else's:
-   * the same, late by the distance and duller with it.
-   */
-  cannonShot(distance: number): void {
-    if (!this.ctx) return;
-    const near = Math.max(0, 1 - distance / 5000);
+  /** A tank's main gun: ours, with the breech working inside; someone else's, late and duller by the distance. */
+  cannonShot(distance: number, pan = 0): void {
+    const near = Math.max(0, 1 - distance / 6000);
     if (near <= 0.02) return;
-    const own = distance < 12;
-    const delay = own ? 0 : Math.min(8, distance / 343);
-    const k = own ? 1 : 0.25 + 0.75 * Math.pow(near, 1.4);
-    const dest = own ? this.boomBus : this.air(distance);
-    const close = own ? 1 : Math.max(0, 1 - distance / 600);
-    // Muzzle blast: a very short, dense crack.
-    if (close > 0) this.layer(this.pink, 1.1 * k * close, 'highpass', 900, 260, 0.001, 0.05, delay, 0.5, dest, 0.25);
-    // The punch: two falling sines.
-    this.thump(1.2 * k, 72, 26, 0.32, delay, dest);
-    this.thump(0.8 * k, 46, 20, 0.5, delay + 0.008, dest);
-    // Body: wide open brown noise closing down fast.
-    this.layer(this.brown, 1.15 * k, 'lowpass', 3200 * (0.4 + 0.6 * close), 120, 0.003, 0.45, delay, 0.6, dest, 0.5);
-    this.layer(this.pink, 0.6 * k, 'bandpass', 800, 220, 0.004, 0.22, delay, 0.5, dest, 0.4);
-    // Report rolling away over the ground.
-    this.layer(this.brown, 0.7 * k, 'lowpass', 300, 50, 0.08, 2.2, delay + 0.05, 0.7, dest, 0.9);
-    if (own) {
-      // Breech recoils and the empty stub case drops: a metallic clank a beat later.
-      this.layer(this.pink, 0.35, 'bandpass', 2200, 1400, 0.002, 0.08, 0.18, 3, this.master);
-      this.thump(0.35, 180, 90, 0.08, 0.2, this.master);
-      this.layer(this.pink, 0.2, 'bandpass', 3200, 2600, 0.001, 0.12, 0.75, 6, this.master);
+    if (distance < 12) {
+      this.shot('cannon', 1.25, { dest: this.boomBus, send: 0.35 });
+      this.shot('breech', 0.3, { dest: this.master, delay: 0.14, send: 0 });
+      return;
     }
+    this.shot('cannon', 0.15 + Math.pow(near, 1.7), { distance, pan });
   }
 
-  /**
-   * A shell striking: armour-piercing rounds ring off steel with a hard crack and
-   * clang, or slam into earth with a heavy thud and falling dirt.
-   */
-  shellImpact(distance: number, hitSomething: boolean): void {
-    if (!this.ctx) return;
+  /** A shell striking: steel rings and showers scrap, earth just thuds. */
+  shellImpact(distance: number, hitSomething: boolean, pan = 0): void {
     const near = Math.max(0, 1 - distance / 3000);
+    this.shot(hitSomething ? 'steel' : 'dirt', 0.95 * Math.pow(near, 1.4), { distance, pan, rate: hitSomething ? 0.75 : 1 });
+    if (hitSomething) this.shot('dirt', 0.5 * Math.pow(near, 1.6), { distance, pan });
+  }
+
+  /** A bullet striking near us: a knock off steel, a smack in the dirt, and now and then a ricochet. */
+  bulletImpact(distance: number, hard: boolean, pan = 0): void {
+    const near = Math.max(0, 1 - distance / 260);
     if (near <= 0.02) return;
-    const delay = Math.min(6, distance / 343);
-    const k = Math.pow(near, 1.2);
-    const air = this.air(distance);
-    const close = Math.max(0, 1 - distance / 500);
-    this.thump(0.9 * k, 95, 35, 0.22, delay, air);
-    this.layer(this.brown, 0.9 * k, 'lowpass', 1800 + 1800 * close, 90, 0.002, 0.35, delay, 0.6, air, 0.4);
-    if (hitSomething) {
-      // Steel: a sharp crack and a short, damped clang.
-      this.layer(this.pink, 0.8 * k, 'highpass', 2400, 900, 0.001, 0.04, delay, 0.6, air, 0.3);
-      this.layer(this.pink, 0.45 * k, 'bandpass', 1300, 900, 0.002, 0.18, delay + 0.005, 4, air, 0.3);
-      this.crackle(10, 0.5, 0.25 * k, 900, 3200, delay + 0.02, air, 0.2);
-    } else {
-      // Earth: a deep thud, then dirt and stones falling back.
-      this.layer(this.pink, 0.4 * k, 'bandpass', 600, 180, 0.004, 0.2, delay, 0.5, air, 0.3);
-      if (close > 0.05) this.crackle(18, 1.0, 0.25 * k * close, 200, 1800, delay + 0.12, air, 0.2);
-    }
+    const k = near * near;
+    this.shot(hard ? 'steel' : 'dirt', (hard ? 0.16 : 0.13) * k, { distance, pan, rate: 1.6 + 0.5 * Math.random(), send: 0.05 });
+    if (Math.random() < 0.12) this.shot('ricochet', 0.12 * k, { distance, pan });
   }
 
-  /** Enemy fire heard from a distance (arrives late, sounds duller further off). */
-  enemyShot(distance: number, flak: boolean): void {
-    const k = Math.max(0, 1 - distance / 2200);
-    if (k <= 0.02) return;
-    const delay = Math.min(4, distance / 343);
-    this.noiseHit((flak ? 0.3 : 0.18) * k, 'lowpass', 600 + 2400 * k, 90, flak ? 0.16 : 0.08, delay);
+  /** Enemy fire heard from a distance: the report comes after the round has gone by. */
+  enemyShot(distance: number, flak: boolean, pan = 0): void {
+    const k = Math.max(0, 1 - distance / 2600);
+    this.shot(flak ? 'gun30' : 'gun12', (flak ? 0.6 : 0.42) * Math.pow(k, 1.8), { distance, pan });
   }
 
-  missileLaunch(enemy: boolean, distance: number): void {
-    const k = enemy ? Math.max(0.1, 1 - distance / 4000) : 1;
-    const delay = enemy ? Math.min(6, distance / 343) : 0;
-    this.layer(this.brown, 0.6 * k, 'lowpass', 900, 80, 0.01, 0.4, delay, 0.7, this.boomBus, 0.2);
-    this.noiseHit(0.4 * k, 'bandpass', 500, 2600, 1.3, delay, 1.1);
+  missileLaunch(enemy: boolean, distance: number, pan = 0): void {
+    const k = enemy ? Math.pow(Math.max(0.08, 1 - distance / 4500), 1.5) : 1;
+    this.shot('rocket', 0.75 * k, { distance: enemy ? distance : 0, pan, dest: enemy ? undefined : this.boomBus });
   }
 
   flarePop(): void {
@@ -571,9 +655,9 @@ export class FlightAudio {
     this.noiseHit(0.12, 'bandpass', 3000, 1400, 0.6, 0.03, 2);
   }
 
-  /** A round passing close by. */
+  /** A round passing close by, faster than sound. */
   crack(): void {
-    this.noiseHit(0.32, 'highpass', 4200, 1800, 0.035);
+    this.shot('crack', 0.5, { pan: Math.random() * 1.6 - 0.8, send: 0.06 });
   }
 
   // ---- One-shot layers ------------------------------------------------------------
@@ -623,44 +707,6 @@ export class FlightAudio {
     o.connect(g).connect(dest);
     o.start(t);
     o.stop(t + decay * 2.5 + 0.2);
-  }
-
-  /**
-   * Many tiny dull grains spread over time: debris landing, earth and stones
-   * falling back, a crumpling airframe. Low-Q filters keep it from ringing.
-   */
-  private crackle(count: number, spread: number, level: number, fLo: number, fHi: number, delay: number, dest: AudioNode, send = 0): void {
-    if (!this.ctx || level <= 0.001) return;
-    const ctx = this.ctx;
-    const t0 = ctx.currentTime + 0.005 + delay;
-    const out = ctx.createGain();
-    out.gain.value = level;
-    out.connect(dest);
-    if (send > 0) {
-      const sg = ctx.createGain();
-      sg.gain.value = send;
-      out.connect(sg).connect(this.reverbIn);
-    }
-    for (let i = 0; i < count; i++) {
-      const r = Math.random();
-      // Most land early, a few straggle in late.
-      const t = t0 + spread * r * r;
-      const dur = 0.008 + Math.random() * 0.04;
-      const s = ctx.createBufferSource();
-      s.buffer = Math.random() < 0.5 ? this.pink : this.brown;
-      const b = ctx.createBiquadFilter();
-      b.type = 'bandpass';
-      b.Q.value = 0.6 + Math.random() * 0.5;
-      b.frequency.value = fLo * Math.pow(fHi / fLo, Math.random());
-      const g = ctx.createGain();
-      const a = (0.35 + 0.65 * Math.random()) * (1 - 0.6 * r);
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(a, t + 0.0015);
-      g.gain.setTargetAtTime(0, t + 0.002, dur / 3);
-      s.connect(b).connect(g).connect(out);
-      s.start(t, Math.random() * 3);
-      s.stop(t + dur * 2 + 0.05);
-    }
   }
 
   /**
@@ -811,75 +857,61 @@ export class FlightAudio {
 
   /** A low-pass for one event: the further away, the more the air eats the highs. */
   private air(distance: number): BiquadFilterNode {
-    const f = this.ctx!.createBiquadFilter();
-    f.type = 'lowpass';
-    f.Q.value = 0.5;
-    f.frequency.value = Math.max(220, 16000 * Math.exp(-distance / 520));
+    const f = this.filter('lowpass', Math.max(220, 16000 * Math.exp(-distance / 520)), 0.5);
     f.connect(this.boomBus);
     return f;
   }
 
   /**
-   * An explosion `size` (1 ≈ a missile warhead) at `distance` metres.
-   * Layers, from the front: a short shock crack, a deep falling thump, the
-   * broadband body, a rolling rumble that lingers, and debris pattering down.
-   * Arrives late by the distance; far ones lose their highs and keep the rumble.
+   * An explosion of `size` (1 ≈ a missile warhead). Close by, the full blast; as it gets further
+   * off, more and more only the long roll of it, late by the distance.
    */
-  private blast(distance: number, size: number, extraDelay = 0): void {
-    if (!this.ctx) return;
-    const near = Math.max(0, 1 - distance / (2600 + 2400 * size));
+  boom(distance: number, size: number, pan = 0, delay = 0): void {
+    const reach = 3200 + 2600 * size, near = Math.max(0, 1 - distance / reach);
     if (near <= 0.01) return;
-    const delay = Math.min(7, distance / 343) + extraDelay;
-    const loud = Math.min(1.5, (0.35 + 0.65 * size) * Math.pow(near, 1.3));
-    const close = Math.max(0, 1 - distance / 700);
-    const air = this.air(distance);
-    const big = Math.min(1, size / 3);
-    const send = 0.25 + 0.5 * (1 - close);
-    // Shock front: only near, a very short dense crack.
-    if (close > 0) this.layer(this.pink, 0.9 * loud * close, 'highpass', 700, 300, 0.001, 0.035, delay, 0.5, air, 0.2);
-    // The punch you feel: two falling sines, the second an octave-ish lower.
-    this.thump(1.0 * loud, 85 - 25 * big, 32, 0.32 + 0.25 * size, delay, air);
-    this.thump(0.7 * loud, 55 - 18 * big, 24, 0.5 + 0.4 * size, delay + 0.012, air);
-    // Body: brown noise that starts wide open and closes down fast.
-    this.layer(this.brown, 1.1 * loud, 'lowpass', 2600 + 2400 * close, 110, 0.004, 0.55 + 0.45 * size, delay, 0.6, air, send);
-    // The "boom" itself: lower mids that give it mass rather than hiss.
-    this.layer(this.pink, 0.7 * loud, 'bandpass', 700, 200, 0.006, 0.3 + 0.2 * size, delay, 0.5, air, send);
-    // Rolling rumble: swells a little after the hit and hangs on.
-    this.layer(this.brown, 0.75 * loud, 'lowpass', 260, 55, 0.12 + 0.1 * size, 1.8 + 1.4 * size, delay + 0.04, 0.7, air, send * 1.2);
-    if (size > 2) this.layer(this.brown, 0.5 * loud, 'lowpass', 140, 40, 0.5, 3 + size, delay + 0.6, 0.8, air, send);
-    // Debris and earth falling back.
-    if (close > 0.05 && size >= 0.6) {
-      this.crackle(Math.round(10 + 14 * size), 0.8 + 1.2 * size, 0.28 * loud * close, 250, 2200, delay + 0.15, air, 0.25);
-    }
+    const loud = Math.min(1.35, 0.5 + 0.42 * size) * Math.pow(near, 1.9);
+    const take = size < 0.8 ? 'blast1' : size < 2.1 ? 'blast2' : 'blast3', base = size < 0.8 ? 0.45 : size < 2.1 ? 1.2 : 3.4;
+    // Between the baked sizes, a bigger one is a slower one.
+    const rate = Math.max(0.72, Math.min(1.3, Math.cbrt(base / Math.max(0.15, size)))), dest = distance < 250 ? this.boomBus : undefined;
+    const far = Math.min(1, Math.max(0, (distance - 500) / 1500));
+    this.shot(take, loud * (1 - 0.7 * far), { distance, pan, rate, delay, dest });
+    if (far > 0) this.shot('far', 0.75 * far * Math.min(1.2, 0.4 + 0.4 * size) * Math.pow(near, 1.2), { distance, pan: pan * 0.6, rate, delay });
+    // Close enough to feel.
+    if (distance < 220) this.thump(0.8 * (1 - distance / 220) * Math.min(1.3, size), 52, 22, 0.45, delay + distance / 343);
+  }
+
+  /** Masonry coming down, `size` 0 to 1. */
+  collapse(distance: number, size: number, pan = 0): void {
+    const near = Math.max(0, 1 - distance / 2600);
+    this.shot('collapse', (0.45 + 0.75 * size) * Math.pow(near, 1.6), { distance, pan, rate: 1.25 - 0.45 * size });
+  }
+
+  /** A piece of wreckage hitting something at `speed` m/s; `size` 0 to 1. */
+  wreckHit(distance: number, speed: number, size: number, pan = 0): void {
+    const near = Math.max(0, 1 - distance / 900), k = Math.min(1, speed / 25);
+    const level = (0.15 + 0.6 * size) * k * near * near;
+    this.shot(size > 0.45 ? 'crunch' : 'steel', level, { distance, pan, rate: 1.35 - 0.6 * size });
   }
 
   /** Touching down or striking the ground at `speed` m/s. */
   impact(speed: number): void {
     const k = Math.min(1, speed / 9);
     if (k < 0.04) return;
-    const dest = this.boomBus;
     // Skids and airframe meeting the ground: a dull thud, never a clang.
-    this.thump(0.25 + 0.75 * k, 95 + 40 * k, 38, 0.12 + 0.2 * k, 0, dest);
-    this.layer(this.brown, 0.3 + 0.9 * k, 'lowpass', 500 + 2200 * k, 90, 0.002, 0.12 + 0.35 * k, 0, 0.6, dest, 0.15 * k);
-    if (k > 0.3) {
-      // Hard: the structure crunches and bits scatter.
-      this.layer(this.pink, 0.5 * k, 'bandpass', 900, 260, 0.003, 0.18 + 0.2 * k, 0.01, 0.5, dest, 0.2);
-      this.crackle(Math.round(8 + 30 * k), 0.25 + 0.6 * k, 0.35 * k, 180, 1600, 0.02, dest, 0.2);
-    }
+    this.thump(0.25 + 0.75 * k, 95 + 40 * k, 38, 0.12 + 0.2 * k);
+    this.layer(this.brown, 0.3 + 0.7 * k, 'lowpass', 500 + 1500 * k, 90, 0.002, 0.12 + 0.3 * k, 0, 0.6, this.boomBus, 0.15 * k);
+    // Hard: the structure crumples.
+    if (k > 0.3) this.shot('crunch', 0.9 * k, { dest: this.boomBus, rate: 1.25 - 0.35 * k });
   }
 
   /** Our own aircraft blowing up around us. */
   explode(): void {
-    this.blast(8, 2.4);
-    // The airframe breaking up: a long crunch and secondary pops as fuel and ammunition go.
-    this.crackle(46, 2.6, 0.45, 160, 1800, 0.05, this.boomBus, 0.3);
-    this.blast(14, 0.7, 0.45 + Math.random() * 0.3);
-    this.blast(20, 0.5, 1.2 + Math.random() * 0.6);
-  }
-
-  /** A blast: louder and deeper the bigger it is, late by the distance. */
-  boom(distance: number, size: number): void {
-    this.blast(distance, size);
+    this.boom(8, 2.4);
+    this.shot('crunch', 0.9, { delay: 0.12, rate: 0.85, dest: this.boomBus });
+    this.shot('steel', 0.4, { delay: 0.9 });
+    // Fuel and ammunition going, one after another.
+    this.boom(14, 0.5, 0.4, 0.55 + Math.random() * 0.3);
+    this.boom(20, 0.35, -0.4, 1.3 + Math.random() * 0.6);
   }
 
   /**
@@ -921,13 +953,12 @@ export class FlightAudio {
   ping(heavy: boolean): void {
     if (!this.ctx) return;
     if (heavy) {
-      this.blast(6, 1.3);
-      this.crackle(30, 1.2, 0.4, 200, 2000, 0.03, this.master, 0.2);
+      this.boom(6, 1.3);
+      this.shot('crunch', 0.6, { dest: this.master, delay: 0.03, rate: 1.2, send: 0 });
       return;
     }
-    this.thump(0.55, 210, 90, 0.05, 0, this.master);
-    this.layer(this.pink, 0.55, 'bandpass', 1600, 700, 0.001, 0.05, 0, 0.6, this.master);
-    this.crackle(4, 0.08, 0.25, 600, 3000, 0.005, this.master);
+    this.shot('steel', 0.42, { dest: this.master, rate: 1.1 + 0.5 * Math.random(), send: 0, lowpass: 6000 });
+    this.thump(0.4, 210, 90, 0.05, 0, this.master);
   }
 
   /** Thunder: a crack if the strike is close, then rolling peals that arrive over seconds. */
@@ -949,6 +980,9 @@ export class FlightAudio {
     }
   }
 }
+
+/** The baked sounds' sample rate: nothing in them sits above 14 kHz. */
+const BAKE_RATE = 32000;
 
 /** Brown noise (integrated white), normalised. */
 function makeBrown(ctx: BaseAudioContext, seconds: number): AudioBuffer {

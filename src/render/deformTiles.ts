@@ -45,6 +45,8 @@ export class DeformTiles {
   private ci = 1e9;
   private cj = 1e9;
   private maskDirty = true;
+  /** Counts changes to the mask. */
+  version = 0;
   private checkTimer = 0;
   private cam = { x: 0, z: 0 };
   readonly group = new THREE.Group();
@@ -189,5 +191,14 @@ export class DeformTiles {
       if (u >= 0 && v >= 0 && u < n && v < n) d[v * n + u] = 255;
     }
     this.mask.needsUpdate = true;
+    this.version++;
+  }
+
+  /** Whether any patch is drawn inside this square of ground (world corner and side). */
+  covers(x0: number, z0: number, size: number): boolean {
+    for (const t of this.tiles.values()) {
+      if (t.mesh && (t.i + 1) * TILE > x0 && t.i * TILE < x0 + size && (t.j + 1) * TILE > z0 && t.j * TILE < z0 + size) return true;
+    }
+    return false;
   }
 }

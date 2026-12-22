@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { VehicleSpec } from '../data/vehicles';
-import { buildVehicleModel } from './vehicleModels';
+import { buildVehicleModel, type VehicleModel } from './vehicleModels';
 import { weather, type WeatherKind } from './weathering';
 
 /**
@@ -24,7 +24,7 @@ export interface FleetModel {
   flames: THREE.MeshBasicMaterial[];
   navLights: THREE.MeshBasicMaterial[];
   beacon?: THREE.MeshBasicMaterial;
-  /** Painted and metal materials, so a wreck can be scorched. */
+  /** Painted and metal materials, for the weathering. */
   materials: THREE.MeshStandardMaterial[];
 }
 
@@ -32,6 +32,8 @@ export interface FleetType {
   id: string;
   kind: WeatherKind;
   model: FleetModel;
+  /** The model as built, never drawn: a vehicle shot down is cut up from it. */
+  source: VehicleModel;
   box: THREE.Box3;
   /** The far-off mesh: position, normal and colour, in body axes. */
   far: THREE.BufferGeometry;
@@ -146,7 +148,7 @@ export function buildFleetType(spec: VehicleSpec): FleetType {
     return v;
   };
   return {
-    id: spec.id, kind, box,
+    id: spec.id, kind, box, source: src,
     model: {
       root, turret: to(src.turret), gun: to(src.gun), gear: to(src.gear), blades: heli ? to(src.blades) : undefined, tailBlades: heli ? to(src.tailBlades) : undefined,
       bladeTilts: heli ? src.bladeTilts.map((t) => movers.get(t)!) : [], droop: src.droop,

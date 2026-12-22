@@ -1,0 +1,130 @@
+import * as THREE from 'three';
+import type { Engine } from './engine';
+import { foliageAtlas } from './foliage';
+
+/** Leaf motion and see-through light shared by the trees and the undergrowth. */
+export interface FoliageOptions {
+  /** Metres over which this level of detail comes in, then goes out (x..y in, z..w out). */
+  fade: THREE.Vector4;
+  /** Camera position the fade is measured from (not the light's, in the shadow pass). */
+  eye: { value: THREE.Vector3 };
+  /** How far the wind moves it, and whether it is a tree (stiff trunk) or grass (moves from the root). */
+  sway: number;
+  grass?: boolean;
+}
+
+const VERT_PARS = /* glsl */ `
+uniform vec4 uFade;
+uniform vec3 uEye;
+uniform float uTime;
+attribute float leaf;
+varying float vLeaf;
+varying vec2 vLeafUv;
+varying vec2 vDither;`;
+
+const vertBody = (o: FoliageOptions) => /* glsl */ `
+vec3 tBase = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+float tDist = distance(tBase, uEye);
+float tPh = tBase.x * 0.071 + tBase.z * 0.053;
+${o.grass
+    ? `float tBend = position.y * position.y * ${o.sway.toFixed(3)};
+       transformed.x += tBend * (sin(uTime * 1.9 + tPh * 9.0) + 0.6 * sin(uTime * 3.7 + tPh * 23.0));
+       transformed.z += tBend * 0.7 * sin(uTime * 2.3 + tPh * 13.0);`
+    : `float tBend = max(position.y - 2.0, 0.0);
+       tBend *= tBend * ${(0.0032 * o.sway).toFixed(5)};
+       transformed.x += tBend * (sin(uTime * 1.05 + tPh) * 0.8 + sin(uTime * 2.3 + tPh * 1.7) * 0.25);
+       transformed.z += tBend * sin(uTime * 0.83 + tPh * 1.3) * 0.5;
+       transformed += leaf * 0.045 * sin(uTime * 4.5 + dot(position, vec3(3.1, 2.3, 1.7)) + tPh) * normal;`}
+vLeaf = leaf;
+vLeafUv = uv;
+vDither = vec2(smoothstep(uFade.x, uFade.y, tDist), smoothstep(uFade.z, uFade.w, tDist));
+// Out of this level's range: folded to a point, so it costs nothing to fill.
+if (tDist < uFade.x || tDist > uFade.w) transformed *= 0.0;`;
+
+const FRAG_PARS = /* glsl */ `
+uniform sampler2D uLeaves;
+varying float vLeaf;
+varying vec2 vLeafUv;
+varying vec2 vDither;
+// One level fades out in the same pixels the next fades in, so the swap is never a pop.
+void lodDither(vec2 px) {
+  float n = fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+  if (n >= vDither.x || n < vDither.y) discard;
+}
+// Leaf coverage. Averaging thins leaves out with distance; the lift per mip level puts them back.
+vec4 leafTexel() {
+  vec4 t = texture2D(uLeaves, vLeafUv);
+  vec2 dx = dFdx(vLeafUv * 1024.0), dy = dFdy(vLeafUv * 1024.0);
+  t.a *= 1.0 + 0.3 * max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+  return t;
+}`;
+
+/** The lit material for cards of leaves and the bark under them. */
+export function foliageMaterial(engine: Engine, o: FoliageOptions): THREE.MeshLambertMaterial {
+  const smooth = engine.quality.antialias;
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, alphaToCoverage: smooth });
+  m.defines = smooth ? {} : { HARD_EDGE: '' };
+  // The shader text depends on these, which three's own cache key cannot see.
+  m.customProgramCacheKey = () => `foliage ${o.sway} ${!!o.grass}`;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, {
+      uFade: { value: o.fade }, uEye: o.eye, uTime: engine.timeUniform, uLeaves: { value: foliageAtlas() },
+      uSunDir: engine.sunDir, uSunCol: engine.sunColor,
+    });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>' + VERT_PARS)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>' + vertBody(o));
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uSunCol;' + FRAG_PARS)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        lodDither(gl_FragCoord.xy);
+        if (vLeaf > 0.5) {
+          vec4 t = leafTexel();
+          #ifdef HARD_EDGE
+            if (t.a < 0.5) discard;
+          #else
+            diffuseColor.a = clamp((t.a - 0.5) / max(fwidth(t.a), 0.02) + 0.5, 0.0, 1.0);
+            if (diffuseColor.a < 0.02) discard;
+          #endif
+          diffuseColor.rgb *= t.rgb * t.rgb * 1.75;
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_begin>',
+        `#include <normal_fragment_begin>
+        // Leaves are lit as the crown they make up, whichever way each card happens to face.
+        if (vLeaf > 0.5) normal = normalize(vNormal);`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          // Sunlight through the leaves: strongest looking toward the sun, on the side away from it.
+          vec3 lL = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+          vec3 lV = normalize(vViewPosition);
+          float lBack = pow(max(dot(-lV, lL), 0.0), 3.0);
+          float lThin = 1.0 - max(dot(normal, lL), 0.0) * 0.7;
+          outgoingLight += diffuseColor.rgb * vec3(1.12, 1.06, 0.6) * uSunCol * (lBack * 0.7 + 0.1) * lThin * vLeaf * smoothstep(-0.02, 0.1, uSunDir.y);
+        }
+        #include <opaque_fragment>`,
+      );
+  };
+  return m;
+}
+
+/** The same leaves as the shadow map sees them. */
+export function foliageDepthMaterial(engine: Engine, o: FoliageOptions): THREE.MeshDepthMaterial {
+  const m = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
+  m.customProgramCacheKey = () => `foliage depth ${o.sway} ${!!o.grass}`;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uFade: { value: o.fade }, uEye: o.eye, uTime: engine.timeUniform, uLeaves: { value: foliageAtlas() } });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>' + VERT_PARS)
+      .replace('#include <begin_vertex>', '#include <beginnormal_vertex>\n#include <begin_vertex>' + vertBody(o).replace('* normal;', '* objectNormal;'));
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>' + FRAG_PARS)
+      .replace('#include <map_fragment>', '#include <map_fragment>\nif (vDither.y > 0.5 || (vLeaf > 0.5 && leafTexel().a < 0.4)) discard;');
+  };
+  return m;
+}

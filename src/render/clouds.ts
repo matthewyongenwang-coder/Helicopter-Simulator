@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { Engine } from './engine';
+import { NOISE_GLSL, noiseUniforms } from './noise';
 import { SKY_GLSL, type Sky } from './sky';
 
 /**
  * Cloud field shared by the cloud layer and the terrain (for cloud shadows).
  * A cloud is a column with a flat base and a height that follows a 2-D noise
  * field, so the layer reads as cumulus from below and from above, and turns into
- * a solid deck as cover approaches 1.
+ * a solid deck as cover approaches 1. Needs NOISE_GLSL before it.
  */
 export const CLOUD_GLSL = /* glsl */ `
 uniform float uCloudBase;
@@ -14,16 +15,7 @@ uniform float uCloudTop;
 uniform float uCover;
 uniform vec2 uCloudWind;
 uniform vec2 uCloudOrigin;
-float c_hash(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-float c_noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(c_hash(i), c_hash(i + vec2(1.0, 0.0)), f.x), mix(c_hash(i + vec2(0.0, 1.0)), c_hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
+float c_noise(vec2 p) { return fieldLod(p); }
 float c_fbm(vec2 p) {
   float s = 0.0, a = 0.5;
   for (int i = 0; i < 4; i++) {
@@ -86,7 +78,7 @@ export class Clouds {
     };
     const steps = engine.qualityName === 'high' ? 15 : 10;
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { ...sky.uniforms, ...this.uniforms, ...this.extra },
+      uniforms: { ...sky.uniforms, ...this.uniforms, ...this.extra, ...noiseUniforms() },
       defines: { STEPS: steps },
       transparent: true,
       depthWrite: false,
@@ -100,6 +92,7 @@ export class Clouds {
         }`,
       fragmentShader: /* glsl */ `
         ${SKY_GLSL}
+        ${NOISE_GLSL}
         ${CLOUD_GLSL}
         uniform float uDaylight;
         uniform float uFar;

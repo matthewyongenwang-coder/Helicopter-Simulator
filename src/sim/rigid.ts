@@ -1,4 +1,5 @@
 import type { Body, BodyKind, SpawnOptions } from './body';
+import { TUNING } from '../data/tuning';
 import { attitudeOf, G, Quat, Vec3, type Attitude } from './math';
 import { SurfaceKind, type ControlInput, type EngineState, type Environment, type SphereContact, type SurfaceHit, type Telemetry } from './types';
 
@@ -155,14 +156,17 @@ export abstract class RigidBody implements Body {
       // Sliding friction against the tangential velocity.
       const tx = v.x - vn * nx, ty = v.y - vn * ny, tz = v.z - vn * nz;
       const tl = Math.hypot(tx, ty, tz);
-      const mu = 0.6 * fn * Math.min(1, tl / 0.3);
+      const mu = (this.destroyed ? TUNING.hull.wreckFriction : TUNING.hull.friction) * fn * Math.min(1, tl / 0.3);
       const fx = nx * fn - (tl > 1e-6 ? (tx / tl) * mu : 0);
       const fy = ny * fn - (tl > 1e-6 ? (ty / tl) * mu : 0);
       const fz = nz * fn - (tl > 1e-6 ? (tz / tl) * mu : 0);
       this.applyAt(fx, fy, fz, r);
     }
+    this.hullTouching = touching;
     return touching;
   }
+
+  private hullTouching = 0;
 
   step(dt: number, input: ControlInput): void {
     this.time += dt;
@@ -171,7 +175,9 @@ export abstract class RigidBody implements Body {
     this.F.set(0, -m * G, 0);
     this.M.set(0, 0, 0);
     this.impact = 0;
+    this.hullTouching = 0;
     this.forces(dt, input);
+    const before = this.vel.len(), rise = this.vel.y;
     // Integrate: linear, then Euler's equations for the rotation in body axes.
     this.vel.addScaled(this.F, dt / m);
     this.pos.addScaled(this.vel, dt);
@@ -180,6 +186,13 @@ export abstract class RigidBody implements Body {
     w.x += ((this.M.x + gx) / this.Ixx) * dt;
     w.y += ((this.M.y + gy) / this.Iyy) * dt;
     w.z += ((this.M.z + gz) / this.Izz) * dt;
+    // Crumpling metal swallows a crash: a wreck leaves the ground slower than it came.
+    if (this.destroyed && this.hullTouching > 0) {
+      const after = this.vel.len(), hop = TUNING.hull.wreckHop;
+      if (after > before && after > 1) this.vel.scale(Math.max(1, before) / after);
+      if (this.vel.y > hop) this.vel.y = Math.max(hop, Math.min(this.vel.y, rise));
+      w.scale(Math.exp(-TUNING.hull.wreckSpinLoss * dt));
+    }
     // Bound spin so no contact can blow the integration up.
     const wl = w.len();
     if (wl > 12) w.scale(12 / wl);
@@ -227,7 +240,11 @@ export abstract class RigidBody implements Body {
     this.destroyedReason = reason;
     this.health = 0;
     this.engine = 'off';
+    this.tumble();
   }
+
+  /** What a wreck does as it falls: nothing for something already on the ground. */
+  protected tumble(): void {}
 
   takeHit(amount: number, reason: string): void {
     if (this.destroyed || amount <= 0) return;

@@ -6,6 +6,7 @@ import { Warn, type EngineState, type Telemetry } from '../sim/types';
 import type { Helipad } from '../world/structures';
 import type { WorkerPool } from '../world/workerPool';
 import type { World } from '../world/world';
+import { condition, drawCompass, drawDrive, drawFlight, FLIGHT_H, FLIGHT_W, gauge, INK, text } from './flightDisplay';
 import { el } from './menu';
 import { Minimap } from './minimap';
 
@@ -67,15 +68,7 @@ export interface HudActions {
   keys(): Record<string, string>;
 }
 
-const C = {
-  text: '#f3f5f8',
-  dim: 'rgba(236,240,246,0.64)',
-  faint: 'rgba(236,240,246,0.22)',
-  accent: '#64d2ff',
-  ok: '#30d158',
-  warn: '#ffd60a',
-  danger: '#ff453a',
-};
+const TAPE_W = 440, TAPE_H = 34, GAUGE_W = 208, GAUGE_H = 134;
 
 /** Warnings in priority order: bit, text, severity. */
 const WARNINGS: [number, string, 'warning' | 'caution'][] = [
@@ -133,15 +126,11 @@ const ICONS: Record<string, (night: boolean) => string> = {
 /** Flight instruments, engine gauges, warnings, minimap and the crash banner. */
 export class Hud {
   readonly minimap: Minimap;
-  private att: CanvasRenderingContext2D;
-  private attCanvas: HTMLCanvasElement;
+  private flight: CanvasRenderingContext2D;
+  private flightCanvas: HTMLCanvasElement;
+  private lastSaid = '';
   private tape: CanvasRenderingContext2D;
   private gauges: CanvasRenderingContext2D;
-  private ias = el('div', { class: 'big num' });
-  private gs = el('div', { class: 'small num' });
-  private alt = el('div', { class: 'big num' });
-  private rad = el('div', { class: 'small num' });
-  private vs = el('div', { class: 'small num' });
   private info = el('div', { class: 'hud-seed hud-panel' });
   private sky = el('div', { class: 'hud-sky hud-panel', role: 'status', 'aria-label': 'Time and weather' });
   private dial: CanvasRenderingContext2D;
@@ -154,9 +143,6 @@ export class Hud {
   private lastSky = '';
   private lastIcon = '';
   private hint = el('div', { class: 'hud-hint hud-panel' });
-  private iasLabel = el('div', { class: 'label' }, 'IAS kt');
-  private altLabel = el('div', { class: 'label' }, 'ALT m');
-  private kind = 'heli';
   private mapCap = el('div', { class: 'cap' });
   private pills = el('div', { class: 'pills', 'aria-live': 'polite' });
   private banner: HTMLElement;
@@ -164,16 +150,19 @@ export class Hud {
   private lastPills = '';
   private lastInfo = '';
   private lastHint = '';
+  /** Seconds the present hint has been up: once read, it fades back. */
+  private hintAge = 0;
   private lastCap = -1;
   private frame = 0;
   private blink = 0;
 
   constructor(root: HTMLElement, world: World, pool: WorkerPool, helipads: (x: number, z: number, r: number) => Helipad[], private actions: HudActions) {
-    const [attC, att] = hidpi(150, 150, 'adi');
-    const [tapeC, tape] = hidpi(320, 30, 'tape');
-    const [gC, g] = hidpi(204, 128, 'gauges');
-    this.att = att;
-    this.attCanvas = attC;
+    const [flightC, flight] = hidpi(FLIGHT_W, FLIGHT_H, 'flight');
+    const [tapeC, tape] = hidpi(TAPE_W, TAPE_H, 'tape');
+    const [gC, g] = hidpi(GAUGE_W, GAUGE_H, 'gauges');
+    this.flight = flight;
+    this.flightCanvas = flightC;
+    flightC.setAttribute('role', 'img');
     this.tape = tape;
     this.gauges = g;
     this.minimap = new Minimap(world, pool, helipads, 196);
@@ -187,8 +176,6 @@ export class Hud {
       this.nvg,
     );
 
-    const col = (cls: string, label: HTMLElement, big: HTMLElement, ...rest: HTMLElement[]) =>
-      el('div', { class: `col ${cls}` }, label, big, ...rest);
     this.banner = el('div', { class: 'banner glass', role: 'alertdialog', 'aria-label': 'Aircraft destroyed' },
       el('h2', {}, 'Aircraft destroyed'),
       this.bannerReason,
@@ -199,15 +186,12 @@ export class Hud {
     );
     this.banner.style.display = 'none';
     root.append(
+      el('div', { class: 'hud-shade', 'aria-hidden': 'true' }),
       this.sky,
       this.info,
       el('div', { class: 'hud-top hud-panel' }, tapeC),
       this.pills,
-      el('div', { class: 'hud-flight hud-panel' },
-        col('left', this.iasLabel, this.ias, this.gs),
-        attC,
-        col('right', this.altLabel, this.alt, this.rad, this.vs),
-      ),
+      el('div', { class: 'hud-flight hud-panel' }, flightC),
       el('div', { class: 'hud-engine hud-panel' }, gC),
       el('div', { class: 'hud-map hud-panel' }, this.minimap.canvas, this.mapCap),
       this.hint,
@@ -220,33 +204,13 @@ export class Hud {
     this.blink = (this.blink + dt) % 1;
     const t = s.tel;
     const kind = kindOf(s.aircraft);
-    // Only aircraft need the attitude ball; on the ground it only hides the view ahead.
-    if (kind !== 'ground') this.drawAttitude(t);
-    this.drawTape(t.heading);
-    if (this.frame % 2 === 0) this.drawGauges(s);
-    if (kind !== this.kind) {
-      this.kind = kind;
-      this.attCanvas.style.display = kind === 'ground' ? 'none' : '';
-      this.iasLabel.textContent = kind === 'ground' ? 'SPEED km/h' : 'IAS kt';
-      this.altLabel.textContent = kind === 'ground' ? 'HDG' : 'ALT m';
-    }
-    if (this.frame % 3 === 0 && kind === 'ground') {
-      const v = Math.round(Math.hypot(t.groundSpeed, t.verticalSpeed) * 3.6);
-      this.ias.textContent = `${v}`;
-      this.gs.textContent = t.collective < -0.05 ? 'REVERSE' : t.collective > 0.05 ? 'DRIVE' : 'NEUTRAL';
-      this.alt.textContent = `${String(Math.round((t.heading * 180) / Math.PI) % 360).padStart(3, '0')}°`;
-      this.rad.textContent = `Slope ${Math.round(Math.abs((t.pitch * 180) / Math.PI))}°`;
-      this.vs.textContent = `Tilt ${Math.round(Math.abs((t.roll * 180) / Math.PI))}°`;
-      this.vs.classList.toggle('alert', Math.abs(t.roll) > 0.45);
-    } else if (this.frame % 3 === 0) {
-      this.ias.textContent = `${Math.round(t.airspeed / KTS)}`;
-      this.gs.textContent = kind === 'jet' && s.vehicle?.mach !== undefined ? `M ${s.vehicle.mach.toFixed(2)} · ${t.gLoad.toFixed(1)} g` : `GS ${Math.round(t.groundSpeed / KTS)}`;
-      this.alt.textContent = `${Math.round(t.baroAlt)}`;
-      this.rad.textContent = t.radarAlt < 450 ? `RAD ${t.radarAlt < 10 ? t.radarAlt.toFixed(1) : Math.round(t.radarAlt)}` : 'RAD —';
-      const vs = t.verticalSpeed;
-      this.vs.textContent = `${vs > 0.05 ? '▲' : vs < -0.05 ? '▼' : '◆'} ${Math.abs(vs).toFixed(1)} m/s`;
-      this.vs.classList.toggle('alert', vs < -5 && t.radarAlt < 60);
-    }
+    if (this.frame % 2 === 0) {
+      if (kind === 'ground') drawDrive(this.flight, t);
+      else drawFlight(this.flight, t, kind === 'jet' ? (s.vehicle ?? {}) : null);
+      drawCompass(this.tape, TAPE_W, TAPE_H, t.heading);
+    } else this.drawGauges(s);
+    this.hintAge += dt;
+    this.hint.classList.toggle('old', this.hintAge > 14);
     if (this.frame % 6 === 0) {
       this.minimap.draw(s.x, s.z, t.heading, s.lastPad, { x: s.windX, z: s.windZ });
       if (this.lastCap !== this.minimap.zoom) {
@@ -271,6 +235,11 @@ export class Hud {
       this.info.replaceChildren(el('span', {}, 'Seed'), el('b', {}, s.seed));
     }
     this.updateSky(s, clock, windText);
+    // What the drawn instruments read, in words.
+    const said = kindOf(s.aircraft) === 'ground'
+      ? `Speed ${Math.round(s.tel.groundSpeed * 3.6)} kilometres an hour`
+      : `Airspeed ${Math.round(s.tel.airspeed / KTS)} knots, altitude ${Math.round(s.tel.baroAlt)} metres`;
+    if (said !== this.lastSaid) this.flightCanvas.setAttribute('aria-label', (this.lastSaid = said));
     const k = this.actions.keys();
     let hint: [string, string][];
     const kind = kindOf(s.aircraft);
@@ -290,6 +259,7 @@ export class Hud {
     const hs = JSON.stringify(hint);
     if (hs !== this.lastHint) {
       this.lastHint = hs;
+      this.hintAge = 0;
       const parts: HTMLElement[] = [];
       hint.forEach(([key, text], i) => {
         if (i > 0) parts.push(el('span', { class: 'sep' }, '·'));
@@ -359,7 +329,7 @@ export class Hud {
       c.fill();
     };
     body(a + Math.PI, 'rgba(226,232,246,0.92)', 3);
-    body(a, '#ffd60a', 4);
+    body(a, INK.gold, 4);
   }
 
   private updatePills(s: HudState): void {
@@ -395,306 +365,68 @@ export class Hud {
     }
   }
 
-  private drawAttitude(t: Telemetry): void {
-    const c = this.att, S = 150, r = S / 2 - 4;
-    c.clearRect(0, 0, S, S);
-    c.save();
-    c.translate(S / 2, S / 2);
-    c.beginPath();
-    c.arc(0, 0, r, 0, Math.PI * 2);
-    c.clip();
-    // Horizon: roll turns it, pitch moves it.
-    const ppd = 2.6;
-    const pitch = (t.pitch * 180) / Math.PI;
-    c.rotate(-t.roll);
-    const y = pitch * ppd;
-    const sky = c.createLinearGradient(0, -r * 2, 0, y);
-    sky.addColorStop(0, '#1d4f86');
-    sky.addColorStop(1, '#4f8fc9');
-    c.fillStyle = sky;
-    c.fillRect(-r * 2, -r * 4, r * 4, r * 4 + y);
-    const gr = c.createLinearGradient(0, y, 0, y + r * 2);
-    gr.addColorStop(0, '#7a5530');
-    gr.addColorStop(1, '#3f2a17');
-    c.fillStyle = gr;
-    c.fillRect(-r * 2, y, r * 4, r * 4);
-    c.strokeStyle = '#fff';
-    c.lineWidth = 1.5;
-    c.beginPath();
-    c.moveTo(-r * 2, y);
-    c.lineTo(r * 2, y);
-    c.stroke();
-    // Pitch ladder every 10°, short marks every 5°.
-    c.font = '600 9px -apple-system, system-ui, sans-serif';
-    c.fillStyle = '#fff';
-    c.textAlign = 'right';
-    c.textBaseline = 'middle';
-    c.lineWidth = 1.2;
-    for (let p = -80; p <= 80; p += 5) {
-      if (p === 0) continue;
-      const yy = y - p * ppd;
-      if (Math.abs(yy) > r) continue;
-      const w = p % 10 === 0 ? 22 : 10;
-      c.beginPath();
-      c.moveTo(-w, yy);
-      c.lineTo(w, yy);
-      c.stroke();
-      if (p % 10 === 0) c.fillText(String(Math.abs(p)), -w - 3, yy);
-    }
-    c.restore();
-
-    // Bank scale (fixed to the case) and the bank pointer (turns with the horizon).
-    c.save();
-    c.translate(S / 2, S / 2);
-    c.strokeStyle = 'rgba(255,255,255,0.85)';
-    c.lineWidth = 1.5;
-    for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
-      const rad = ((a - 90) * Math.PI) / 180;
-      const l = a % 30 === 0 ? 9 : 5;
-      c.beginPath();
-      c.moveTo(Math.cos(rad) * (r - 1), Math.sin(rad) * (r - 1));
-      c.lineTo(Math.cos(rad) * (r - 1 - l), Math.sin(rad) * (r - 1 - l));
-      c.stroke();
-    }
-    c.rotate(-t.roll);
-    c.fillStyle = C.warn;
-    c.beginPath();
-    c.moveTo(0, -r + 11);
-    c.lineTo(-5, -r + 19);
-    c.lineTo(5, -r + 19);
-    c.closePath();
-    c.fill();
-    c.restore();
-
-    // Aircraft symbol, and a yaw-rate bar where a slip ball would be.
-    c.save();
-    c.translate(S / 2, S / 2);
-    c.strokeStyle = C.warn;
-    c.lineWidth = 3;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(-34, 0);
-    c.lineTo(-12, 0);
-    c.lineTo(-6, 6);
-    c.moveTo(34, 0);
-    c.lineTo(12, 0);
-    c.lineTo(6, 6);
-    c.stroke();
-    c.fillStyle = C.warn;
-    c.beginPath();
-    c.arc(0, 0, 2.5, 0, Math.PI * 2);
-    c.fill();
-    const yr = Math.max(-1, Math.min(1, t.yawRate / 0.6));
-    c.fillStyle = 'rgba(0,0,0,0.35)';
-    c.fillRect(-30, r - 16, 60, 5);
-    c.fillStyle = '#fff';
-    c.fillRect(yr * 27 - 3, r - 17, 6, 7);
-    c.restore();
-    c.strokeStyle = 'rgba(255,255,255,0.25)';
-    c.lineWidth = 1;
-    c.beginPath();
-    c.arc(S / 2, S / 2, r, 0, Math.PI * 2);
-    c.stroke();
-  }
-
-  private drawTape(heading: number): void {
-    const c = this.tape, W = 320, H = 30;
-    c.clearRect(0, 0, W, H);
-    const deg = (heading * 180) / Math.PI;
-    const ppd = 3.2;
-    c.font = '600 11px -apple-system, system-ui, sans-serif';
-    c.textAlign = 'center';
-    c.textBaseline = 'alphabetic';
-    c.strokeStyle = C.dim;
-    c.lineWidth = 1;
-    const names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
-    for (let d = Math.ceil((deg - 55) / 5) * 5; d <= deg + 55; d += 5) {
-      const x = W / 2 + (d - deg) * ppd;
-      const fade = 1 - Math.min(1, Math.abs(x - W / 2) / (W / 2));
-      const dn = ((d % 360) + 360) % 360;
-      c.globalAlpha = 0.2 + 0.8 * fade;
-      c.beginPath();
-      c.moveTo(x, H - 2);
-      c.lineTo(x, H - (dn % 10 === 0 ? 9 : 5));
-      c.stroke();
-      if ((names[dn] || dn % 30 === 0) && Math.abs(x - W / 2) > 24) {
-        c.fillStyle = names[dn] ? C.text : C.dim;
-        c.fillText(names[dn] ?? String(dn / 10), x, 13);
-      }
-    }
-    c.globalAlpha = 1;
-    c.fillStyle = 'rgba(10,12,16,0.85)';
-    c.beginPath();
-    c.roundRect(W / 2 - 21, 0, 42, 17, 5);
-    c.fill();
-    c.fillStyle = C.text;
-    c.font = '700 12px ui-monospace, "SF Mono", Menlo, monospace';
-    c.fillText(String(Math.round(deg) % 360).padStart(3, '0'), W / 2, 13);
-    c.fillStyle = C.accent;
-    c.beginPath();
-    c.moveTo(W / 2, H - 1);
-    c.lineTo(W / 2 - 4, H - 7);
-    c.lineTo(W / 2 + 4, H - 7);
-    c.closePath();
-    c.fill();
-  }
-
+  /** Rotor, torque, collective and fuel; or a jet's throttle, G and angle of attack; or a ground vehicle's drive and turret. */
   private drawGauges(s: HudState): void {
-    if (!isHeli(s.aircraft)) {
-      this.drawVehicleGauges(s);
-      return;
-    }
-    const c = this.gauges, W = 204, H = 128;
+    const c = this.gauges, W = GAUGE_W, H = GAUGE_H, t = s.tel, v = s.vehicle ?? { throttle: 0 };
     c.clearRect(0, 0, W, H);
-    const t = s.tel;
-    const E = TUNING.engine;
-    const top = 6, h = 74, bw = 14;
-    const bar = (i: number, label: string, value: number, max: number, text: string, color: string, bands: [number, number, string][], marks: number[] = []) => {
-      const x = 12 + i * 50;
-      c.fillStyle = 'rgba(255,255,255,0.08)';
-      c.beginPath();
-      c.roundRect(x, top, bw, h, 4);
-      c.fill();
-      for (const [a, b, col] of bands) {
-        const y0 = top + h - (Math.min(b, max) / max) * h, y1 = top + h - (Math.min(a, max) / max) * h;
-        c.fillStyle = col;
-        c.fillRect(x + bw + 2, y0, 3, y1 - y0);
-      }
-      const v = Math.max(0, Math.min(1, value / max));
-      c.fillStyle = color;
-      c.beginPath();
-      c.roundRect(x, top + h - v * h, bw, Math.max(2, v * h), 4);
-      c.fill();
-      c.strokeStyle = 'rgba(255,255,255,0.7)';
-      c.lineWidth = 1;
-      for (const m of marks) {
-        const y = top + h - (m / max) * h;
-        c.beginPath();
-        c.moveTo(x - 2, y);
-        c.lineTo(x + bw + 2, y);
-        c.stroke();
-      }
-      c.textAlign = 'center';
-      c.fillStyle = C.dim;
-      c.font = '600 9px -apple-system, system-ui, sans-serif';
-      c.fillText(label, x + bw / 2 + 2, top + h + 12);
-      c.fillStyle = color === C.danger || color === C.warn ? color : C.text;
-      c.font = '600 11px -apple-system, system-ui, sans-serif';
-      c.fillText(text, x + bw / 2 + 2, top + h + 26);
-    };
-    const nr = t.rotorRpm * 100;
-    const inGreen = t.rotorRpm >= E.greenMin && t.rotorRpm <= E.greenMax;
-    const nrCol = inGreen ? C.ok : t.rotorRpm > E.greenMax ? C.danger : s.engine === 'starting' ? C.accent : t.rotorRpm > 0.05 ? C.warn : C.faint;
-    bar(0, 'NR', nr, 115, `${Math.round(nr)}%`, nrCol, [[E.greenMin * 100, E.greenMax * 100, C.ok], [E.greenMax * 100, 115, C.danger]]);
-    const tq = t.torque * 100;
-    // Torque is information only: there is no limit to exceed.
-    bar(1, 'TQ', tq, 130, `${Math.round(tq)}%`, C.accent, [], [100]);
-    bar(2, 'COLL', t.collective * 100, 100, `${Math.round(t.collective * 100)}%`, '#e6e9ee', []);
-    const low = t.fuelFraction < 0.12;
-    bar(3, 'FUEL', t.fuelFraction * 100, 100, `${Math.round(t.fuel)} kg`, low ? (this.blink < 0.5 ? C.danger : C.warn) : '#c9ced6', [[0, 12, C.danger]]);
-
-    // Engine state and airframe health along the bottom.
+    const top = 6, h = 78, at = (i: number) => 24 + i * 52;
+    const low = t.fuelFraction < 0.12, blink = this.blink < 0.5;
+    const pct = (x: number) => `${Math.round(x * 100)}%`;
+    const kind = kindOf(s.aircraft);
+    if (kind === 'heli') {
+      const E = TUNING.engine, nr = t.rotorRpm, max = 1.15;
+      const green = nr >= E.greenMin && nr <= E.greenMax;
+      gauge(c, at(0), top, h, {
+        label: 'ROTOR', value: pct(nr), to: nr / max,
+        color: green ? INK.ok : nr > E.greenMax ? INK.danger : s.engine === 'starting' ? INK.gold : nr > 0.05 ? INK.warn : INK.faint,
+        bands: [[E.greenMin / max, E.greenMax / max, INK.ok], [E.greenMax / max, 1, INK.danger]],
+      });
+      // Torque is information only: there is no limit to exceed.
+      gauge(c, at(1), top, h, { label: 'TORQUE', value: pct(t.torque), to: t.torque / 1.3, color: INK.text, marks: [1 / 1.3] });
+      gauge(c, at(2), top, h, { label: 'COLL', value: pct(t.collective), to: t.collective, color: INK.gold });
+    } else if (kind === 'jet') {
+      const g = t.gLoad, aoa = ((v.aoa ?? 0) * 180) / Math.PI, gz = (x: number) => (x + 3) / 13, az = (x: number) => (x + 10) / 50;
+      gauge(c, at(0), top, h, { label: 'THROTTLE', value: v.afterburner ? 'BURNER' : pct(v.throttle), to: v.throttle, color: INK.gold, marks: [0.95] });
+      gauge(c, at(1), top, h, { label: 'G', value: g.toFixed(1), from: gz(0), to: gz(g), color: g > 8 ? INK.danger : g > 6 ? INK.warn : INK.text, marks: [gz(1)] });
+      gauge(c, at(2), top, h, { label: 'AOA', value: `${Math.round(aoa)}°`, from: az(0), to: az(aoa), color: v.stall ? INK.danger : aoa > 20 ? INK.warn : INK.text });
+    } else {
+      gauge(c, at(0), top, h, { label: 'DRIVE', value: v.throttle < -0.05 ? 'REV' : pct(Math.abs(v.throttle)), from: 0.5, to: 0.5 + v.throttle / 2, color: INK.gold, marks: [0.5] });
+      gauge(c, at(1), top, h, { label: 'RPM', value: pct(t.rotorRpm), to: t.rotorRpm, color: INK.text });
+    }
+    const fuelAt = kind === 'ground' ? 2 : 3;
+    gauge(c, at(fuelAt), top, h, { label: 'FUEL KG', value: String(Math.round(t.fuel)), to: t.fuelFraction, color: low ? (blink ? INK.danger : INK.warn) : INK.text, bands: [[0, 0.12, INK.danger]] });
+    if (kind === 'ground') this.drawTurret(c, at(3), top + h / 2, top + h, v);
     const state = s.destroyed ? 'DESTROYED' : s.engine === 'running' ? 'ENGINE RUNNING' : s.engine === 'starting' ? 'ENGINE START' : s.engine === 'failed' ? 'ENGINE FAILED' : 'ENGINE OFF';
-    const stCol = s.destroyed || s.engine === 'failed' ? C.danger : s.engine === 'running' ? C.ok : s.engine === 'starting' ? C.accent : C.dim;
-    c.textAlign = 'left';
-    c.font = '700 9px -apple-system, system-ui, sans-serif';
-    c.fillStyle = stCol;
-    c.fillText(state, 4, H - 4);
-    const hw = 54, hx = W - hw - 4;
-    c.fillStyle = 'rgba(255,255,255,0.1)';
-    c.fillRect(hx, H - 10, hw, 5);
-    c.fillStyle = t.health > 0.6 ? C.ok : t.health > 0.3 ? C.warn : C.danger;
-    c.fillRect(hx, H - 10, hw * Math.max(0, t.health), 5);
-    c.textAlign = 'right';
-    c.fillStyle = C.dim;
-    c.fillText('AIRFRAME', hx - 5, H - 4);
+    condition(c, H - 7, W, state, s.destroyed || s.engine === 'failed' ? INK.danger : s.engine === 'starting' ? INK.gold : INK.dim, t.health, blink);
   }
 
-  /** Jets: throttle (afterburner zone), G, angle of attack, fuel. Ground: throttle, engine, fuel, and the turret over the hull. */
-  private drawVehicleGauges(s: HudState): void {
-    const c = this.gauges, W = 204, H = 128, t = s.tel, v = s.vehicle ?? { throttle: 0 };
-    c.clearRect(0, 0, W, H);
-    const top = 6, h = 74, bw = 14;
-    const bar = (i: number, label: string, value: number, min: number, max: number, text: string, color: string, marks: number[] = []) => {
-      const x = 12 + i * 50;
-      c.fillStyle = 'rgba(255,255,255,0.08)';
-      c.beginPath();
-      c.roundRect(x, top, bw, h, 4);
-      c.fill();
-      const f = (q: number) => Math.max(0, Math.min(1, (q - min) / (max - min)));
-      const z = f(Math.max(min, 0)), q = f(value);
-      c.fillStyle = color;
-      c.beginPath();
-      const y0 = top + h - Math.max(z, q) * h, y1 = top + h - Math.min(z, q) * h;
-      c.roundRect(x, y0, bw, Math.max(2, y1 - y0), 4);
-      c.fill();
-      c.strokeStyle = 'rgba(255,255,255,0.7)';
-      c.lineWidth = 1;
-      for (const m of marks) {
-        const y = top + h - f(m) * h;
-        c.beginPath();
-        c.moveTo(x - 2, y);
-        c.lineTo(x + bw + 2, y);
-        c.stroke();
-      }
-      c.textAlign = 'center';
-      c.fillStyle = C.dim;
-      c.font = '600 9px -apple-system, system-ui, sans-serif';
-      c.fillText(label, x + bw / 2 + 2, top + h + 12);
-      c.fillStyle = color === C.danger || color === C.warn ? color : C.text;
-      c.font = '600 11px -apple-system, system-ui, sans-serif';
-      c.fillText(text, x + bw / 2 + 2, top + h + 26);
-    };
-    const low = t.fuelFraction < 0.12;
-    if (kindOf(s.aircraft) === 'jet') {
-      bar(0, 'THR', v.throttle * 100, 0, 100, v.afterburner ? 'AB' : `${Math.round(v.throttle * 100)}%`, v.afterburner ? '#ff9f0a' : C.accent, [95]);
-      const g = t.gLoad;
-      bar(1, 'G', g, -3, 10, g.toFixed(1), g > 8 ? C.danger : g > 6 ? C.warn : '#e6e9ee', [1]);
-      const aoa = ((v.aoa ?? 0) * 180) / Math.PI;
-      bar(2, 'AOA', aoa, -10, 40, `${Math.round(aoa)}°`, v.stall ? C.danger : aoa > 20 ? C.warn : '#e6e9ee');
-      bar(3, 'FUEL', t.fuelFraction * 100, 0, 100, `${Math.round(t.fuel)} kg`, low ? C.danger : '#c9ced6');
-    } else {
-      bar(0, 'THR', v.throttle * 100, -100, 100, v.throttle < -0.05 ? 'REV' : `${Math.round(Math.abs(v.throttle) * 100)}%`, C.accent, [0]);
-      bar(1, 'RPM', t.rotorRpm * 100, 0, 100, `${Math.round(t.rotorRpm * 100)}%`, '#e6e9ee');
-      bar(2, 'FUEL', t.fuelFraction * 100, 0, 100, `${Math.round(t.fuel)} kg`, low ? C.danger : '#c9ced6');
-      // The hull from above with the turret over it; the gun's reload as a ring.
-      const cx = 12 + 3 * 50 + 9, cy = top + 36;
-      c.save();
-      c.translate(cx, cy);
-      c.fillStyle = 'rgba(255,255,255,0.16)';
-      c.beginPath();
-      c.roundRect(-9, -15, 18, 30, 3);
-      c.fill();
-      c.rotate(v.turretYaw ?? 0);
-      c.fillStyle = '#e6e9ee';
-      c.beginPath();
-      c.arc(0, 0, 6, 0, Math.PI * 2);
-      c.fill();
-      c.fillRect(-1.2, -20, 2.4, 16);
-      c.restore();
-      const rl = v.reload ?? 0;
-      c.strokeStyle = rl > 0 ? C.warn : C.ok;
-      c.lineWidth = 2.5;
-      c.beginPath();
-      c.arc(cx, cy, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - rl));
-      c.stroke();
-      c.textAlign = 'center';
-      c.fillStyle = C.dim;
-      c.font = '600 9px -apple-system, system-ui, sans-serif';
-      c.fillText(v.shell ?? 'GUN', cx, top + h + 12);
-      c.fillStyle = rl > 0 ? C.warn : C.text;
-      c.font = '600 11px -apple-system, system-ui, sans-serif';
-      c.fillText(rl > 0 ? 'LOADING' : v.shellsLeft ?? 'READY', cx, top + h + 26);
-    }
-    const state = s.destroyed ? 'DESTROYED' : s.engine === 'running' ? 'ENGINE RUNNING' : s.engine === 'starting' ? 'ENGINE START' : 'ENGINE OFF';
-    c.textAlign = 'left';
-    c.font = '700 9px -apple-system, system-ui, sans-serif';
-    c.fillStyle = s.destroyed ? C.danger : s.engine === 'running' ? C.ok : s.engine === 'starting' ? C.accent : C.dim;
-    c.fillText(state, 4, H - 4);
-    const hw = 54, hx = W - hw - 4;
-    c.fillStyle = 'rgba(255,255,255,0.1)';
-    c.fillRect(hx, H - 10, hw, 5);
-    c.fillStyle = t.health > 0.6 ? C.ok : t.health > 0.3 ? C.warn : C.danger;
-    c.fillRect(hx, H - 10, hw * Math.max(0, t.health), 5);
+  /** The hull from above with the turret over it; the gun's reload as a ring closing. */
+  private drawTurret(c: CanvasRenderingContext2D, cx: number, cy: number, base: number, v: NonNullable<HudState['vehicle']>): void {
+    c.save();
+    c.translate(cx, cy);
+    c.fillStyle = INK.track;
+    c.beginPath();
+    c.roundRect(-9, -15, 18, 30, 3);
+    c.fill();
+    c.rotate(v.turretYaw ?? 0);
+    c.fillStyle = INK.text;
+    c.beginPath();
+    c.arc(0, 0, 6, 0, Math.PI * 2);
+    c.fill();
+    c.fillRect(-1.2, -20, 2.4, 16);
+    c.restore();
+    const rl = v.reload ?? 0;
+    c.lineWidth = 3;
+    c.strokeStyle = INK.track;
+    c.beginPath();
+    c.arc(cx, cy, 24, 0, Math.PI * 2);
+    c.stroke();
+    c.lineWidth = 2;
+    c.strokeStyle = rl > 0 ? INK.gold : INK.ok;
+    c.beginPath();
+    c.arc(cx, cy, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - rl));
+    c.stroke();
+    text(c, rl > 0 ? 'LOADING' : v.shellsLeft ?? 'READY', cx, base + 13, 11, rl > 0 ? INK.gold : INK.text, 'center', 650);
+    text(c, v.shell ?? 'GUN', cx, base + 27, 9, INK.dim, 'center', 700);
   }
 }

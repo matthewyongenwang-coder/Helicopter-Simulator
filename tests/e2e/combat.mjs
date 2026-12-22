@@ -6,7 +6,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './launch.mjs';
 import { createServer } from 'vite';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,7 +20,7 @@ const aircraft = args.aircraft ?? 'attack';
 const server = await createServer({ root, logLevel: 'error', server: { port: 5198, strictPort: false } });
 await server.listen();
 const url = `${server.resolvedUrls.local[0]}?seed=${seed}&quality=medium&aircraft=${aircraft}&autostart=1&hour=11&weather=clear`;
-const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 const errors = [];
 page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text()));

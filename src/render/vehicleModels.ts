@@ -657,7 +657,7 @@ export function buildJetModel(d: JetData): VehicleModel {
   const L2 = lights(exterior, [[-span / 2, -0.06, wz + tipLE + ct * 0.5], [span / 2, -0.06, wz + tipLE + ct * 0.5], [0, sillY + F.h * 0.3, zEnd + 0.1]], [0, -0.8, z0 + L * 0.5], 0.07);
   L2.landingLight.position.set(0, -0.8, z0 + 5);
   L2.landingLight.target.position.set(0, -6, z0 - 30);
-  exterior.add(L2.landingLight, L2.landingLight.target);
+  root.add(L2.landingLight, L2.landingLight.target);
   const materials = finish(root, kit);
   // The cockpit interior is built the first time the cockpit camera is used.
   let interior: JetCockpit | null = null;
@@ -942,7 +942,7 @@ export function buildGunshipModel(d: JetData): VehicleModel {
   const L2 = lights(exterior, [[-semi, wy, 0.2], [semi, wy, 0.2], [0, 1.4, 15.0]], [0, 1.6, -4.4], 0.1);
   L2.landingLight.position.set(0, -2.1, -11.5);
   L2.landingLight.target.position.set(0, -12, -60);
-  exterior.add(L2.landingLight, L2.landingLight.target);
+  root.add(L2.landingLight, L2.landingLight.target);
   const materials = finish(root, kit);
   blurMat.needsUpdate = true;
   const eye = new THREE.Vector3(-0.62, 0.76, -10.4);
@@ -1564,13 +1564,15 @@ export function buildGroundModel(d: GroundData): VehicleModel {
   const lt = lights(exterior, [[-W / 2 + 0.25, run.y + 0.9, L / 2 + 0.03], [W / 2 - 0.3, run.y + 0.9, L / 2 + 0.03], [W / 2 - 0.35, run.y + 0.95, -L / 2 - 0.05]], [0, run.y + 0.5, 0], 0.045);
   lt.landingLight.position.set(0, run.y + 1, -L / 2);
   lt.landingLight.target.position.set(0, run.y - 1, -L / 2 - 30);
-  exterior.add(lt.landingLight, lt.landingLight.target);
+  root.add(lt.landingLight, lt.landingLight.target);
   const materials = finish(root, kit);
   // From inside a closed turret, its own armour and the hull would hide the compartment; the truck
   // cabins' turrets are hidden for the same reason, and the Humvee's open ring sees everything.
   const turretSkin = turret.children.filter((o) => (o as THREE.Mesh).isMesh);
+  // The cab's outside panes are flat stand-ins: from the seat, the interior's own glass is what shows.
+  const cabGlass = shell.children.filter((o) => (o as THREE.Mesh).material === glass);
   // In a tank or IFV the outside gun mount reaches back through the turret front, into the crew's space.
-  const hideInside = d.class === 'mbt' || d.class === 'ifv' ? [shell, ...turretSkin, gun] : d.class === 'light' || d.class === 'mlrs' ? [] : turretSkin;
+  const hideInside = d.class === 'mbt' || d.class === 'ifv' ? [shell, ...turretSkin, gun] : d.class === 'light' ? [] : [...(d.class === 'mlrs' ? [] : turretSkin), ...cabGlass];
   // A station in the truck's cab stays put; the others turn with the turret (the game keeps crewEye).
   const crewLocal = crew.hull ? undefined : crew.eye.clone();
   let station: CrewStation | null = null;

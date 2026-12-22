@@ -7,9 +7,10 @@ the F-16, F-22 and F-35, a main battle tank, an IFV, an anti-aircraft gun truck,
 truck and a turreted humvee), each on its own 6-DOF model at a fixed 120 Hz. Everything
 you see and hear is generated: there are no downloaded models, textures or audio files.
 
-Weapons change the world: blasts dig craters with rims, thrown earth and smoke that
-clears over a minute; rounds dent the ground; buildings take bullet holes and blast
-holes and, hit hard enough, collapse into rubble.
+Weapons change the world. Blasts dig craters with rims, and hitting the same hole again
+digs on from its floor, down to a deep pit. Buildings lose chunks of wall you can see
+into, then their top floors, then come down as rubble. A destroyed vehicle comes apart:
+rotor blades, wings, tail, wheels or turret fly off, tumble and burn where they land.
 
 Built with Three.js, TypeScript and Vite.
 
@@ -284,8 +285,7 @@ Open the game in two windows with `?seed=TEST&online=1`. `node tests/net/relay.m
 missiles and explosions) test it against the local relay. `node tests/net/load.mjs --check`
 fills a room with simulated players and measures the traffic, and
 `node tests/e2e/crowd.mjs` measures what a full match costs to draw. Set `RELAY` (or pass the
-address to the two in `tests/net`) for a relay on another port, and `PW_CHANNEL=chrome` to
-use your installed Chrome.
+address to the two in `tests/net`) for a relay on another port.
 
 Put it online:
 
@@ -347,27 +347,32 @@ fly it over flat ground with scripted key presses.
 - **Autohover**: a cascaded controller that writes only to the pilot's own channels
   (attitude-rate commands, the collective lever, pedal trim). Each axis is handed back while
   its key is held.
-- **Rendering**: terrain quadtree with skirts and cloud shadows; instanced buildings and
-  trees with lit windows at night; analytic water with fresnel sky reflection; a ray-marched
+- **Rendering**: terrain quadtree with skirts and cloud shadows, with soil, turf, rock and
+  snow decided per pixel; leafy trees that step down to simpler ones with distance, and
+  grass close by; instanced buildings with lit windows at night; analytic water with fresnel sky reflection; a ray-marched
   cloud layer; sun shadows around the aircraft; a sky environment map for reflections;
   particles for downwash, smoke, fire, rain and snow; a rotor that cones under load and leads
-  the fuselage when you move the cyclic.
+  the fuselage when you move the cyclic. The internal resolution drops by itself when the
+  frame rate does, and climbs back.
 - **Audio**: blade slap from noise modulated at each aircraft's blade-passing frequency,
-  turbine whine, gearbox rumble, wind and rain, alerts and impacts, all synthesised.
+  turbine whine, gearbox rumble, wind and rain. Gunfire, explosions, impacts and collapses
+  are modelled and baked in a worker at start, then played with distance delay, muffling
+  and stereo position. All synthesised.
 
 More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). [PROGRESS.md](PROGRESS.md)
 covers what was verified, the design decisions and the known issues.
 
 ## Tests
 
-- `npm test` runs about 400 Vitest tests: engine start, lift-off only in the green, manual flight
+- `npm test` runs the Vitest tests: engine start, lift-off only in the green, manual flight
   without self-levelling, a full loop with no warning, autohover from a steep tilt in under
   2 s, each autohover axis, ground effect, translational lift, no rotor droop at full
   collective, autorotation, contact and
   damage, the seven aircraft against each other, seeded worlds, settlements and bridges,
   weather and turbulence, compound placement, aiming and missile lock, enemy fire, flares,
-  destroying a compound, its rebuild, ripple fire, every vehicle's perks, the multiplayer wire
-  format, and squads of soldiers walking into the city and through compound gates on 20 seeds.
+  destroying a compound, its rebuild, ripple fire, every vehicle's perks, crater digging,
+  building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
+  into the city and through compound gates on 20 seeds.
 - `node tests/e2e/squads.mjs` walks squads about in a real browser and checks what they cost.
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is
   engaged, dodges a SAM with flares, destroys the compound with guns and missiles, and
@@ -377,3 +382,6 @@ covers what was verified, the design decisions and the known issues.
   165 kt streaming cruise and a real key-press playtest (start, lift off, hover, fly out,
   return and land on the pad), checks for leaks, and measures frame rate. Add `--soak=300`
   for a long flight that watches memory.
+- `node tests/e2e/bench.mjs` times fixed scenes (city, forest, mountain, night, battle,
+  cockpit) with the frame loop stopped, so the numbers are the cost of a frame and not the
+  display's rate. Close other programs first.

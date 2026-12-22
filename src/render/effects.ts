@@ -1,15 +1,23 @@
 import * as THREE from 'three';
 import type { Engine } from './engine';
+import { NOISE_GLSL, noiseUniforms } from './noise';
+import { Sparks } from './sparks';
 
-/** Soft round sprites with per-particle size and colour, in world space. */
+/** Light thrown on smoke and dust by the biggest blast going: position (scene) and strength. */
+const blastLight = { value: new THREE.Vector4(0, 0, 0, 0) };
+
+/**
+ * Soft puffs with per-particle size and colour, in world space. The living ones are kept
+ * packed at the front, oldest first, so an idle pool costs nothing and a busy one uploads
+ * only what it draws.
+ */
 class ParticlePool {
   readonly points: THREE.Points;
   readonly n: number;
   private geo: THREE.BufferGeometry;
   private posAttr: THREE.BufferAttribute;
   private colAttr: THREE.BufferAttribute;
-  private sizeAttr: THREE.BufferAttribute;
-  private lifeAttr: THREE.BufferAttribute;
+  private dataAttr: THREE.BufferAttribute;
   // World position (doubles), velocity, life.
   private px: Float64Array;
   private py: Float64Array;
@@ -23,8 +31,10 @@ class ParticlePool {
   private size1: Float32Array;
   private drag: Float32Array;
   private buoy: Float32Array;
+  private seed: Float32Array;
+  private heat: Float32Array;
   private rgba: Float32Array;
-  private next = 0;
+  private count = 0;
   readonly uniforms = { uScale: { value: 400 } };
 
   constructor(engine: Engine, n: number, additive: boolean) {
@@ -35,16 +45,16 @@ class ParticlePool {
     this.life = new Float32Array(n).fill(1);
     this.size0 = new Float32Array(n); this.size1 = new Float32Array(n);
     this.drag = new Float32Array(n); this.buoy = new Float32Array(n);
+    this.seed = new Float32Array(n); this.heat = new Float32Array(n);
     this.rgba = new Float32Array(n * 4);
     this.geo = new THREE.BufferGeometry();
     this.posAttr = new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.colAttr = new THREE.BufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
-    this.sizeAttr = new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage);
+    // Size, age (0–1), seed, heat.
+    this.dataAttr = new THREE.BufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
     this.geo.setAttribute('position', this.posAttr);
     this.geo.setAttribute('color', this.colAttr);
-    this.geo.setAttribute('size', this.sizeAttr);
-    this.lifeAttr = new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage);
-    this.geo.setAttribute('life', this.lifeAttr);
+    this.geo.setAttribute('puff', this.dataAttr);
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
@@ -52,6 +62,8 @@ class ParticlePool {
         uSunDir: engine.sunDir,
         uSunColor: engine.sunColor,
         uHdr: engine.hdrGain,
+        uBlast: blastLight,
+        ...noiseUniforms(),
       },
       defines: additive ? { ADDITIVE: 1 } : {},
       transparent: true,
@@ -59,63 +71,58 @@ class ParticlePool {
       fog: true,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: /* glsl */ `
-        attribute float size;
         attribute vec4 color;
-        attribute float life;
+        attribute vec4 puff;
         uniform float uScale;
         uniform vec3 uSunDir;
+        uniform vec4 uBlast;
         varying vec4 vColor;
-        varying float vSeed;
-        varying float vLife;
+        varying vec3 vPuff;
         varying vec3 vSun;
+        varying float vBlast;
         #include <fog_pars_vertex>
         void main() {
           vColor = color;
-          vLife = life;
-          vSeed = fract(float(gl_VertexID) * 0.61803398875);
+          vPuff = puff.yzw;
           vSun = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+          vec3 toBlast = position - uBlast.xyz;
+          vBlast = uBlast.w / (1.0 + dot(toBlast, toBlast) * 0.012);
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mvPosition;
-          gl_PointSize = min(size * uScale / max(-mvPosition.z, 0.5), 520.0);
-          if (color.a <= 0.0) gl_PointSize = 0.0;
+          float px = puff.x * uScale / max(-mvPosition.z, 0.5);
+          // A puff that fills the view is thinned out rather than drawn at full weight.
+          vColor.a *= 1.0 - smoothstep(420.0, 1500.0, px) * 0.85;
+          gl_PointSize = min(px, 700.0);
           #include <fog_vertex>
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uSunColor;
         uniform float uHdr;
         varying vec4 vColor;
-        varying float vSeed;
-        varying float vLife;
+        varying vec3 vPuff;
         varying vec3 vSun;
+        varying float vBlast;
+        ${NOISE_GLSL}
         #include <fog_pars_fragment>
-        float hash12(vec2 p) {
-          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-          p3 += dot(p3, p3.yzx + 33.33);
-          return fract((p3.x + p3.y) * p3.z);
-        }
-        float vnoise(vec2 p) {
-          vec2 i = floor(p), f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
-        }
-        float fbm(vec2 p) {
-          return vnoise(p) * 0.55 + vnoise(p * 2.1 + 3.7) * 0.3 + vnoise(p * 4.3 - 1.3) * 0.15;
-        }
         void main() {
           vec2 d = gl_PointCoord - 0.5;
           d.y = -d.y;
           float r2 = dot(d, d) * 4.0;
           if (r2 > 1.0) discard;
+          float vLife = vPuff.x, vSeed = vPuff.y;
           // Each puff has its own turned, slowly churning shape rather than a perfect disc.
           float ang = vSeed * 6.2831 + vLife * (vSeed - 0.5) * 3.0;
           vec2 q = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * d;
-          float n = fbm(q * 4.2 + vSeed * 31.0 + vLife * 0.6);
+          vec2 at = q * (3.4 - vLife * 0.9) + vSeed * vec2(57.0, 23.0);
+          vec4 n1 = field4(at + vec2(0.0, vLife * 0.5));
+          vec4 n2 = field4(at * 2.7 + n1.gb * 1.4);
+          float n = n1.r * 0.58 + n2.r * 0.28 + n2.a * 0.14;
           float shape = 1.0 - r2;
           // Cauliflower edges: noise eats into the rim, the middle stays dense.
-          float body = smoothstep(0.12, 0.62, shape * 1.15 + (n - 0.5) * 1.35);
+          float body = smoothstep(0.06, 0.85, shape * 1.2 + (n - 0.5) * 1.5);
         #ifdef ADDITIVE
           // Fire: white-hot at the core and when young, cooling to orange, then a dull red.
-          float cool = clamp(vLife * 1.2 + (1.0 - shape) * 0.5 + (0.5 - n) * 0.4, 0.0, 1.0);
+          float cool = clamp(vLife * 1.2 + (1.0 - shape) * 0.5 + (0.5 - n) * 0.9, 0.0, 1.0);
           vec3 hot = vec3(1.0, 0.86, 0.62);
           vec3 c = mix(hot, vColor.rgb, smoothstep(0.0, 0.45, cool));
           c = mix(c, vec3(0.55, 0.1, 0.03), smoothstep(0.55, 1.0, cool));
@@ -123,12 +130,20 @@ class ParticlePool {
           gl_FragColor = vec4(c * uHdr * heat, vColor.a * body);
         #else
           // Smoke and dust: a lumpy ball lit by the sun on one side, self-shadowed through its middle.
-          vec3 nrm = normalize(vec3(d * 2.0 + (vec2(n) - 0.5) * 0.9, sqrt(max(1.0 - r2, 0.0)) + 0.2));
+          vec3 nrm = normalize(vec3(d * 2.0 + (vec2(n1.g, n2.g) - 0.5) * 1.7, sqrt(max(1.0 - r2, 0.0)) + 0.2));
           float sunLit = max(dot(nrm, vSun), 0.0);
           float sunS = max(uSunColor.r, max(uSunColor.g, uSunColor.b));
           vec3 light = vec3(0.62 - 0.12 * shape) + uSunColor * (0.75 * sunLit + 0.18 * pow(max(-vSun.z, 0.0), 4.0)) * (0.55 + 0.45 * n);
           light /= 0.7 + 0.45 * sunS;
-          gl_FragColor = vec4(vColor.rgb * light * (0.82 + 0.36 * n), vColor.a * body);
+          vec3 c = vColor.rgb * light * (0.62 + 0.76 * n);
+          // Lit from within the scene by a blast, and burning at its own heart while it is fresh.
+          c += (vColor.rgb * 0.6 + 0.06) * vec3(1.0, 0.52, 0.22) * vBlast * (0.4 + 0.6 * n);
+          float burn = vPuff.z * (1.0 - smoothstep(0.02, 0.42, vLife + (0.5 - n) * 0.5));
+          float t = burn * (0.35 + 1.1 * n2.b) * smoothstep(0.05, 0.75, shape + (n - 0.5));
+          vec3 ember = mix(vec3(0.5, 0.05, 0.0), vec3(1.0, 0.34, 0.06), smoothstep(0.08, 0.4, t));
+          ember = mix(ember, vec3(1.0, 0.82, 0.5), smoothstep(0.45, 0.95, t));
+          c += ember * uHdr * smoothstep(0.06, 0.55, t) * 1.05;
+          gl_FragColor = vec4(c, vColor.a * body);
         #endif
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -141,56 +156,71 @@ class ParticlePool {
     engine.scene.add(this.points);
   }
 
-  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, r: number, g: number, b: number, a: number, drag = 0.5, buoy = 0): void {
-    const i = this.next;
-    this.next = (this.next + 1) % this.n;
+  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, r: number, g: number, b: number, a: number, drag = 0.5, buoy = 0, heat = 0): void {
+    // Full: a new one takes the place of one of the oldest, which are nearly gone anyway.
+    const i = this.count < this.n ? this.count++ : Math.floor(Math.random() * this.n * 0.3);
     this.px[i] = x; this.py[i] = y; this.pz[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
     this.age[i] = 0; this.life[i] = life;
     this.size0[i] = s0; this.size1[i] = s1;
     this.drag[i] = drag; this.buoy[i] = buoy;
+    this.seed[i] = Math.random(); this.heat[i] = heat;
     this.rgba[i * 4] = r; this.rgba[i * 4 + 1] = g; this.rgba[i * 4 + 2] = b; this.rgba[i * 4 + 3] = a;
   }
 
   /** Move every particle; `windX/Z` is the air they drift with. */
   update(dt: number, ox: number, oz: number, windX: number, windZ: number, scale: number, light: number): void {
     this.uniforms.uScale.value = scale;
-    const pos = this.posAttr.array as Float32Array, col = this.colAttr.array as Float32Array, size = this.sizeAttr.array as Float32Array;
-    const lf = this.lifeAttr.array as Float32Array;
-    for (let i = 0; i < this.n; i++) {
-      const t = this.age[i] / this.life[i];
-      if (t >= 1) {
-        col[i * 4 + 3] = 0;
-        continue;
+    const pos = this.posAttr.array as Float32Array, col = this.colAttr.array as Float32Array, data = this.dataAttr.array as Float32Array;
+    const { px, py, pz, vx, vy, vz, age, life, size0, size1, drag, buoy, seed, heat, rgba } = this;
+    let w = 0;
+    for (let i = 0; i < this.count; i++) {
+      const t = age[i] / life[i];
+      if (t >= 1) continue;
+      if (w !== i) {
+        px[w] = px[i]; py[w] = py[i]; pz[w] = pz[i];
+        vx[w] = vx[i]; vy[w] = vy[i]; vz[w] = vz[i];
+        age[w] = age[i]; life[w] = life[i];
+        size0[w] = size0[i]; size1[w] = size1[i];
+        drag[w] = drag[i]; buoy[w] = buoy[i];
+        seed[w] = seed[i]; heat[w] = heat[i];
+        rgba[w * 4] = rgba[i * 4]; rgba[w * 4 + 1] = rgba[i * 4 + 1]; rgba[w * 4 + 2] = rgba[i * 4 + 2]; rgba[w * 4 + 3] = rgba[i * 4 + 3];
       }
-      this.age[i] += dt;
-      const k = Math.min(1, this.drag[i] * dt);
-      this.vx[i] += (windX - this.vx[i]) * k;
-      this.vz[i] += (windZ - this.vz[i]) * k;
-      this.vy[i] += this.buoy[i] * dt - this.vy[i] * k;
-      this.px[i] += this.vx[i] * dt;
-      this.py[i] += this.vy[i] * dt;
-      this.pz[i] += this.vz[i] * dt;
-      pos[i * 3] = this.px[i] - ox;
-      pos[i * 3 + 1] = this.py[i];
-      pos[i * 3 + 2] = this.pz[i] - oz;
-      size[i] = this.size0[i] + (this.size1[i] - this.size0[i]) * Math.sqrt(t);
-      lf[i] = t;
-      const fadeIn = Math.min(1, t * 8);
-      col[i * 4] = this.rgba[i * 4] * light;
-      col[i * 4 + 1] = this.rgba[i * 4 + 1] * light;
-      col[i * 4 + 2] = this.rgba[i * 4 + 2] * light;
-      col[i * 4 + 3] = this.rgba[i * 4 + 3] * fadeIn * (1 - t) * (1 - t);
+      age[w] += dt;
+      const k = Math.min(1, drag[w] * dt);
+      vx[w] += (windX - vx[w]) * k;
+      vz[w] += (windZ - vz[w]) * k;
+      vy[w] += buoy[w] * dt - vy[w] * k;
+      px[w] += vx[w] * dt;
+      py[w] += vy[w] * dt;
+      pz[w] += vz[w] * dt;
+      const a = w * 3, q = w * 4;
+      pos[a] = px[w] - ox;
+      pos[a + 1] = py[w];
+      pos[a + 2] = pz[w] - oz;
+      data[q] = size0[w] + (size1[w] - size0[w]) * Math.sqrt(t);
+      data[q + 1] = t;
+      data[q + 2] = seed[w];
+      data[q + 3] = heat[w];
+      col[q] = rgba[q] * light;
+      col[q + 1] = rgba[q + 1] * light;
+      col[q + 2] = rgba[q + 2] * light;
+      col[q + 3] = rgba[q + 3] * Math.min(1, t * 8) * (1 - t) * (1 - t);
+      w++;
     }
-    this.posAttr.needsUpdate = true;
-    this.colAttr.needsUpdate = true;
-    this.sizeAttr.needsUpdate = true;
-    this.lifeAttr.needsUpdate = true;
+    this.count = w;
+    this.points.visible = w > 0;
+    if (!w) return;
+    this.geo.setDrawRange(0, w);
+    for (const [at, k] of [[this.posAttr, 3], [this.colAttr, 4], [this.dataAttr, 4]] as const) {
+      at.clearUpdateRanges();
+      at.addUpdateRange(0, w * k);
+      at.needsUpdate = true;
+    }
   }
 
   clear(): void {
-    this.age.fill(1);
-    this.life.fill(1);
+    this.count = 0;
   }
 }
 
@@ -256,13 +286,15 @@ export class Effects {
   private washAcc = 0;
   private ownTrail: TrailState = { smoke: 0, fire: 0 };
   private wasDestroyed = false;
+  readonly sparks: Sparks;
   readonly flashLight = new THREE.PointLight(0xffa040, 0, 140, 1.6);
   private rnd = Math.random;
 
   constructor(private engine: Engine) {
     const q = engine.qualityName;
-    this.soft = new ParticlePool(engine, q === 'low' ? 1600 : 3200, false);
+    this.soft = new ParticlePool(engine, q === 'low' ? 1800 : 3600, false);
     this.fire = new ParticlePool(engine, q === 'low' ? 700 : 1400, true);
+    this.sparks = new Sparks(engine, q === 'low' ? 500 : 1400);
     this.drops = q === 'low' ? 1800 : q === 'medium' ? 3600 : 6000;
 
     this.rainOff = new Float32Array(this.drops * 3);
@@ -286,9 +318,14 @@ export class Effects {
     engine.scene.add(this.flashLight);
   }
 
-  /** Grey smoke, dust or spray: lit by the sky, drifting with the wind. */
-  smoke(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, r: number, g: number, b: number, a: number, drag = 0.6, buoy = 0): void {
-    this.soft.emit(x, y, z, vx, vy, vz, life, s0, s1, r, g, b, a, drag, buoy);
+  /** Grey smoke, dust or spray: lit by the sky, drifting with the wind. `heat` 1: it starts as rolling fire. */
+  smoke(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, r: number, g: number, b: number, a: number, drag = 0.6, buoy = 0, heat = 0): void {
+    this.soft.emit(x, y, z, vx, vy, vz, life, s0, s1, r, g, b, a, drag, buoy, heat);
+  }
+
+  /** Where a blast lights the smoke round it from (world), and how strongly. */
+  setBlast(x: number, y: number, z: number, strength: number): void {
+    blastLight.value.set(x, y, z, strength);
   }
 
   /** Fire, sparks and glows: additive and self-lit. */
@@ -300,6 +337,7 @@ export class Effects {
   reset(): void {
     this.soft.clear();
     this.fire.clear();
+    this.sparks.clear();
     this.wasDestroyed = false;
     this.flashLight.intensity = 0;
   }
@@ -313,9 +351,10 @@ export class Effects {
     }
     const cam = this.engine.camera;
     const scale = (this.engine.renderer.domElement.height * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
-    const light = 0.12 + 0.88 * f.daylight;
+    const light = 0.3 + 0.7 * f.daylight;
     this.soft.update(dt, o.x, o.z, f.windX, f.windZ, scale, light);
     this.fire.update(dt, o.x, o.z, f.windX * 0.5, f.windZ * 0.5, scale, 1);
+    this.sparks.update(dt);
     this.flashLight.intensity *= Math.exp(-dt * 3.5);
     if (f.destroyed) this.flashLight.intensity = Math.max(this.flashLight.intensity, 60 + 40 * this.rnd());
     this.flashLight.position.set(f.exX - o.x, f.exY + 1.5, f.exZ - o.z);
@@ -362,16 +401,20 @@ export class Effects {
     this.trail(this.ownTrail, f.exX, f.exY, f.exZ, f.velX, f.velY, f.velZ, f.health, f.destroyed, f.dt);
   }
 
-  /** An aircraft blowing up: a fireball and a column of smoke. */
+  /** An aircraft blowing up: burning fuel rolling out and up into black smoke, and hot fragments. */
   blowUp(x: number, y: number, z: number, vx: number, vz: number): void {
     const r = this.rnd;
-    for (let i = 0; i < 90; i++) {
-      const a = r() * Math.PI * 2, e = r() * Math.PI - Math.PI / 2, s = 4 + 14 * r();
-      this.fire.emit(x, y, z, Math.cos(a) * Math.cos(e) * s + vx * 0.3, Math.abs(Math.sin(e)) * s + 2, Math.sin(a) * Math.cos(e) * s + vz * 0.3, 0.5 + 0.7 * r(), 1.5 + 1.5 * r(), 6 + 4 * r(), 1.0, 0.38 + 0.25 * r(), 0.08, 0.3, 2.2, 3);
+    for (let i = 0; i < 70; i++) {
+      const a = r() * Math.PI * 2, e = r() * Math.PI - Math.PI / 2, s = 3 + 13 * r();
+      this.soft.emit(x, y, z, Math.cos(a) * Math.cos(e) * s + vx * 0.35, Math.abs(Math.sin(e)) * s + 3, Math.sin(a) * Math.cos(e) * s + vz * 0.35, 3 + 4 * r(), 2.5, 11 + 9 * r(), 0.075, 0.068, 0.062, 0.95, 0.9, 2.2, 0.8 + 0.5 * r());
+    }
+    for (let i = 0; i < 26; i++) {
+      const a = r() * Math.PI * 2, s = 4 + 14 * r();
+      this.fire.emit(x, y, z, Math.cos(a) * s + vx * 0.3, 2 + 9 * r(), Math.sin(a) * s + vz * 0.3, 0.3 + 0.5 * r(), 2, 6 + 4 * r(), 1.0, 0.38 + 0.25 * r(), 0.08, 0.4, 2.2, 3);
     }
     for (let i = 0; i < 70; i++) {
-      const a = r() * Math.PI * 2, s = 2 + 7 * r();
-      this.soft.emit(x, y, z, Math.cos(a) * s, 2 + 6 * r(), Math.sin(a) * s, 4 + 4 * r(), 3, 16 + 8 * r(), 0.08, 0.075, 0.07, 0.75, 0.6, 1.5);
+      const a = r() * Math.PI * 2, s = 12 + 42 * r();
+      this.sparks.add(x, y, z, Math.cos(a) * s + vx * 0.4, 4 + 30 * r(), Math.sin(a) * s + vz * 0.4, 0.7 + 1.6 * r(), 0.018 + 0.02 * r(), 0.022, 3, 1.7, 0.7);
     }
   }
 
@@ -381,12 +424,12 @@ export class Effects {
    */
   trail(st: TrailState, x: number, y: number, z: number, vx: number, vy: number, vz: number, health: number, destroyed: boolean, dt: number): void {
     const r = this.rnd;
-    const smoke = destroyed ? 26 : health < 0.6 ? 6 + 24 * (0.6 - health) : 0;
+    const smoke = destroyed ? 15 : health < 0.6 ? 6 + 24 * (0.6 - health) : 0;
     st.smoke += smoke * dt;
     while (st.smoke >= 1) {
       st.smoke -= 1;
       const g = destroyed || health < 0.3 ? 0.06 : 0.32;
-      this.soft.emit(x + (r() - 0.5), y, z + (r() - 0.5), vx * 0.6 + (r() - 0.5) * 1.5, vy * 0.6 + 1.5 + r(), vz * 0.6 + (r() - 0.5) * 1.5, 3 + 3 * r(), 1.2, 9 + 6 * r(), g, g * 0.97, g * 0.94, destroyed ? 0.7 : 0.5, 0.35, 1.2);
+      this.soft.emit(x + (r() - 0.5), y, z + (r() - 0.5), vx * 0.6 + (r() - 0.5) * 1.5, vy * 0.6 + 1.5 + r(), vz * 0.6 + (r() - 0.5) * 1.5, 4 + 4 * r(), 0.7, 8 + 7 * r(), g, g * 0.97, g * 0.94, destroyed ? 0.42 : 0.4, 0.35, 2.6);
     }
     const fire = destroyed ? 40 : health < 0.3 ? 22 : 0;
     st.fire += fire * dt;

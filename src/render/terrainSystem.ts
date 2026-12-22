@@ -6,6 +6,7 @@ import type { Engine } from './engine';
 import { CLOUD_GLSL } from './clouds';
 import { DEFORM_MASK, DeformTiles } from './deformTiles';
 import type { CraterField } from '../world/craters';
+import { NOISE_CELLS, NOISE_GLSL, noiseUniforms } from './noise';
 import { Water } from './water';
 
 const enum State {
@@ -28,20 +29,6 @@ interface Node {
   shown: boolean;
 }
 
-/** GLSL injected into the terrain material: sRGB vertex colours and world-anchored detail. */
-const DETAIL_GLSL = /* glsl */ `
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-float vnoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-`;
-
 /**
  * Streaming terrain: a quadtree of LOD nodes around the camera. Meshes are
  * generated in workers. A node is only replaced by its children once all four
@@ -60,6 +47,12 @@ export class TerrainSystem {
 
   /** Cloud-shadow strength on the ground (0 none … 1 full), set by the weather each frame. */
   readonly cloudShadow = { value: 0 };
+  /**
+   * The same ground with holes where patches are drawn. Only squares that have a patch use it: a
+   * shader that can discard stops the GPU skipping ground hidden behind other ground.
+   */
+  private holed!: THREE.MeshLambertMaterial;
+  private holesSeen = 0;
   /** Finely meshed patches of dug ground, drawn in place of the terrain there. */
   readonly deform: DeformTiles;
 
@@ -68,31 +61,32 @@ export class TerrainSystem {
     this.rootSize = TERRAIN_LOD.leafSize * 2 ** TERRAIN_LOD.levels;
     this.index = new THREE.BufferAttribute(terrainIndices(this.cells), 1);
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const originUniform = engine.originUniform;
+    const originUniform = engine.originUniform, farUniform = engine.originFarUniform;
     const maskUniforms = { uDeformMask: { value: null as THREE.Texture | null }, uDeformCorner: { value: new THREE.Vector2(1e9, 1e9) } };
     this.material.onBeforeCompile = (shader) => {
       shader.uniforms.uOffset = originUniform;
-      Object.assign(shader.uniforms, maskUniforms);
+      shader.uniforms.uOffsetFar = farUniform;
+      Object.assign(shader.uniforms, maskUniforms, noiseUniforms());
       shader.uniforms.uDeep = { value: Water.DEEP };
       const shadows = !!cloudUniforms && !!sunDir;
       if (shadows) Object.assign(shader.uniforms, cloudUniforms, { uSunDir: sunDir, uCloudShadow: this.cloudShadow });
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform vec2 uOffset;\nvarying vec2 vDetail;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;')
+        .replace('#include <common>', '#include <common>\nuniform vec2 uOffset;\nuniform vec2 uOffsetFar;\nvarying vec2 vDetail;\nvarying vec2 vFar;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;')
         .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = pow(vColor.rgb, vec3(2.2));')
         .replace(
           '#include <project_vertex>',
-          '#include <project_vertex>\nvLocalXZ = (modelMatrix * vec4(transformed, 1.0)).xz;\nvDetail = vLocalXZ + uOffset;\nvHeight = transformed.y;\nvWorldN = objectNormal;',
+          '#include <project_vertex>\nvLocalXZ = (modelMatrix * vec4(transformed, 1.0)).xz;\nvDetail = vLocalXZ + uOffset;\nvFar = vLocalXZ + uOffsetFar;\nvHeight = transformed.y;\nvWorldN = objectNormal;',
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
-          '#include <common>\nuniform vec3 uDeep;\nuniform sampler2D uDeformMask;\nuniform vec2 uDeformCorner;\nvarying vec2 vDetail;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\n' + DETAIL_GLSL +
+          '#include <common>\nuniform vec3 uDeep;\nuniform sampler2D uDeformMask;\nuniform vec2 uDeformCorner;\nvarying vec2 vDetail;\nvarying vec2 vFar;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\n' + NOISE_GLSL +
             (shadows ? '#define CLOUD_SHADOWS 1\nuniform vec3 uSunDir;\nuniform float uCloudShadow;\n' + CLOUD_GLSL : ''),
         )
         .replace(
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
-          #ifndef DEFORM_TILE
+          #ifdef DEFORM_HOLES
           {
             // Dug ground is drawn by its own finer patch: leave a hole for it.
             vec2 dt = (vLocalXZ - uDeformCorner) / ${DEFORM_MASK.tile.toFixed(1)};
@@ -108,113 +102,150 @@ export class TerrainSystem {
           // Rock and snow cover, decided per pixel from the vertex cover code (alpha:
           // 0 ground, 0.5 rock, 1 snow), the true slope and world-anchored noise, so their
           // edges are crisp and ragged at any distance instead of smeared between vertices.
-          float coverRock = 0.0, coverSnow = 0.0, snowDepth = 0.0;
-          float strata = 0.0;
-          vec3 rockCol = vec3(0.0);
+          // Every scale below repeats a whole number of times over the origin's wrap, so
+          // nothing jumps when the floating origin moves.
+          float coverRock = 0.0, coverSnow = 0.0, strata = 0.5;
+          vec4 gFine = vec4(0.0, 0.0, 0.5, 0.0), gMicro = gFine;
+          float gDist = length(vViewPosition);
           {
-            float dist = length(vViewPosition);
             float code = vColor.a;
             diffuseColor.a = 1.0;
             vec3 wn = normalize(vWorldN);
             float steep = 1.0 - wn.y;
-            float near = 1.0 - smoothstep(150.0, 900.0, dist);
-            float blot = vnoise(vDetail * 0.011) * 0.6 + vnoise(vDetail * 0.043 + 7.0) * 0.4;
-            float speck = (vnoise(vDetail * 0.21 + 3.0) - 0.5) * near;
+            vec4 nRegion = field4(vFar * ${(2 / 4096).toFixed(7)});
+            vec4 nBroad = field4(vFar * ${(9 / 4096).toFixed(7)});
+            vec4 nMid = field4(vFar * ${(64 / 4096).toFixed(7)});
+            vec4 nNear = field4(vDetail * ${(3 / 64).toFixed(7)});
+            // The finer layers average out to nothing further off, so distant ground skips them.
+            // (Their mip is worked out here: inside a branch the GPU cannot.)
+            vec4 nSpeck = vec4(0.5);
+            vec2 gdx = dFdx(vDetail), gdy = dFdy(vDetail);
+            if (gDist < 1000.0) {
+              const float S = ${(17 / 64 / NOISE_CELLS).toFixed(9)};
+              nSpeck = mix(textureGrad(uNoise, vDetail * S, gdx * S, gdy * S), nSpeck, smoothstep(700.0, 1000.0, gDist));
+              gFine = textureGrad(uRelief, vDetail.yx / 16.0, gdx.yx / 16.0, gdy.yx / 16.0);
+              gFine.b = mix(gFine.b, 0.5, smoothstep(90.0, 420.0, gDist));
+              if (gDist < 260.0) gMicro = textureGrad(uRelief, vDetail / 3.2, gdx / 3.2, gdy / 3.2);
+            }
+            // Relief at three sizes: hummocks, clods and stones, grit underfoot.
+            // Each layer's tone settles to the mean once its tile would show as a pattern.
+            vec4 gMid = texture2D(uRelief, (vDetail + (nMid.rg - 0.5) * 24.0) / 128.0);
+            gMid.b = mix(gMid.b, 0.5, smoothstep(700.0, 2600.0, gDist));
+            float closeUp = 1.0 - smoothstep(30.0, 140.0, gDist);
+
+            float blot = nMid.a * 0.6 + nNear.r * 0.4;
             float rockV = clamp(code * 2.0, 0.0, 1.0);
             // Steep faces show rock even where the coarse cover says grass; gentle ledges keep soil.
-            float rockF = rockV + smoothstep(0.24, 0.42, steep) * 0.45 - smoothstep(0.1, 0.0, steep) * 0.3 + (blot - 0.5) * 0.55 + speck * 0.3;
-            float aw = max(0.06, fwidth(rockF) * 1.2);
+            float rockF = rockV + smoothstep(0.24, 0.42, steep) * 0.45 - smoothstep(0.1, 0.0, steep) * 0.3
+              + (blot - 0.5) * 0.55 + (nSpeck.r - 0.5) * 0.3 + (gFine.b - 0.5) * 0.5;
+            float aw = max(0.05, fwidth(rockF) * 1.2);
             coverRock = smoothstep(0.5 - aw, 0.5 + aw, rockF) * step(0.5, vHeight);
             // Snow settles on what is flat enough to hold it; cliffs stay bare.
             float snowV = clamp(code * 2.0 - 1.0, 0.0, 1.0);
             float hold = smoothstep(0.42, 0.2, steep + (blot - 0.5) * 0.12);
-            float snowF = snowV * (0.35 + 0.9 * hold) + (vnoise(vDetail * 0.018 + 19.0) - 0.5) * 0.5 + speck * 0.25;
+            float snowF = snowV * (0.35 + 0.9 * hold) + (nMid.g - 0.5) * 0.5 + (nSpeck.g - 0.5) * 0.25 - (gFine.b - 0.5) * 0.3;
             float sw = max(0.07, fwidth(snowF) * 1.2);
             coverSnow = smoothstep(0.5 - sw, 0.5 + sw, snowF);
             // Thin, wind-scoured snow at the edges lets the rock show through.
-            snowDepth = smoothstep(0.5, 0.85, snowF);
+            float snowDepth = smoothstep(0.5, 0.85, snowF);
 
-            // Layered rock: bands that follow the height, warped and tilted by region,
-            // with triplanar grain so cliff faces are not stretched.
-            float warp = vnoise(vDetail * 0.0035) * 90.0 + vnoise(vDetail * 0.017 + 5.0) * 22.0 + vnoise(vDetail * 0.07 + 9.0) * 5.0;
-            float hy = vHeight + warp + dot(vDetail, vec2(0.035, -0.02));
-            // Bands too thin for the pixel fade to grey rather than shimmer.
-            float fy = fwidth(hy);
-            strata = mix(vnoise(vec2(hy * 0.085, 1.7)), 0.5, smoothstep(0.25, 0.6, fy * 0.085)) * 0.65 +
-              mix(vnoise(vec2(hy * 0.33, 8.3)), 0.5, smoothstep(0.25, 0.6, fy * 0.33)) * 0.35;
-            vec3 bw = pow(abs(wn), vec3(3.0));
-            bw /= bw.x + bw.y + bw.z;
-            vec3 wp = vec3(vDetail.x, vHeight, vDetail.y);
-            float grain = (vnoise(wp.zy * 0.3) * bw.x + vnoise(wp.xz * 0.3) * bw.y + vnoise(wp.xy * 0.3) * bw.z);
-            float grainB = (vnoise(wp.zy * 0.06 + 4.0) * bw.x + vnoise(wp.xz * 0.06 + 4.0) * bw.y + vnoise(wp.xy * 0.06 + 4.0) * bw.z);
-            // Each range has its own stone: grey granite, warm sandstone, dark slate.
-            float region = vnoise(vDetail * 0.00022 + 31.0);
-            vec3 stoneA = mix(vec3(0.165, 0.15, 0.13), vec3(0.2, 0.15, 0.105), smoothstep(0.45, 0.8, region));
-            stoneA = mix(vec3(0.1, 0.1, 0.1), stoneA, smoothstep(0.08, 0.3, region));
-            vec3 stoneB = stoneA * vec3(0.78, 0.76, 0.74);
-            // Bands come and go: strong in some outcrops, faint or absent in others.
-            float bedded = smoothstep(0.35, 0.75, vnoise(vDetail * 0.0024 + 13.0));
-            strata = mix(0.5, strata, bedded);
-            rockCol = mix(stoneB, stoneA, smoothstep(0.2, 0.8, strata));
-            rockCol *= 0.78 + 0.32 * grainB + 0.2 * (grain - 0.5) * (1.0 - smoothstep(200.0, 1500.0, dist));
-            // Lichen and dirt collect on the gentler ledges.
-            float ledge = smoothstep(0.5, 0.15, steep);
-            rockCol = mix(rockCol, vec3(0.085, 0.09, 0.055), ledge * 0.45 * smoothstep(0.4, 0.7, vnoise(vDetail * 0.09 + 2.0)));
-            // Damp, darker rock just above the snow and in the gullies' shade.
-            rockCol *= 1.0 - 0.18 * snowV;
-          }
-          {
-            float dist = length(vViewPosition);
-            float fine = (vnoise(vDetail * 0.42) - 0.5) * 0.2 * (1.0 - smoothstep(60.0, 420.0, dist));
-            float mid = (vnoise(vDetail * 0.047) - 0.5) * 0.16 * (1.0 - smoothstep(600.0, 3500.0, dist));
-            diffuseColor.rgb *= 1.0 + fine + mid;
-            // Grass is never one green: drier and lusher swathes, and darker clumps within them.
-            {
-              vec3 c = diffuseColor.rgb;
-              float grassy = smoothstep(0.004, 0.03, c.g - max(c.r, c.b));
-              float swathe = vnoise(vDetail * 0.0017 + 11.0) * 0.65 + vnoise(vDetail * 0.0061 - 5.0) * 0.35;
-              float clump = vnoise(vDetail * 0.021 + 3.0);
-              vec3 tinted = c * mix(vec3(0.88, 1.0, 1.04), vec3(1.2, 1.04, 0.72), smoothstep(0.3, 0.75, swathe));
-              tinted *= 0.86 + 0.26 * clump;
-              float l = dot(tinted, vec3(0.2126, 0.7152, 0.0722));
-              tinted = mix(vec3(l), tinted, 0.86);
-              // Alpine turf thins to brown scree as it climbs toward the rock.
-              tinted = mix(tinted, vec3(0.13, 0.115, 0.08) * (0.8 + 0.4 * clump), smoothstep(0.12, 0.45, vColor.a) * 0.7);
-              diffuseColor.rgb = mix(c, tinted, grassy);
+            // --- Soil and grass. Never one green: drier and lusher swathes, tussocks, worn earth between them.
+            vec3 c = diffuseColor.rgb;
+            float grassy = smoothstep(0.004, 0.03, c.g - max(c.r, c.b));
+            float swathe = nBroad.r * 0.65 + nMid.b * 0.35;
+            vec3 turf = c * mix(vec3(0.84, 0.98, 0.98), vec3(1.26, 1.06, 0.74), smoothstep(0.25, 0.75, swathe));
+            turf *= 0.8 + 0.4 * nNear.g;
+            float tl = dot(turf, vec3(0.2126, 0.7152, 0.0722));
+            turf = mix(vec3(tl), turf, 0.84);
+            // Alpine turf thins to brown scree as it climbs toward the rock.
+            turf = mix(turf, vec3(0.13, 0.115, 0.08) * (0.8 + 0.4 * nMid.r), smoothstep(0.12, 0.45, code) * 0.7);
+            // Bare earth shows where the grass is thin, more so on slopes and dry ground.
+            float bare = smoothstep(0.6, 0.8, nNear.b * 0.55 + gMid.b * 0.45 + (gFine.b - 0.5) * 0.6 + smoothstep(0.08, 0.3, steep) * 0.16 + (swathe - 0.5) * 0.2);
+            vec3 earth = mix(vec3(0.105, 0.078, 0.05), vec3(0.17, 0.135, 0.09), nBroad.g) * (0.75 + 0.5 * gFine.b);
+            turf = mix(turf, earth, bare * 0.72);
+            // Tussocks close by: dark at the root, sunlit straw at the tips.
+            turf *= 1.0 + (gFine.b - 0.5) * 1.15;
+            turf *= mix(1.0, 0.52 + 0.92 * gMicro.b, closeUp);
+            turf = mix(turf, turf * vec3(1.32, 1.18, 0.72), smoothstep(0.56, 0.75, gMicro.b) * closeUp * 0.6);
+            // Fields, sand and shingle keep their own colour, with clods and pebbles in it.
+            vec3 soil = c * (1.0 + (nNear.g - 0.5) * 0.2 + (gFine.b - 0.5) * 0.7 + (gMicro.b - 0.5) * 0.8 * closeUp);
+            // Paving in the middle of towns: worn concrete and tarmac, patched and stained, not lumpy earth.
+            float spread = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+            float paving = (1.0 - smoothstep(0.012, 0.03, spread)) * (1.0 - smoothstep(0.02, 0.2, code)) * step(0.3, vHeight);
+            vec3 slabs = c * (0.8 + 0.3 * step(0.5, nNear.r) * step(0.42, nNear.b)) * (0.88 + 0.24 * nSpeck.g) * (1.0 - 0.3 * smoothstep(0.62, 0.8, nNear.a));
+            soil = mix(soil, slabs, paving);
+            vec3 ground = mix(soil, turf, grassy);
+            gFine = mix(gFine, vec4(gFine.rg * 0.08, 0.5, 0.0), paving);
+            gMicro.rg *= 1.0 - 0.85 * paving;
+            // Loose stones lying about, thicker on bare and stony ground.
+            float stony = smoothstep(0.25, 0.6, gFine.a) * smoothstep(0.5, 0.78, nSpeck.b * 0.5 + nNear.a * 0.5 + bare * 0.12 + rockV * 0.35) * (1.0 - smoothstep(180.0, 700.0, gDist));
+            ground = mix(ground, vec3(0.13, 0.122, 0.108) * (0.6 + 0.8 * gMicro.b), stony * 0.75 * step(0.3, vHeight) * (1.0 - smoothstep(0.1, 0.35, steep)) * (1.0 - paving));
+            diffuseColor.rgb = ground;
+
+            // --- Layered rock: bands that follow the height, warped and tilted by region,
+            // with side-on grain so cliff faces are not stretched.
+            vec2 sideUv = abs(wn.x) > abs(wn.z) ? vec2(vDetail.y, vHeight) : vec2(vDetail.x, vHeight);
+            vec2 sdx = abs(wn.x) > abs(wn.z) ? dFdx(vec2(vDetail.y, vHeight)) : dFdx(vec2(vDetail.x, vHeight));
+            vec2 sdy = abs(wn.x) > abs(wn.z) ? dFdy(vec2(vDetail.y, vHeight)) : dFdy(vec2(vDetail.x, vHeight));
+            float hy = vHeight + nBroad.b * 80.0 + nMid.b * 24.0 + nNear.a * 5.0 + dot(vDetail, vec2(0.035, -0.02));
+            float hdx = dFdx(hy), hdy = dFdy(hy);
+            if (coverRock > 0.002) {
+              const float C = ${(1 / 64).toFixed(6)};
+              float s1 = textureGrad(uNoise, vec2(hy * 0.085, 1.7) * C, vec2(hdx * 0.085 * C, 0.0), vec2(hdy * 0.085 * C, 0.0)).r;
+              float s2 = textureGrad(uNoise, vec2(hy * 0.33, 8.3) * C, vec2(hdx * 0.33 * C, 0.0), vec2(hdy * 0.33 * C, 0.0)).g;
+              float s3 = textureGrad(uNoise, vec2(hy * 1.4, 20.3) * C, vec2(hdx * 1.4 * C, 0.0), vec2(hdy * 1.4 * C, 0.0)).b;
+              strata = s1 * 0.5 + s2 * 0.32 + s3 * 0.18;
+              // Pushed about by the broad noise, so no two stretches of cliff are the same tile.
+              vec2 shove = (nNear.rg - 0.5) * 9.0 + (nMid.gb - 0.5) * 60.0;
+              vec4 faceA = vec4(0.0, 0.0, 0.5, 0.0);
+              if (gDist < 900.0) faceA = textureGrad(uRelief, (sideUv + shove * 0.4) / 24.0, sdx / 24.0, sdy / 24.0);
+              vec4 faceB = textureGrad(uRelief, (sideUv.yx + shove) / 107.0, sdx.yx / 107.0, sdy.yx / 107.0);
+              vec4 faceC = textureGrad(uRelief, (sideUv + shove * 2.0) / 530.0, sdx / 530.0, sdy / 530.0);
+              faceA.b = mix(faceA.b, 0.5, smoothstep(120.0, 600.0, gDist));
+              faceB.b = mix(faceB.b, 0.5, smoothstep(900.0, 3000.0, gDist)) * 0.55 + faceC.b * 0.45;
+              float side = smoothstep(0.12, 0.35, steep);
+              float grain = mix(gFine.b, faceA.b, side), grainB = mix(gMid.b, faceB.b, side);
+              // Each range has its own stone: grey granite, warm sandstone, dark slate.
+              vec3 stoneA = mix(vec3(0.175, 0.16, 0.14), vec3(0.22, 0.165, 0.115), smoothstep(0.45, 0.8, nRegion.r));
+              stoneA = mix(vec3(0.1, 0.1, 0.102), stoneA, smoothstep(0.08, 0.3, nRegion.r));
+              vec3 stoneB = stoneA * vec3(0.72, 0.7, 0.68);
+              // Bands come and go: strong in some outcrops, faint or absent in others.
+              strata = mix(0.5, strata, smoothstep(0.35, 0.7, nBroad.g));
+              vec3 rockCol = mix(stoneB, stoneA, smoothstep(0.25, 0.72, strata));
+              rockCol *= (0.35 + 1.3 * grainB) * (0.45 + 1.1 * grain);
+              // Joints and crevices: dark lines where the face has split.
+              rockCol *= 1.0 - 0.5 * smoothstep(0.38, 0.24, min(grain, grainB + 0.03));
+              // Lichen and dirt collect on the gentler ledges.
+              rockCol = mix(rockCol, vec3(0.085, 0.09, 0.055), smoothstep(0.5, 0.15, steep) * 0.45 * smoothstep(0.4, 0.7, nNear.g));
+              // Damp, darker rock just above the snow and in the gullies' shade.
+              rockCol *= 1.0 - 0.18 * snowV;
+              diffuseColor.rgb = mix(diffuseColor.rgb, rockCol, coverRock);
+              // The face's own relief takes over from the ground's.
+              gFine = mix(gFine, faceA, side * coverRock);
             }
-            diffuseColor.rgb = mix(diffuseColor.rgb, rockCol, coverRock);
-            vec3 snowCol = vec3(0.74, 0.77, 0.82) * (0.93 + 0.09 * vnoise(vDetail * 0.05));
+            vec3 snowCol = vec3(0.74, 0.77, 0.82) * (0.9 + 0.1 * nNear.r + 0.08 * (gFine.b - 0.5));
             snowCol = mix(mix(diffuseColor.rgb, snowCol, 0.55), snowCol, snowDepth);
             diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, coverSnow);
+            // Hollows keep a little of their own shade.
+            diffuseColor.rgb *= 0.86 + 0.27 * gMid.b;
+            // rg of the hummocks rides along for the normal below.
+            gMicro.rg = gMicro.rg * closeUp * 0.055 + gMid.rg * 0.02 * (1.0 - smoothstep(600.0, 5000.0, gDist));
           }`,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
           {
-            // Ground relief too fine for the mesh: hummocks, ruts and rock, lit by the sun.
-            float nDist = length(vViewPosition);
-            float fadeFine = 1.0 - smoothstep(60.0, 700.0, nDist);
-            float fadeMid = 1.0 - smoothstep(300.0, 4500.0, nDist);
+            // Ground relief too fine for the mesh: hummocks, clods, stones and rock, lit by the sun.
             vec3 up = mat3(viewMatrix) * vec3(0.0, 1.0, 0.0);
-            if (fadeMid > 0.0) {
-              vec2 p = vDetail;
-              vec2 g = vec2(0.0);
-              if (fadeFine > 0.0) {
-                float f0 = vnoise(p * 0.55), fx = vnoise((p + vec2(0.35, 0.0)) * 0.55), fz = vnoise((p + vec2(0.0, 0.35)) * 0.55);
-                float h0 = vnoise(p * 1.9), hx = vnoise((p + vec2(0.12, 0.0)) * 1.9), hz = vnoise((p + vec2(0.0, 0.12)) * 1.9);
-                g += (vec2(fx - f0, fz - f0) / 0.35 * 0.55 + vec2(hx - h0, hz - h0) / 0.12 * 0.12) * fadeFine;
-              }
-              float m0 = vnoise(p * 0.06), mx = vnoise((p + vec2(4.0, 0.0)) * 0.06), mz = vnoise((p + vec2(0.0, 4.0)) * 0.06);
-              g += vec2(mx - m0, mz - m0) / 4.0 * 3.2 * fadeMid;
-              // Flat ground (roads, water's edge, pads) stays smoother than slopes; snow smooths everything.
-              g *= (0.55 + 0.45 * smoothstep(0.98, 0.85, dot(normal, up))) * (1.0 + 0.6 * coverRock) * (1.0 - 0.6 * coverSnow);
-              normal = normalize(normal - mat3(viewMatrix) * vec3(g.x, 0.0, g.y));
-            }
+            vec2 g = gMicro.rg + gFine.gr * 0.05 * (1.0 - smoothstep(120.0, 900.0, gDist));
+            // Flat ground (roads, water's edge, pads) stays smoother than slopes; snow smooths everything.
+            g *= (0.6 + 0.4 * smoothstep(0.98, 0.85, dot(normal, up))) * (1.0 + 0.9 * coverRock) * (1.0 - 0.65 * coverSnow);
+            normal = normalize(normal - mat3(viewMatrix) * vec3(g.x, 0.0, g.y));
             // Strata ledges catch the light: tilt rock faces up along the bands.
             if (coverRock > 0.0) {
               float face = 1.0 - smoothstep(0.75, 0.95, normalize(vWorldN).y);
-              float tilt = (strata - 0.5) * 0.45 * face * coverRock * (1.0 - smoothstep(800.0, 5000.0, nDist));
+              float tilt = (strata - 0.5) * 0.6 * face * coverRock * (1.0 - smoothstep(800.0, 5000.0, gDist));
               normal = normalize(normal + up * tilt);
             }
           }
@@ -227,7 +258,7 @@ export class TerrainSystem {
               // Follow the sun ray up to the middle of the cloud layer.
               float lift = (uCloudBase + 0.3 * (uCloudTop - uCloudBase) - vHeight) / uSunDir.y;
               vec2 p = vLocalXZ + uCloudOrigin + uSunDir.xz * lift;
-              float shade = smoothstep(0.0, 0.22, cloudColumn(p));
+              float shade = smoothstep(0.0, 0.22, cloudColumnLo(p));
               diffuseColor.rgb *= 1.0 - 0.5 * shade * uCloudShadow;
             }
             #endif
@@ -238,8 +269,10 @@ export class TerrainSystem {
     engine.scene.add(this.group);
     engine.onRebase(() => this.reposition());
     const tileMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
-    tileMaterial.defines = { DEFORM_TILE: '' };
     tileMaterial.onBeforeCompile = this.material.onBeforeCompile;
+    this.holed = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.holed.defines = { DEFORM_HOLES: '' };
+    this.holed.onBeforeCompile = this.material.onBeforeCompile;
     this.deform = new DeformTiles(engine, pool, craters, tileMaterial, maskUniforms);
   }
 
@@ -252,6 +285,10 @@ export class TerrainSystem {
   update(x: number, y: number, z: number): void {
     this.cam.set(x, y, z);
     this.deform.update(x, z);
+    if (this.holesSeen !== this.deform.version) {
+      this.holesSeen = this.deform.version;
+      for (const n of this.roots.values()) this.cutHoles(n);
+    }
     const range = this.engine.quality.viewDistance * 1.15;
     const rs = this.rootSize;
     const i0 = Math.floor((x - range) / rs), i1 = Math.floor((x + range) / rs);
@@ -365,7 +402,7 @@ export class TerrainSystem {
         geo.setIndex(this.index);
         const cy = (res.minY + res.maxY) / 2;
         geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(n.size / 2, cy, n.size / 2), Math.hypot(n.size * 0.7072, (res.maxY - res.minY) / 2));
-        const mesh = new THREE.Mesh(geo, this.material);
+        const mesh = new THREE.Mesh(geo, this.materialFor(n));
         mesh.matrixAutoUpdate = false;
         mesh.receiveShadow = true;
         mesh.visible = n.shown;
@@ -374,6 +411,15 @@ export class TerrainSystem {
         this.group.add(mesh);
       },
     );
+  }
+
+  private materialFor(n: Node): THREE.Material {
+    return this.deform.covers(n.x0, n.z0, n.size) ? this.holed : this.material;
+  }
+
+  private cutHoles(n: Node): void {
+    if (n.mesh) n.mesh.material = this.materialFor(n);
+    if (n.children) for (const c of n.children) this.cutHoles(c);
   }
 
   private place(n: Node): void {
@@ -415,6 +461,7 @@ export class TerrainSystem {
     for (const n of this.roots.values()) this.disposeTree(n);
     this.roots.clear();
     this.material.dispose();
+    this.holed.dispose();
     this.engine.scene.remove(this.group);
   }
 }

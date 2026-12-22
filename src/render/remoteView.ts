@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import { VEHICLES } from '../data/vehicles';
+import type { Environment } from '../sim/types';
+import type { Effects } from './effects';
 import type { Engine } from './engine';
 import { buildFleetType, copyFleetModel, disposeFleetCopy, type FleetModel, type FleetType } from './fleetModels';
+import { Wreck } from './wreck';
 
 /** What the renderer needs to draw another pilot's aircraft this frame. */
 export interface RemotePose {
   x: number;
   y: number;
   z: number;
+  vx: number;
+  vy: number;
+  vz: number;
   qx: number;
   qy: number;
   qz: number;
@@ -29,6 +35,8 @@ const NAV_COLORS = [0xff2a1a, 0x1aff4a, 0xffffff];
 /** A vehicle longer than this on screen gets the full model, px; it goes back to the coarse one a little below. */
 const FULL_PX = 46;
 const BACK = 0.82;
+/** A vehicle shot down breaks into pieces when it is at least this long on screen, px; further off it only turns black. */
+const WRECK_PX = 8;
 /** Most full models at once: the largest on screen come first. */
 const MOST_FULL = { low: 8, medium: 12, high: 20 } as const;
 /** Vehicles the coarse mesh has room for, and points and triangle corners for all types together. */
@@ -48,16 +56,22 @@ const LAMP_PX = 1.7;
 export class RemoteAircraft {
   aircraftId: string;
   visible = false;
-  readonly pose: RemotePose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
+  readonly pose: RemotePose = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
   /** The full model, once it has been near enough to need one, and whether that is what shows. */
   model: FleetModel | null = null;
   full = false;
   /** Length on screen this frame, px. */
   px = 0;
+  /** The pieces, once it has been shot down near enough to see. */
+  wreck: Wreck | null = null;
   private angle = 0;
-  private charred = false;
+  private last = new THREE.Vector3();
+  private spin = new THREE.Vector3();
+  private q = new THREE.Quaternion();
+  private lastQ = new THREE.Quaternion();
+  private dq = new THREE.Quaternion();
 
-  constructor(private fleet: Fleet, aircraftId: string) {
+  constructor(private fleet: Fleet, private fx: Effects, private env: Environment, aircraftId: string) {
     // The id comes from the network: own keys only, so "toString" cannot reach the model builders.
     this.aircraftId = Object.hasOwn(VEHICLES, aircraftId) ? aircraftId : 'medium';
     fleet.add(this);
@@ -77,8 +91,6 @@ export class RemoteAircraft {
   /** Show the full model, making it if there is none, and pose it. */
   drawFull(engine: Engine, type: FleetType, dt: number, daylight: number, time: number): void {
     const p = this.pose;
-    // Back from a wreck (they respawned): a fresh, unburnt airframe.
-    if (this.charred && !p.destroyed) this.drop();
     if (!this.model) {
       this.model = copyFleetModel(type);
       engine.scene.add(this.model.root);
@@ -88,7 +100,6 @@ export class RemoteAircraft {
     m.root.visible = true;
     engine.toScene(p.x, p.y, p.z, m.root.position);
     m.root.quaternion.set(p.qx, p.qy, p.qz, p.qw);
-    this.scorch(p.destroyed);
     if (type.kind !== 'heli') {
       if (m.turret) m.turret.rotation.y = -p.turretYaw;
       if (m.gun) m.gun.rotation.x = p.gunPitch;
@@ -117,23 +128,52 @@ export class RemoteAircraft {
     if (this.model) this.model.root.visible = false;
   }
 
-  private scorch(destroyed: boolean): void {
-    if (!destroyed || this.charred) return;
-    this.charred = true;
-    for (const mat of this.model!.materials) {
-      mat.color.multiplyScalar(0.16);
-      mat.roughness = 1;
-      mat.metalness = 0;
+  /** Shot down or crashed: it breaks up here too, and again where it lands. */
+  drawWreck(engine: Engine, type: FleetType, dt: number): void {
+    const p = this.pose, fresh = !this.wreck;
+    this.hideFull();
+    this.q.set(p.qx, p.qy, p.qz, p.qw);
+    if (!this.wreck) {
+      const src = type.source;
+      if (type.kind !== 'heli') {
+        if (src.turret) src.turret.rotation.y = -p.turretYaw;
+        if (src.gun) src.gun.rotation.x = p.gunPitch;
+        if (src.gear) src.gear.visible = p.gearDown;
+      }
+      this.wreck = new Wreck(engine, this.fx, this.env, VEHICLES[this.aircraftId], src);
+      this.last.set(p.vx, p.vy, p.vz);
+      this.lastQ.copy(this.q);
     }
+    this.wreck.visible = true;
+    // How it turns, from one frame's pose to the next.
+    if (dt > 0) {
+      this.dq.copy(this.q).multiply(this.lastQ.invert());
+      this.spin.set(this.dq.x, this.dq.y, this.dq.z).multiplyScalar((2 * Math.sign(this.dq.w || 1)) / dt).clampLength(0, 12);
+    }
+    this.lastQ.copy(this.q);
+    this.wreck.update(fresh ? 0 : dt, p.x, p.y, p.z, this.q, { x: p.vx, y: p.vy, z: p.vz }, this.spin);
+    if (fresh) this.wreck.shatter(24, 90);
+    else {
+      const knock = Math.hypot(p.vx - this.last.x, p.vy - this.last.y, p.vz - this.last.z);
+      if (knock > 5) this.wreck.shatter(knock * 1.1);
+    }
+    this.last.set(p.vx, p.vy, p.vz);
+  }
+
+  /** They respawned: the pieces go. */
+  clearWreck(): void {
+    this.wreck?.dispose();
+    this.wreck = null;
   }
 
   private drop(): void {
+    this.clearWreck();
     if (this.model) {
       this.model.root.removeFromParent();
       disposeFleetCopy(this.model);
     }
     this.model = null;
-    this.full = this.charred = false;
+    this.full = false;
   }
 
   dispose(): void {
@@ -232,8 +272,10 @@ export class Fleet {
     const scale = (cam.projectionMatrix.elements[5] * e.renderer.domElement.height) / 2;
     const list: RemoteAircraft[] = [];
     for (const v of this.views) {
+      if (v.wreck && !v.pose.destroyed) v.clearWreck();
       if (!v.visible) {
         v.hideFull();
+        if (v.wreck) v.wreck.visible = false;
         continue;
       }
       e.toScene(v.pose.x, v.pose.y, v.pose.z, this.p);
@@ -241,9 +283,15 @@ export class Fleet {
       list.push(v);
     }
     list.sort((a, b) => b.px - a.px);
-    let full = MOST_FULL[e.qualityName], n = 0, d = 0, l = 0, made = 0;
+    let full = MOST_FULL[e.qualityName], wrecks = full, n = 0, d = 0, l = 0, made = 0, broke = 0;
     for (const v of list) {
       const p = v.pose, type = this.types.get(v.aircraftId);
+      // Pieces stay until they respawn. Cutting a vehicle up takes a few milliseconds: one a frame.
+      if (type && p.destroyed && (v.wreck || (wrecks > 0 && v.px >= WRECK_PX && broke++ < 1))) {
+        wrecks--;
+        v.drawWreck(e, type, dt);
+        continue;
+      }
       // A new copy uploads and may compile: one a frame.
       if (type && full > 0 && v.px >= FULL_PX && (v.model || made++ < 1)) {
         full--;

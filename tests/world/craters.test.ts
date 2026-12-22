@@ -11,6 +11,21 @@ describe('craters', () => {
     expect(f.takeDirty().length).toBeGreaterThan(0);
   });
 
+  it('a second blast in the same hole digs on from its floor, and the pit widens', () => {
+    const f = new CraterField();
+    const first = f.blast(10, 20, 5, 1.8, 0.9), after1 = -f.delta(10, 20);
+    let last = first;
+    for (let i = 0; i < 4; i++) last = f.blast(10, 20, 5, 1.8, 0.9);
+    expect(after1).toBeGreaterThan(1.4);
+    expect(-f.delta(10, 20)).toBeGreaterThan(4 * after1);
+    expect(last.r).toBeGreaterThan(first.r * 1.3);
+    // There is a bottom to it.
+    for (let i = 0; i < 60; i++) f.blast(10, 20, 5, 1.8, 0.9);
+    const floor = f.delta(10, 20);
+    f.blast(10, 20, 5, 1.8, 0.9);
+    expect(f.delta(10, 20)).toBe(floor);
+  });
+
   it('rounds into one spot keep deepening the same dent', () => {
     const f = new CraterField();
     for (let i = 0; i < 40; i++) f.dent(5, 5);

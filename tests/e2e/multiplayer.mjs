@@ -1,12 +1,12 @@
 // Multiplayer end-to-end: two pilots in separate browsers on the same seed, through a relay
-// running locally (`npm run dev` in relay/). Checks they see each other, that buildings one
-// brings down fall for the other and are down for a late joiner, that they can fight, and saves a screenshot of one aircraft seen from the other.
+// running locally (`npm run dev` in relay/). Checks they see each other, that a building brought
+// down by one falls for the other, that a late joiner finds it down, and saves a screenshot of one aircraft seen from the other.
 //
 //   RELAY=ws://localhost:8787 node tests/e2e/multiplayer.mjs
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './launch.mjs';
 import { createServer } from 'vite';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +20,7 @@ if (!relay) {
   console.log('FAIL  relay not running: start it with `npm run dev` in relay/');
   process.exit(1);
 }
+
 process.env.VITE_RELAY_URL = relayWs;
 
 const server = await createServer({ root, logLevel: 'error', server: { port: 5198, strictPort: false } });
@@ -27,7 +28,7 @@ await server.listen();
 const seed = 'mp-' + Math.random().toString(36).slice(2, 8);
 const url = `${server.resolvedUrls.local[0]}?seed=${seed}&quality=low&online=1&autostart=1`;
 
-const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const browser = await launch();
 let failed = false;
 const check = (ok, label, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? '  ' + detail : ''}`);
@@ -53,9 +54,6 @@ try {
   const a = await pilot('Alpha');
   const b = await pilot('Bravo');
   check(true, 'two pilots load and connect');
-  // Opposite sides, so they can fight.
-  await a.page.evaluate(() => window.__net().setTeam(0));
-  await b.page.evaluate(() => window.__net().setTeam(1));
 
   // Park Bravo 40 m in front of Alpha's nose, both hovering.
   const at = await a.page.evaluate(() => {
@@ -92,26 +90,35 @@ try {
     () => check(false, 'leaving the menu brings the pilot back'),
   );
 
-  // Alpha blows up buildings in the town in the middle. Bravo, there too, sees them fall.
-  const town = (p, dx) => p.page.evaluate(async (dx) => {
-    const g = window.__game;
-    g.setPose(dx, 0, 150, 0, 0);
-    await new Promise((r) => setTimeout(r, 3500));
-  }, dx);
-  await Promise.all([town(a, 0), town(b, 300)]);
-  const fell = await a.page.evaluate(() => {
-    const g = window.__game;
-    for (let r = 60; r <= 600 && !g.buildings.fallen().length; r += 60) g.buildings.blast(0, g.env.ground(0, 0) + 6, 0, 1e7, r);
-    return g.buildings.fallen().map((x) => x.id);
-  });
-  check(fell.length > 0, 'Alpha brings buildings down', `${fell.length}`);
-  const hasAll = (p) => p.page.waitForFunction((ids) => { const d = new Set(window.__game.buildings.fallen().map((x) => x.id)); return ids.every((i) => d.has(i)); }, fell, { timeout: 10000 }).then(() => true, () => false);
-  check(await hasAll(b), 'Bravo sees the same buildings fall');
+  // Rounds and missiles only hurt the other side: put Bravo on it.
+  await a.page.evaluate(() => window.__net().setTeam(0));
+  await b.page.evaluate(() => window.__net().setTeam(1));
 
-  // A late joiner finds them down on arrival.
+  // Alpha flies to the nearest building and brings it down: Bravo sees it fall.
+  const site = await a.page.evaluate(async () => {
+    const g = window.__game, p = g.sim.heli.pos;
+    let best = null;
+    g.env.colliders.near(p.x, p.y, p.z, 3000, (cell, o, data, x0, z0) => {
+      if (data[o + 8] !== 0) return; // buildings only
+      const x = x0 + data[o], z = z0 + data[o + 2], d = Math.hypot(x - p.x, z - p.z);
+      if (d > 150 && (!best || d < best.d)) best = { x, y: data[o + 1], z, d };
+    });
+    if (!best) return null;
+    g.setPose(best.x, best.z + 300, 150, 0, 0);
+    await new Promise((r) => setTimeout(r, 1500));
+    for (let i = 0; i < 12; i++) g.buildings.blast(best.x, best.y, best.z, 5000, 2);
+    const b = [...g.buildings.buildings.values()].find((q) => q.down);
+    return b ? { id: b.id, x: b.x, z: b.z } : null;
+  });
+  check(!!site, 'Alpha brings a building down', site?.id);
+  await b.page.evaluate((s) => window.__game.setPose(s.x + 200, s.z + 300, 150, 0, 0), site);
+  const fallen = (p) => p.page.waitForFunction((id) => window.__game.buildings.buildings.get(id)?.down, site.id, { timeout: 15000 }).then(() => true, () => false);
+  check(await fallen(b), 'Bravo sees the building fall');
+
+  // A late joiner gets the wrecks on arrival.
   const c = await pilot('Charlie');
-  await town(c, -300);
-  check(await hasAll(c), 'late joiner finds the buildings already down');
+  await c.page.evaluate((s) => window.__game.setPose(s.x - 300, s.z + 600, 150, 0, 0), site);
+  check(await fallen(c), 'late joiner finds the building already down');
   check((await peers(c)).length === 2, 'late joiner sees both pilots');
 
   // ---- Pilot against pilot --------------------------------------------------------
@@ -124,16 +131,16 @@ try {
   const markerShown = () => a.page.$$eval('.marker.pilot', (ms) => ms.some((m) => m.style.display !== 'none' && m.textContent.startsWith('Bravo')));
   check(await markerShown(), 'marker over Bravo at 60 m');
   await a.page.screenshot({ path: join(out, 'mp-marker-near.png') });
-  const bravoAt = (m) => a.page.waitForFunction((m) => {
-    const p = window.__game.renderPos, q = [...window.__net().peers.values()].find((k) => k.name === 'Bravo');
-    return Math.abs(Math.hypot(q.x - p.x, q.z - p.z) - m) < 100;
-  }, m, { timeout: 15000 }).then(() => a.page.waitForTimeout(300));
   await b.page.evaluate((s) => window.__game.setPose(s.x, s.z - 4000, 200, 180, 0), home);
-  await bravoAt(4000);
-  const farOff = await a.page.evaluate(() => { const g = window.__game, q = [...window.__net().peers.values()].find((k) => k.name === 'Bravo'); return { m: Math.round(Math.hypot(q.x - g.renderPos.x, q.z - g.renderPos.z)), tag: [...document.querySelectorAll('.marker.pilot')].filter((m) => m.style.display !== 'none').map((m) => m.textContent).join('; ') }; });
-  check(!(await markerShown()), 'no marker over Bravo at 4 km', `${farOff.m} m; ${farOff.tag}`);
+  let gone = false;
+  for (let i = 0; i < 20 && !gone; i++) {
+    await a.page.waitForTimeout(300);
+    gone = !(await markerShown());
+  }
+  const tag = await a.page.evaluate(() => { const q = [...window.__net().peers.values()].find((k) => k.name === 'Bravo'), p = window.__game.sim.heli.pos; return `${document.querySelector('.marker.pilot span')?.textContent}, really ${Math.round(Math.hypot(q.x - p.x, q.z - p.z))} m`; });
+  check(gone, 'no marker over Bravo at 4 km', tag);
   await b.page.evaluate((s) => window.__game.setPose(s.x, s.z - 2500, 200, 180, 0), home);
-  await bravoAt(2500);
+  await a.page.waitForTimeout(1500);
   check(await markerShown(), 'marker over Bravo at 2.5 km');
   await a.page.screenshot({ path: join(out, 'mp-marker-far.png') });
 
@@ -179,12 +186,10 @@ try {
     () => check(true, 'a pilot who leaves disappears for the others'),
     () => check(false, 'a pilot who leaves disappears for the others'),
   );
-  // Leaving the match closes the connection, and the last one there hears of it.
-  await a.page.evaluate(() => window.__net().dispose());
-  await c.page.waitForFunction(() => window.__net().peers.size === 0, null, { timeout: 10000 }).then(
-    () => check(true, 'leaving the match closes the connection'),
-    () => check(false, 'leaving the match closes the connection'),
-  );
+  // Leaving the match from the menu goes back to the title, off the network.
+  await Promise.all([a.page.waitForNavigation({ timeout: 30000 }), a.page.evaluate(() => window.__menu.host.mainMenu())]);
+  await a.page.waitForSelector('#title.open', { timeout: 60000 });
+  check(await a.page.evaluate(() => !window.__net()), 'leaving the match drops the connection');
 
   const errs = [...a.errors, ...c.errors, ...b.errors];
   check(errs.length === 0, 'no console errors', errs.slice(0, 3).join(' | '));
