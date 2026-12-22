@@ -19,7 +19,7 @@ const km = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1
 
 /** A marker with callsign and distance over every other pilot within 3 km. */
 export class PilotTags {
-  private tags: { root: HTMLElement; label: HTMLElement }[] = [];
+  private tags: { root: HTMLElement; label: HTMLElement; text: string; look: string }[] = [];
 
   constructor(private root: HTMLElement) {}
 
@@ -28,7 +28,7 @@ export class PilotTags {
       const label = el('span', {});
       const r = el('div', { class: 'marker pilot', 'aria-hidden': 'true' }, el('b', {}), label);
       this.root.append(r);
-      this.tags.push({ root: r, label });
+      this.tags.push({ root: r, label, text: '', look: '' });
     }
     const W = window.innerWidth, H = window.innerHeight;
     this.tags.forEach((t, i) => {
@@ -40,11 +40,12 @@ export class PilotTags {
       }
       t.root.style.display = '';
       t.root.style.transform = `translate(${s.x}px, ${s.y}px)`;
-      t.root.classList.toggle('dead', p.dead);
-      t.root.classList.toggle('friend', p.friend === true);
-      t.root.classList.toggle('enemy', p.friend === false);
+      // The page is only touched where something changed: with a full match there are dozens of these.
+      const look = `marker pilot${p.dead ? ' dead' : ''}${p.friend === undefined ? '' : p.friend ? ' friend' : ' enemy'}`;
+      if (look !== t.look) t.root.className = t.look = look;
       // textContent, never innerHTML: callsigns come from other players.
-      t.label.textContent = `${p.name} · ${km(p.dist)}`;
+      const text = `${p.name} · ${km(p.dist)}`;
+      if (text !== t.text) t.label.textContent = t.text = text;
     });
   }
 

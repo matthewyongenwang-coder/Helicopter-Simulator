@@ -1,0 +1,208 @@
+# Infantry, stage 1: AI squads and troop transport
+
+Status: **step 1 is built** (soldiers that stand and walk). Steps 2 to 6 are not started.
+
+## The goal
+
+Give transport helicopters and the Bradley a real job. You land, soldiers climb in, you fly
+them to a fight, and they take ground and hold it.
+
+- Soldiers move and fight as **squads of six**. The player never controls one directly.
+- Singleplayer gets garrisons, compound captures and rescues.
+- Multiplayer gets squads that hold zones in Domination and King of the Hill.
+- Playable soldiers are stage 2. They are not in this plan.
+
+## How it plays
+
+**Singleplayer**
+
+1. A friendly squad waits at your home pad and at supply points.
+2. Land within 30 m, stop, and press **I**. The squad boards.
+3. Shoot up a compound's guns first. Live machine guns cut squads down.
+4. Land nearby and press **I** again. The squad gets out and attacks.
+5. Once the garrison is dead and the squad has stood inside the walls for 15 s, the compound is captured.
+6. A captured compound stays down for as long as the squad holding it is alive. Today every compound comes back after two minutes.
+
+A **rescue** also appears now and then: a stranded squad on open ground, marked with smoke.
+Pick it up and take it to any supply point.
+
+**Multiplayer (Domination and King of the Hill only)**
+
+1. Each team has up to four squads: two by the helipads and two at the motor pool.
+2. They wait there for a ride. The motor pool is about 2 km from the centre, too far to walk.
+3. Set down near a zone, they walk in and hold it after you leave.
+4. A squad that is wiped out comes back at base after 45 s.
+
+Team Deathmatch and Capture the Flag do not change. Squad kills never add to the score.
+
+## Who carries what
+
+A soldier with kit weighs 100 kg, so a full squad is 600 kg. The last column is the lift left
+with full fuel and the default payload setting, from `src/data/aircraft.ts`.
+
+| Vehicle | Squads | Spare lift |
+|---|---|---|
+| Mule | 1 | 843 kg |
+| Petrel | 1 | 1,162 kg |
+| Nightjar | 1 | 2,445 kg |
+| Atlas | 4 | 9,997 kg |
+| Bradley (IFV) | 1 | weight ignored |
+| Everything else | 0 | |
+
+- Boarding adds real weight, so a loaded Mule will feel heavy.
+- If the squad would put the helicopter over its maximum takeoff weight, boarding is refused and the HUD says why.
+- The Petrel's Medevac kit perk also heals one lost soldier every 10 s in flight. This extends that perk, because each vehicle has exactly two.
+
+## Starting numbers
+
+These all go in `src/data/squads.ts` and will be tuned by playing.
+
+| Setting | Value |
+|---|---|
+| Walk, run | 1.8, 4 m/s |
+| Boarding or getting out | 4 s, vehicle stopped (under 1.2 m/s) |
+| Rifle range, against squads and aircraft | 400 m |
+| Rifle damage to aircraft | 0.004 per hit (a compound machine gun does 0.011) |
+| Launcher, against ground vehicles only | 200 m range, one shot every 12 s, unguided |
+| Squad against squad | 0.04 kills per second per soldier within 150 m, falling to 0 at 400 m |
+| Target squad is holding still | Loses soldiers half as fast |
+| Smallest squad that counts in a zone | 3 soldiers |
+| Garrison | 1 squad per compound, 2 at large ones |
+
+A squad below three soldiers does not count in a zone. Otherwise one hidden survivor could
+block a point for the whole match.
+
+## Design decisions
+
+**The squad is the unit, not the soldier.** The simulation stores one position, heading, order
+and a six-bit "who is alive" mask per squad. Each soldier's place is worked out from those, so
+every player draws the same soldiers from very little data.
+
+**One player's game runs the squads.** In a match this is the host that already runs scores
+(`Multiplayer.hosting`). Everyone else keeps a full copy, so a new host can carry on.
+
+**Each game simulates enemy squads shooting at its own vehicle.** Compounds already work this
+way. It needs no network traffic, and nobody is hit late from someone else's screen.
+
+**The shooter decides whether a soldier was hit**, as with vehicles today. The host then
+removes the soldier.
+
+**Squads find paths on a small grid.** A 4 m grid and an A* search cover the whole walk. The
+grid comes in 256 m tiles, built in the world workers from the seed. Straight-line walking would get stuck in the city and at compound walls, which
+have only one gate.
+
+## Traps found in the code
+
+| Trap | What we do |
+|---|---|
+| Buildings only load around the player: 4.5 km on low quality. A host flying at the map edge would have no buildings at the far zones, so squads would walk through walls. | Path-finding builds its own collision data with `buildStructureCell`, which needs only the seed. |
+| `Multiplayer.takeHit` ignores hits from a teammate. If the host sent damage for enemy squads, its own team would be immune. | Squad fire at vehicles never goes over the network (see above). |
+| The relay drops events it does not know. | Deploy the relay before the new game version. |
+| A hidden browser tab stops running, and another player stands in as host. | Accept squad updates by the same rule as `match` events, including the stand-in check. |
+| Compound walls and buildings are not in the shared collision set. | Path-finding adds them from the compound's own layout. |
+| **I** is the only letter key still free. | Use it for boarding and getting out. Stage 2 will need context-sensitive keys. |
+
+## Build order
+
+Each step ends with something that runs and is tested. **Step 3 is the checkpoint.** If carrying
+squads is not fun by then, stop before the multiplayer work.
+
+### 1. Soldiers that stand and walk (done)
+
+- `src/data/squads.ts`: the numbers above.
+- `src/game/squads.ts`: `SquadSim`, with squads, orders, formation and movement. No drawing code, so it can be tested headless.
+- `src/world/navTile.ts`: one 256 m tile of the grid, built in a worker. A city block takes 10 to 43 ms, too long for the main thread.
+- `src/game/squadNav.ts`: the path search across tiles, limited to a small amount of work per frame.
+- `src/render/squadView.ts`: one instanced mesh for all soldiers, with the walk animation in the shader. Drawn out to 900 m.
+- `src/game/game.ts`: create both, and update them each frame.
+
+Done when: a squad walks from open ground to the middle of the city and through a compound gate
+without getting stuck, on 20 different seeds.
+
+Result: both walks pass on all 20 seeds (`tests/game/squadNav.test.ts`, `tests/game/squadGate.test.ts`).
+Eight squads take 0.11 ms a frame on average. All soldiers are one draw call, plus one for each
+shadow pass. In singleplayer one squad waits by the home pad and another patrols round it.
+Matches have none yet: they are not synced until step 5.
+
+### 2. Shooting, both ways
+
+- `src/game/combat.ts`: rounds hit soldiers in `updateBullets`. The player's bombs, shells, missiles and rockets all go through `blast()`, so soldiers are added there once. Buildings give cover through `burstBlocked`.
+- Squads fire rifles at aircraft and the launcher at ground vehicles, using the existing bullets.
+- Squads fight each other using the kill rate above, with tracers for show.
+- Your own fire never hurts friendly squads. Missiles cannot lock on to soldiers.
+
+Done when: tests cover a direct hit, a blast, a blast blocked by a wall, friendly fire, and a
+fight between two equal squads that lasts 30 to 90 s.
+
+### 3. Pick up and drop off (checkpoint)
+
+- `src/game/transport.ts`: the landing check, modelled on `Resupply`, plus boarding, seats and weight.
+- `src/data/controls.ts`: a `troops` action on **I**.
+- `src/data/aircraft.ts` and `src/data/vehicles.ts`: a `squads` seat count.
+- `src/data/perks.ts`: the Medevac kit change.
+- `src/ui/combatHud.ts`: a prompt ("Press I to board"), a squad count, and the reason for any refusal.
+- Squads can only get out on open ground or a ground-level helipad, not on roofs or water.
+- If the vehicle is destroyed, the squad aboard is lost.
+
+Done when: you can fly a squad from the home pad, drop it, pick it up and bring it back, in the
+Mule and Atlas, and drive one there and back in the Bradley.
+
+### 4. Singleplayer missions
+
+- Garrisons at compounds. Live machine guns there also shoot at friendly squads.
+- Capture and hold: `Combat.respawnDue` skips a compound while its squad is alive.
+- Rescues: one at a time, 3 to 6 km away, on level ground and at least 1.2 km from any compound.
+- Squads delivered to a supply point return to full strength.
+
+Done when: a full capture and a full rescue work from takeoff to finish.
+
+### 5. Multiplayer
+
+- `src/net/protocol.ts`: three events, each checked in `isEvent`.
+
+  | Event | Sent by | Contents |
+  |---|---|---|
+  | `sq` | Host, twice a second and on change | 8 numbers per squad: id, team, x, z, heading, state, alive mask, carrier |
+  | `sqb` | A pilot asking to load or unload | Squad id, on or off |
+  | `sqh` | The shooter | Squad id, mask of soldiers hit |
+
+- `src/game/match.ts`: `hostUpdate` takes an optional list of squads. In a zone, each squad of three or more counts as one player.
+- The host checks each boarding request against the pilot's position, speed and on-ground flag. If two pilots ask, the first one gets the squad.
+- If a carrier leaves the match, the squad returns to base. If the carrier's tab is only hidden, it keeps the squad.
+- Squads cannot be dropped inside an enemy spawn area.
+- A round restart resets every squad.
+
+Eight squads take 64 numbers, well under the relay's 2,048-character limit.
+
+Done when: two browser tabs on a local relay agree on squads, boarding, casualties and zone
+ownership, including after the host closes its tab.
+
+### 6. Polish and documentation
+
+- Minimap and on-screen markers for squads, in team colours. Enemy squads show only within 600 m and in line of sight.
+- Sounds: rifle fire, boarding, and short radio calls ("Squad aboard").
+- The Hangar shows how many squads each vehicle carries.
+- Update `README.md`, `docs/ARCHITECTURE.md`, `docs/EXPANSION.md`, `PROGRESS.md`, the controls overlay and the menu text.
+
+## Checks
+
+- **New tests:** `squads.test.ts`, `squadNav.test.ts`, `transport.test.ts` and `squadMatch.test.ts` in `tests/game/`, plus new cases in `tests/net/net.test.ts`.
+- **All existing tests still pass.** `hostUpdate` keeps working without squads, so the match tests do not change.
+- **Speed:** 60 fps on medium and low. Squads add at most 0.5 ms of main-thread time per frame and three draw calls.
+- **Network:** squads add under 2 KB/s from the host.
+- **By eye:** screenshots of a squad on the ground, boarding, in a compound and in the city, by day and at night.
+
+## Release
+
+1. Deploy the relay (`npm run deploy` in `relay/`). Older game versions ignore the new events.
+2. Then release the game.
+
+Both steps need the owner's go-ahead at the time.
+
+## Left out on purpose
+
+- Playable soldiers, first-person view and building interiors (stages 2 and 3).
+- Drones. War Thunder's testers named them as a major balance problem.
+- Fast-roping, parachutes and door gunners.
+- Classes, gun customisation, money and unlocks.
+- Squads that call for their own rides, or drive vehicles.

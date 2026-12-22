@@ -23,7 +23,7 @@ const url = `${server.resolvedUrls.local[0]}?seed=${seed}&quality=medium&aircraf
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 const errors = [];
-page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text()));
 page.on('pageerror', (e) => errors.push(String(e)));
 
 let failed = false;

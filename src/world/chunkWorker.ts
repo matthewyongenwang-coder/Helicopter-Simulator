@@ -2,6 +2,7 @@
 import { buildCoverCell } from './cover';
 import { buildForestCell, type ForestCell } from './forest';
 import { buildMapTile, buildTerrainMesh } from './meshgen';
+import { buildNavTile, NavSource, type NavTile } from './navTile';
 import { buildStructureCell, type StructureCell } from './structures';
 import { World, type MapKind } from './world';
 
@@ -10,6 +11,7 @@ export type WorkerRequest =
   | { type: 'terrain'; id: number; x0: number; z0: number; size: number; cells: number; craters?: Float32Array }
   | { type: 'structures'; id: number; cx: number; cz: number }
   | { type: 'forest'; id: number; cx: number; cz: number }
+  | { type: 'nav'; id: number; tx: number; tz: number }
   | { type: 'cover'; id: number; cx: number; cz: number }
   | { type: 'map'; id: number; x0: number; z0: number; size: number; px: number };
 
@@ -24,13 +26,16 @@ export type TerrainResponse = {
 };
 export type StructureResponse = { type: 'structures'; id: number; cell: StructureCell };
 export type ForestResponse = { type: 'forest'; id: number; cell: ForestCell };
+/** Where soldiers can stand (see navTile.ts). */
+export type NavResponse = { type: 'nav'; id: number; tile: NavTile };
 export type CoverResponse = { type: 'cover'; id: number; items: Float32Array };
 export type MapResponse = { type: 'map'; id: number; rgba: Uint8ClampedArray };
 /** A job that threw. The pool logs it and frees the worker; the job's callback is not called. */
 export type ErrorResponse = { type: 'error'; id: number; message: string };
-export type WorkerResponse = TerrainResponse | StructureResponse | ForestResponse | CoverResponse | MapResponse | ErrorResponse;
+export type WorkerResponse = TerrainResponse | StructureResponse | ForestResponse | NavResponse | CoverResponse | MapResponse | ErrorResponse;
 
 let world: World | null = null;
+let nav: NavSource | null = null;
 const post = (res: WorkerResponse, transfer: Transferable[]) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(res, transfer);
 
 self.onmessage = (e: MessageEvent<WorkerRequest>) => {
@@ -60,6 +65,9 @@ function run(world: World, m: Exclude<WorkerRequest, { type: 'init' }>): void {
   } else if (m.type === 'forest') {
     const cell = buildForestCell(world, m.cx, m.cz);
     post({ type: 'forest', id: m.id, cell }, [cell.trees.buffer]);
+  } else if (m.type === 'nav') {
+    const tile = buildNavTile((nav ??= new NavSource(world)), m.tx, m.tz);
+    post({ type: 'nav', id: m.id, tile }, [tile.y.buffer, tile.open.buffer, tile.boxes.buffer]);
   } else if (m.type === 'cover') {
     const items = buildCoverCell(world, m.cx, m.cz);
     post({ type: 'cover', id: m.id, items }, [items.buffer]);

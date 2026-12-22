@@ -1,8 +1,9 @@
-import type { PoseMsg } from './protocol';
+import { INTERP_DELAY, type PoseMsg } from './protocol';
 
 /**
  * Smooths another pilot's aircraft between the pose updates that arrive about
- * 12 times a second. The aircraft is drawn a little in the past (see
+ * 12 times a second (a few times a second for one far away, which is then drawn
+ * a little further in the past: see `delay`). The aircraft is drawn a little in the past (see
  * INTERP_DELAY), between the two updates either side of that moment: position
  * follows a cubic through both updates using their velocities, rotation a
  * normalised blend. If updates stop, it coasts on its last velocity for a
@@ -25,9 +26,25 @@ const MAX_EXTRAPOLATE = 0.3;
 /** A jump this far from where the aircraft should be is a respawn: snap instead of sweeping across the map. */
 const TELEPORT = 250;
 const KEEP = 24;
+/** Updates further apart than this (s) need a longer delay: their gap and this much to spare. */
+const SPARSE = 0.15;
+const SPARE = 0.1;
+/** The delay changes this fast at most, seconds per second: slower or faster motion nobody notices. */
+const DRIFT = 0.12;
 
 export class PoseBuffer {
   private buf: PoseSample[] = [];
+  /** Usual time between updates, smoothed, s. */
+  private gap = 1 / 12;
+  /** How far in the past to draw this aircraft now, s: at least INTERP_DELAY. */
+  delay = INTERP_DELAY;
+
+  /** Move the delay toward what the updates coming in need. Once a frame. */
+  settle(dt: number): void {
+    const want = this.gap < SPARSE ? INTERP_DELAY : Math.min(0.75, this.gap + SPARE);
+    const step = DRIFT * dt;
+    this.delay += Math.max(-step, Math.min(step, want - this.delay));
+  }
 
   get latest(): PoseSample | null {
     return this.buf[this.buf.length - 1] ?? null;
@@ -41,6 +58,7 @@ export class PoseBuffer {
     const last = this.latest;
     if (last) {
       const dt = Math.max(0, t - last.t);
+      if (dt < 2) this.gap += (dt - this.gap) * 0.25;
       const s = last.s, n = m.s;
       const ex = s[0] + s[7] * dt - n[0], ey = s[1] + s[8] * dt - n[1], ez = s[2] + s[9] * dt - n[2];
       if (Math.hypot(ex, ey, ez) > TELEPORT || last.a !== m.a) this.buf.length = 0;

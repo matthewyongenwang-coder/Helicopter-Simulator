@@ -40,7 +40,7 @@ async function pilot(name, query) {
   await ctx.addInitScript((n) => localStorage.setItem('helisim.settings.v1', JSON.stringify({ callsign: n, quality: 'low' })), name);
   const page = await ctx.newPage();
   const errors = [];
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(base + query);
   await page.waitForFunction(() => window.__game?.ready && window.__net()?.client.status === 'online', null, { timeout: 90000 });
@@ -76,6 +76,9 @@ try {
   await a.page.waitForTimeout(500);
   const b = await pilot('Bravo', '&hour=9&weather=clear');
   check(true, 'two pilots load and connect');
+  // Opposite sides, so one can lock the other.
+  await a.page.evaluate(() => window.__net().setTeam(0));
+  await b.page.evaluate(() => window.__net().setTeam(1));
 
   await b.page.waitForFunction(() => window.__game.weather.target === 'storm', null, { timeout: 8000 }).catch(() => {});
   await b.page.waitForTimeout(300);

@@ -542,6 +542,11 @@ export class PostFX {
     r.render(this.scene, this.camera);
   }
 
+  /** What the scene itself is drawn into. */
+  get sceneTarget(): THREE.WebGLRenderTarget {
+    return this.target;
+  }
+
   render(scene: THREE.Scene, camera: THREE.Camera, f: PostFrame): void {
     const r = this.renderer;
     this.resize(f.scale ?? 1);

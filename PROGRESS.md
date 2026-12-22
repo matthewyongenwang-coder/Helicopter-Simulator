@@ -10,8 +10,10 @@
 | 4 | Six aircraft, models, spawn menu | **Done** |
 | 5 | HUD, cameras, audio, weather, day/night, damage, polish | **Done** |
 | 6 | Performance pass, playtest, README | **Done** |
-| 7 | Multiplayer (Cloudflare relay) and a bug and security sweep | **Done**, relay not yet deployed |
+| 7 | Multiplayer (Cloudflare relay) and a bug and security sweep | **Done** |
 | 8 | Graphics, damage, sound, interface and performance overhaul | **Done** |
+| 9 | Matches for up to 32 players | **Done** |
+| 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Step 1 of 6 done: squads stand and walk |
 
 ## Milestone 1
 
@@ -330,6 +332,28 @@ and scales up, which is part of the gain.
 - **"Loses authority at low speed"** is implemented two ways: tail-rotor thrust scales with
   rotor RPM², and it is less effective in the hover than in forward flight.
 
+## Larger matches
+
+Measured with simulated players on this machine (`tests/net/load.mjs`), a quarter of them firing:
+
+| To each player | Before, 16 | Before, 32 | Now, 32 | Now, 64 |
+|---|---|---|---|---|
+| Traffic | 31 KB/s | 63 KB/s | 21 KB/s | 45 KB/s |
+| Messages a second | 225 | 452 | 33 | 34 |
+| Relay CPU | 8% | 25% | 5% | 9% |
+
+Before, 64 players overran the relay: updates arrived 3 to 8 s late. The relay now holds an
+update for up to 50 ms, so half of them take about 38 ms instead of 15 ms on one machine. The
+game already draws others 180 ms behind, which covers it.
+
+Drawing 31 others (`tests/e2e/crowd.mjs`):
+
+| | Before | Now |
+|---|---|---|
+| Extra draw calls, low | 1,357 | 119 |
+| Extra draw calls, medium | 2,219 | 59 to 193 |
+| Longest freeze as they arrive | 1,010 ms | 2 ms |
+
 ## Known issues
 
 - The 2 s autohover figure depends on the entry state. On the medium, 10 m/s drift takes
@@ -352,5 +376,5 @@ and scales up, which is part of the gain.
 - Multiplayer: each pilot's compounds shoot only at that pilot; other aircraft make no
   engine sound. PvP hits are decided by the shooter's game, so a modified client could
   cheat; fine among friends, not for strangers.
-- The relay is not deployed yet: it needs a Cloudflare account (`npx wrangler login`), then
-  `VITE_RELAY_URL` set in Vercel. Until then the menu says multiplayer needs a relay.
+- The relay is deployed by hand (`npm run deploy` in `relay/`). A merge to master puts only the
+  game live.

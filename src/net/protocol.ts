@@ -1,19 +1,39 @@
 /**
- * The multiplayer wire format, shared by the game and the relay. Plain JSON
- * with short keys: a pose update is about 150 bytes and goes out 12 times a
- * second, so a pilot costs under 2 KB/s.
+ * The multiplayer wire format, shared by the game and the relay.
  *
- * The relay is dumb: it stamps each message with the sender's id and passes
- * it on. It only reads `ev` messages, to remember which compound parts have
- * been destroyed so that a pilot who joins later sees the same wrecks.
+ * Poses are binary: 34 bytes up, 36 bytes for each other player down. Everything
+ * else is plain JSON with short keys. The relay gathers what each player is due
+ * and sends it a set number of times a second, so a player gets a steady few
+ * messages however many others there are. Players far away are sent less often.
+ *
+ * The relay runs no game rules: it stamps each message with the sender's id and
+ * passes it on. It reads poses only for where players are (to decide who needs
+ * what), and `ev` messages to remember which compound parts have been destroyed,
+ * so that a pilot who joins later sees the same wrecks.
+ *
+ * Version 1 had JSON poses and one message for each thing. The relay still speaks
+ * it to a game that does not say `v` in its hello, and the game speaks it to a
+ * relay that does not say `v` in its welcome, so either can be updated first.
  */
+export const PROTOCOL = 2;
 
 /** Pose updates per second. */
 export const SEND_RATE = 12;
 /** Other aircraft are drawn this far in the past, so there are always two updates to blend between. */
 export const INTERP_DELAY = 0.18;
 /** Most pilots in one room. */
-export const ROOM_LIMIT = 16;
+export const ROOM_LIMIT = 32;
+/** The relay sends each player what has come in for them this many times a second. */
+export const TICK_RATE = 20;
+/** Players within this distance are sent at the full rate (nobody can be hit from further away without being led on for seconds), m. */
+export const NEAR_RANGE = 3000;
+/** Beyond this nothing of a player is drawn: they are only a mark on the map, m. */
+export const FAR_RANGE = 6000;
+/** Seconds between poses of a player past NEAR_RANGE, and of one past FAR_RANGE or in the menu. */
+export const MID_GAP = 0.25;
+export const FAR_GAP = 0.5;
+/** A burst of gunfire is passed on to players its rounds come within this distance of, m. */
+export const SHOT_RANGE = 3000;
 /** Longest message the relay accepts, in characters. */
 export const MAX_MESSAGE = 2048;
 /** Longest callsign. */
@@ -126,6 +146,8 @@ export interface EventMsg {
 export interface HelloMsg {
   t: 'hi';
   name: string;
+  /** The protocol the game speaks (missing: 1). */
+  v?: number;
 }
 
 export type ClientMsg = PoseMsg | EventMsg | HelloMsg;
@@ -145,6 +167,8 @@ export interface WelcomeMsg {
   /** Destroyed compound ids, and how many seconds ago each fell. */
   cmps: string[];
   ages: number[];
+  /** The protocol the relay speaks (missing: 1). */
+  v?: number;
 }
 
 export interface JoinMsg {
@@ -165,6 +189,14 @@ export interface FullMsg {
 /** A client message passed on by the relay, stamped with the sender. */
 export type RelayedMsg = (PoseMsg | EventMsg) & { from: number };
 
+/** Several events at once, oldest first, and how long the relay held each one, ms. */
+export interface BatchMsg {
+  t: 'b';
+  m: (EventMsg & { from: number })[];
+  d: number[];
+}
+
+/** What the game acts on. A batch is taken apart as it arrives (see NetClient). */
 export type ServerMsg = WelcomeMsg | JoinMsg | LeaveMsg | FullMsg | RelayedMsg;
 
 /** One open room in the lobby list (`GET /lobbies` on the relay). */
@@ -213,6 +245,89 @@ export function encodePose(a: string, x: number, y: number, z: number, qx: numbe
 export function isPose(m: unknown): m is PoseMsg {
   const p = m as PoseMsg;
   return !!p && p.t === 'p' && typeof p.a === 'string' && p.a.length < 24 && Array.isArray(p.s) && p.s.length === 10 && p.s.every(Number.isFinite) && Number.isFinite(p.r) && Number.isFinite(p.f);
+}
+
+// ---- Binary poses ---------------------------------------------------------------------
+
+/**
+ * Vehicle ids as sent in a pose: a vehicle's place in this list. Only ever add to the end,
+ * or players on different versions would see each other in the wrong vehicle.
+ */
+export const VEHICLE_CODES = [
+  'scout', 'utility', 'medium', 'heavy', 'attack', 'rescue', 'gunship', 'f16', 'f22', 'f35', 'b52', 'ac130', 'mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee',
+] as const;
+
+/**
+ * One pose: vehicle (u8), flags (u16), rotor (f32), position (3 × f32), rotation (4 × i16)
+ * and velocity (3 × i16), little-endian.
+ */
+export const POSE_BYTES = 33;
+/** First byte of a binary message: a pose from a player, and a list of poses from the relay. */
+export const BIN_POSE = 1;
+export const BIN_POSES = 2;
+/** Each pose in the relay's list is preceded by the player's id (u16) and how long it was held (u8, HELD_STEP ms). */
+export const POSE_ENTRY = POSE_BYTES + 3;
+export const HELD_STEP = 2;
+const Q_SCALE = 32767, V_SCALE = 40;
+
+const i16 = (v: number) => Math.max(-32767, Math.min(32767, Math.round(v)));
+
+/** Write a pose at `o`. An unknown vehicle goes as 255. */
+export function writePose(d: DataView, o: number, m: PoseMsg): void {
+  const s = m.s;
+  const code = (VEHICLE_CODES as readonly string[]).indexOf(m.a);
+  d.setUint8(o, code < 0 ? 255 : code);
+  d.setUint16(o + 1, m.f, true);
+  d.setFloat32(o + 3, m.r, true);
+  for (let k = 0; k < 3; k++) d.setFloat32(o + 7 + 4 * k, s[k], true);
+  for (let k = 0; k < 4; k++) d.setInt16(o + 19 + 2 * k, i16(s[3 + k] * Q_SCALE), true);
+  for (let k = 0; k < 3; k++) d.setInt16(o + 27 + 2 * k, i16(s[7 + k] * V_SCALE), true);
+}
+
+/** Read the pose at `o`, or null when it holds nonsense. */
+export function readPose(d: DataView, o: number): PoseMsg | null {
+  const s = new Array<number>(10);
+  for (let k = 0; k < 3; k++) s[k] = d.getFloat32(o + 7 + 4 * k, true);
+  for (let k = 0; k < 4; k++) s[3 + k] = d.getInt16(o + 19 + 2 * k, true) / Q_SCALE;
+  for (let k = 0; k < 3; k++) s[7 + k] = d.getInt16(o + 27 + 2 * k, true) / V_SCALE;
+  const r = d.getFloat32(o + 3, true);
+  if (!Number.isFinite(r) || !Number.isFinite(s[0]) || !Number.isFinite(s[1]) || !Number.isFinite(s[2])) return null;
+  return { t: 'p', a: VEHICLE_CODES[d.getUint8(o)] ?? '?', s, r, f: d.getUint16(o + 1, true) };
+}
+
+/** A pose as a player sends it. */
+export function encodePoseBytes(m: PoseMsg): ArrayBuffer {
+  const b = new ArrayBuffer(1 + POSE_BYTES), d = new DataView(b);
+  d.setUint8(0, BIN_POSE);
+  writePose(d, 1, m);
+  return b;
+}
+
+/** The poses in one of the relay's lists: whose, how long each was held (s), and the pose. */
+export function decodePoses(b: ArrayBuffer): { from: number; held: number; msg: PoseMsg }[] {
+  const out: { from: number; held: number; msg: PoseMsg }[] = [];
+  const d = new DataView(b);
+  if (b.byteLength < 1 || d.getUint8(0) !== BIN_POSES) return out;
+  for (let o = 1; o + POSE_ENTRY <= b.byteLength; o += POSE_ENTRY) {
+    const msg = readPose(d, o + 3);
+    if (msg) out.push({ from: d.getUint16(o, true), held: (d.getUint8(o + 2) * HELD_STEP) / 1000, msg });
+  }
+  return out;
+}
+
+/**
+ * How near a burst of rounds comes to a point: the closest any of them passes in its first
+ * few seconds (straight lines: near enough to decide who should see it).
+ */
+export function burstDistance(b: number[], x: number, y: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0; i + SHOT_STRIDE <= b.length; i += SHOT_STRIDE) {
+    const vx = b[i + 3], vy = b[i + 4], vz = b[i + 5], dx = x - b[i], dy = y - b[i + 1], dz = z - b[i + 2];
+    const vv = vx * vx + vy * vy + vz * vz;
+    const t = vv > 1 ? Math.max(0, Math.min(6, (dx * vx + dy * vy + dz * vz) / vv)) : 0;
+    best = Math.min(best, Math.hypot(dx - vx * t, dy - vy * t, dz - vz * t));
+  }
+  return best;
 }
 
 const isId = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e6;

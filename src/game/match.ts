@@ -171,6 +171,26 @@ export class Match {
     return { x: sx * distance, z: b.runway.z + row * spacing, heading: b.heading, name: `${b.name} approach`, kind: 'runway' };
   }
 
+  /**
+   * A start with nobody on it. Tries every slot in a random order, then the same slots a step
+   * higher (for those that start in the air), and takes the first that is `gap` m clear of
+   * everyone else; with none, the one with the most room.
+   */
+  static clearStart(slots: number, layers: number, step: number, gap: number, at: (slot: number) => SpawnPoint, height: (p: SpawnPoint) => number, others: { x: number; y: number; z: number }[], rnd = Math.random): { spot: SpawnPoint; up: number } {
+    const from = Math.floor(rnd() * slots);
+    let best: { spot: SpawnPoint; up: number } | null = null, room = -1;
+    for (let layer = 0; layer < layers; layer++) {
+      for (let k = 0; k < slots; k++) {
+        const spot = at((from + k) % slots), up = layer * step, y = height(spot) + up;
+        let near = Infinity;
+        for (const o of others) near = Math.min(near, Math.hypot(o.x - spot.x, o.y - y, o.z - spot.z));
+        if (near >= gap) return { spot, up };
+        if (near > room) [best, room] = [{ spot, up }, near];
+      }
+    }
+    return best!;
+  }
+
   // ---- Running the match (the host only) ------------------------------------------
 
   /** A kill reported by its victim. */

@@ -8,6 +8,32 @@ import { World } from '../../src/world/world';
 const arena = new Arena(0x1234567);
 const at = (id: number, team: 0 | 1, x: number, z: number, alive = true): MatchPlayer => ({ id, team, x, y: 30, z, agl: 2, alive });
 
+describe('starts with a full team out', () => {
+  const m = new Match('tdm', arena);
+  /** Sixteen of one team start one after another; the closest any two end up, m. */
+  const closest = (slots: number, layers: number, step: number, gap: number, spot: (k: number) => ReturnType<Match['heavyStart']>) => {
+    const out: { x: number; y: number; z: number }[] = [];
+    let near = Infinity;
+    for (let i = 0; i < 16; i++) {
+      const s = Match.clearStart(slots, layers, step, gap, spot, () => 0, out);
+      for (const o of out) near = Math.min(near, Math.hypot(o.x - s.spot.x, o.y - s.up, o.z - s.spot.z));
+      out.push({ x: s.spot.x, y: s.up, z: s.spot.z });
+    }
+    return near;
+  };
+
+  it('nobody starts in anybody else', () => {
+    expect(closest(3, 6, 28, 26, (k) => m.spawnFor(0, AIRCRAFT.medium, k))).toBeGreaterThan(25);
+    expect(closest(5, 4, 180, 150, (k) => m.heavyStart(1, k))).toBeGreaterThan(149);
+    expect(closest(12, 3, 150, 90, (k) => m.fighterStart(0, k))).toBeGreaterThan(89);
+  });
+
+  it('with no room anywhere, takes the roomiest slot', () => {
+    const at = (k: number) => ({ x: k * 5, z: 0, heading: 0, name: '', kind: 'pad' as const });
+    expect(Match.clearStart(3, 1, 0, 50, at, () => 0, [{ x: 0, y: 0, z: 0 }]).spot.x).toBe(10);
+  });
+});
+
 describe('match', () => {
   it('team deathmatch counts kills across teams only, and ends at the limit', () => {
     const m = new Match('tdm', arena);

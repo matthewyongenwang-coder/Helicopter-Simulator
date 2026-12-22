@@ -9,6 +9,7 @@ import { Arena } from '../../src/world/arena';
 
 // Remote vehicles are drawn with three.js models; here only their bookkeeping matters.
 vi.mock('../../src/render/remoteView', () => ({
+  Fleet: { of: () => ({ update() {}, hide() {} }) },
   RemoteAircraft: class {
     visible = false;
     aircraftId: string;

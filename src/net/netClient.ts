@@ -1,4 +1,4 @@
-import type { ClientMsg, ServerMsg } from './protocol';
+import { decodePoses, encodePoseBytes, PROTOCOL, type BatchMsg, type ClientMsg, type ServerMsg } from './protocol';
 
 export type NetStatus = 'connecting' | 'online' | 'offline' | 'full';
 
@@ -6,7 +6,7 @@ export type NetStatus = 'connecting' | 'online' | 'offline' | 'full';
 export type NetMessage = ServerMsg | { t: 'lost' };
 
 export interface Incoming {
-  /** Local receive time, seconds (performance clock). */
+  /** When it reached the relay, by this game's clock (receive time less how long the relay held it), seconds. */
   at: number;
   msg: NetMessage;
 }
@@ -20,6 +20,8 @@ export class NetClient {
   status: NetStatus = 'connecting';
   /** Our id in the room, once welcomed. */
   id = 0;
+  /** The protocol the relay speaks (see protocol.ts). */
+  private relayV = 1;
   private ws: WebSocket | null = null;
   private inbox: Incoming[] = [];
   private retry = 1;
@@ -40,52 +42,27 @@ export class NetClient {
       return;
     }
     this.ws = ws;
+    ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
-      ws.send(JSON.stringify({ t: 'hi', name: this.name } satisfies ClientMsg));
+      ws.send(JSON.stringify({ t: 'hi', name: this.name, v: PROTOCOL } satisfies ClientMsg));
     };
     ws.onmessage = (e) => {
-      if (typeof e.data !== 'string') return;
-      let msg: ServerMsg;
+      const at = performance.now() / 1000;
+      if (typeof e.data !== 'string') {
+        for (const { from, held, msg } of decodePoses(e.data)) this.accept({ ...msg, from }, at - held);
+        return;
+      }
+      let msg: ServerMsg | BatchMsg;
       try {
         msg = JSON.parse(e.data);
       } catch {
         return;
       }
-      if (msg.t === 'welcome') {
-        // A new connection: poses kept aside from the old one are no longer anyone's.
-        this.newest.clear();
-        this.arrivals.clear();
-        this.status = 'online';
-        this.id = msg.id;
-        this.retry = 1;
-      } else if (msg.t === 'full') {
-        this.status = 'full';
-        this.closed = true;
-      }
-      const at = performance.now() / 1000;
-      // Who is still running, kept apart from the inbox so a dropped pose still counts.
-      if ('from' in msg && typeof msg.from === 'number') {
-        this.heard.set(msg.from, at);
-        this.logArrival(msg.from, at);
-      }
-      // An id that leaves, or arrives anew (the relay reuses ids), has no history to carry over.
-      if (msg.t === 'leave' || msg.t === 'join') this.arrivals.delete(msg.id);
-      // Gone: a pose of theirs kept aside must not follow the news and bring them back.
-      if (msg.t === 'leave') this.newest.delete(msg.id);
-      // A hidden tab stops drawing frames but keeps receiving: poses must not pile up, but the
-      // newest are the ones that matter (where everyone is now), so the oldest pose makes room.
-      // Events (wrecks, scores) are always kept.
-      if (msg.t === 'p' && this.inbox.length > 400) {
-        const old = this.inbox.findIndex((m) => m.msg.t === 'p');
-        if (old >= 0) this.inbox.splice(old, 1);
-        else {
-          // All events, nothing to make room: keep each player's newest pose aside, to come
-          // after the backlog, so nobody is left at an old position.
-          this.newest.set(msg.from, { at, msg });
-          return;
-        }
-      }
-      this.inbox.push({ at, msg });
+      if (msg.t !== 'b') this.accept(msg, at);
+      else if (Array.isArray(msg.m)) msg.m.forEach((m, k) => {
+        const held = Number(msg.d?.[k]);
+        if (m && typeof m === 'object') this.accept(m, at - (held > 0 && held < 2000 ? held / 1000 : 0));
+      });
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
@@ -101,6 +78,45 @@ export class NetClient {
     };
     // A failed connection also closes; the close handler retries.
     ws.onerror = () => {};
+  }
+
+  /** One message, whichever way it came. */
+  private accept(msg: ServerMsg, at: number): void {
+    if (msg.t === 'welcome') {
+      // A new connection: poses kept aside from the old one are no longer anyone's.
+      this.newest.clear();
+      this.arrivals.clear();
+      this.status = 'online';
+      this.id = msg.id;
+      this.relayV = Number(msg.v) || 1;
+      this.retry = 1;
+    } else if (msg.t === 'full') {
+      this.status = 'full';
+      this.closed = true;
+    }
+    // Who is still running, kept apart from the inbox so a dropped pose still counts.
+    if ('from' in msg && typeof msg.from === 'number') {
+      this.heard.set(msg.from, at);
+      this.logArrival(msg.from, at);
+    }
+    // An id that leaves, or arrives anew (the relay reuses ids), has no history to carry over.
+    if (msg.t === 'leave' || msg.t === 'join') this.arrivals.delete(msg.id);
+    // Gone: a pose of theirs kept aside must not follow the news and bring them back.
+    if (msg.t === 'leave') this.newest.delete(msg.id);
+    // A hidden tab stops drawing frames but keeps receiving: poses must not pile up, but the
+    // newest are the ones that matter (where everyone is now), so the oldest pose makes room.
+    // Events (wrecks, scores) are always kept.
+    if (msg.t === 'p' && this.inbox.length > 400) {
+      const old = this.inbox.findIndex((m) => m.msg.t === 'p');
+      if (old >= 0) this.inbox.splice(old, 1);
+      else {
+        // All events, nothing to make room: keep each player's newest pose aside, to come
+        // after the backlog, so nobody is left at an old position.
+        this.newest.set(msg.from, { at, msg });
+        return;
+      }
+    }
+    this.inbox.push({ at, msg });
   }
 
   private scheduleRetry(): void {
@@ -122,7 +138,7 @@ export class NetClient {
       this.settleSent();
       this.evSent.push(performance.now());
     }
-    ws.send(JSON.stringify(msg));
+    ws.send(msg.t === 'p' && this.relayV >= 2 ? encodePoseBytes(msg) : JSON.stringify(msg));
   }
 
   /** When each event of the last second went out (ms, performance clock). */

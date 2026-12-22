@@ -252,7 +252,7 @@ who uses it lands in the same match. **Copy invite link** in the menu gives a li
 opens the match directly. In the menu's Match page you can see both teams and switch sides.
 You see the other players' vehicles, callsigns and minimap arrows, their gunfire, missiles,
 flares and explosions, and a building one player brings down falls for everyone (a player
-who joins later finds it in ruins too). Up to 16 players share a match.
+who joins later finds it in ruins too). Up to 32 players share a match.
 
 Pilots can fight each other. Guns hit other aircraft, and the missile seeker locks on to a
 pilot inside its cone before any compound (the box frames them and turns red). A pilot with
@@ -266,7 +266,9 @@ aircraft with their callsign and distance.
 The game stays a static site. A small relay on Cloudflare (`relay/`, one Durable Object per
 room) passes each pilot's updates to the others and remembers the wrecks; it runs no
 physics, because the world comes from the seed. A pilot sends about 12 updates a second at
-under 2 KB/s, which fits in Cloudflare's free plan.
+under 0.5 KB/s. The relay gathers what each player needs and sends it 20 times a second:
+everyone within 3 km in full, those further off a few times a second. With 32 players in a
+busy match that is about 21 KB/s to each.
 
 Try it on one machine:
 
@@ -280,7 +282,10 @@ npm run dev
 
 Open the game in two windows with `?seed=TEST&online=1`. `node tests/net/relay.mjs`,
 `node tests/e2e/multiplayer.mjs` and `node tests/e2e/sync.mjs` (shared weather, tracers,
-missiles and explosions) test it against the local relay.
+missiles and explosions) test it against the local relay. `node tests/net/load.mjs --check`
+fills a room with simulated players and measures the traffic, and
+`node tests/e2e/crowd.mjs` measures what a full match costs to draw. Set `RELAY` (or pass the
+address to the two in `tests/net`) for a relay on another port.
 
 Put it online:
 
@@ -366,7 +371,9 @@ covers what was verified, the design decisions and the known issues.
   damage, the seven aircraft against each other, seeded worlds, settlements and bridges,
   weather and turbulence, compound placement, aiming and missile lock, enemy fire, flares,
   destroying a compound, its rebuild, ripple fire, every vehicle's perks, crater digging,
-  building damage and the baked sounds.
+  building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
+  into the city and through compound gates on 20 seeds.
+- `node tests/e2e/squads.mjs` walks squads about in a real browser and checks what they cost.
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is
   engaged, dodges a SAM with flares, destroys the compound with guns and missiles, and
   saves screenshots of the explosion to `tests/e2e/out/`.

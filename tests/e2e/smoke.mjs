@@ -26,7 +26,7 @@ const browser = await launch(['--enable-unsafe-webgpu', '--enable-precise-memory
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 const errors = [];
 page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(m.text());
+  if (m.type() === 'error' && !/favicon/.test(m.location().url)) errors.push(m.text());
 });
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('crash', () => console.log('PAGE CRASHED'));

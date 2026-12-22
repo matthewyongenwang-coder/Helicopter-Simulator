@@ -119,14 +119,42 @@ One seed drives everything. All generation is a deterministic function of positi
 - The browser tests start through `tests/e2e/launch.mjs`, which falls back to an installed
   Chrome when Playwright's own browser is missing.
 
+## Soldiers (`src/game/squads.ts`)
+
+- The squad is the unit. `SquadSim` keeps a position, heading, order and who is alive; the
+  soldiers walk in file along the trail the squad has left, and stand in a ring facing out.
+- `SquadNav` finds paths with A* on a 4 m grid, at most 260 steps a frame. The grid comes in
+  256 m tiles (`src/world/navTile.ts`) built in the world workers from the seed alone, so it is
+  the same for everyone and does not depend on what is loaded around the player.
+- `SquadView` draws all soldiers as one instanced mesh, posed in the vertex shader.
+
 ## Multiplayer (`src/net`, `relay/`)
 
 - A room is a world seed. Every pilot flies their own aircraft with the full flight model
   and runs their own compounds, which shoot only at them. Only poses and wrecks are shared.
 - Each pilot sends a pose (position, rotation, velocity, rotor speed, flags) 12 times a
-  second as short-key JSON. Others draw it 180 ms in the past, on a cubic through the two
-  updates either side using their velocities, so motion stays smooth through jitter. A jump
-  of more than 250 m (a respawn) snaps instead of sweeping.
+  second in 34 bytes. Others draw it 180 ms in the past, on a cubic through the two
+  updates either side using their velocities, so motion stays smooth through jitter. A player
+  who is sent less often is drawn further back (`PoseBuffer.delay`, up to about 350 ms), and
+  the delay drifts slowly so the change is not seen. A jump of more than 250 m (a respawn)
+  snaps instead of sweeping.
+- The relay passes nothing on at once. 20 times a second each player gets one message of poses
+  and one of events, each marked with how long it was held. Players within 3 km of each other
+  get every pose, those out to 6 km 4 a second, and the rest (and anyone in the menu) 2 a
+  second. Going down, changing vehicle or side, and leaving the menu never wait. A `hit` goes
+  only to its target, and plain gunfire only to players it passes within 3 km of. A room holds
+  32; the relay has been measured to 64 with no more delay.
+- The hello and the welcome carry a protocol version. The relay still speaks the first one
+  (JSON, a message for each thing) to an old game, and the game speaks it to an old relay, so
+  either can be deployed first. `VEHICLE_CODES` may only be added to at the end.
+- `Fleet` (`src/render/remoteView.ts`) draws everyone else. Each vehicle type is built once,
+  ahead of need, with its parts merged where nothing between them moves; players share the
+  geometry. Only the largest on screen (8, 12 or 20 by quality) are full models. The rest are
+  one draw call of coarse meshes, one of rotor discs and one of lights.
+  One shot down is cut into a `Wreck` from the type's untouched model if it is at least 8 px
+  long on screen, one a frame; further off it only turns black.
+- A start is picked clear of everyone else (`Match.clearStart`): another slot, or a step higher.
+  There are only three helipads to a base.
 - Wrecks travel as events (`part`, `cmp`). The relay keeps the set in Durable Object storage
   so late joiners start with them (with each fallen compound's age, so it rebuilds on the same
   schedule everywhere), forgets a compound once it has rebuilt, and forgets everything when
@@ -136,7 +164,7 @@ One seed drives everything. All generation is a deterministic function of positi
 - Explosions, missile launches and flares from others are injected into the local combat
   event stream marked `remote`, so effects and sounds play and nothing is sent back.
 - Every round a pilot fires goes out in `shot` batches (10 a second). Others queue each round
-  until its shooter, drawn 180 ms behind, is seen firing it, then fly it as a `remote` bullet:
+  until its shooter, drawn a moment behind, is seen firing it, then fly it as a `remote` bullet:
   tracer, muzzle flash, impact sparks and near-miss cracks, but no damage (the shooter's game
   scores hits). Missiles in flight go out as `msl` tracks (10 a second, and an empty list when
   the last ends); others fly them on between reports and ease onto each one. A missile tracked
@@ -147,6 +175,6 @@ One seed drives everything. All generation is a deterministic function of positi
   snapshot every 2.5 s and at once to a newcomer; the others follow it and never draw their
   own next preset. A change made from the menu is sent marked `set` and everyone takes it.
   Online, pausing does not stop the clock, and a hidden tab catches up when it returns.
-- The relay is a dumb, validating fan-out: stamps the sender id, rebuilds poses field by
-  field, rate-limits per socket and caps stored wrecks. It uses the WebSocket hibernation
+- The relay runs no game rules: it checks and stamps each message, reads positions only to
+  decide who needs what, rate-limits per socket and caps stored wrecks. It uses the WebSocket hibernation
   API, so an idle room costs nothing.
