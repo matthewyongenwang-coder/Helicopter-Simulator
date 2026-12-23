@@ -146,6 +146,10 @@ One seed drives everything. All generation is a deterministic function of positi
   `Combat` knows soldiers only through its `Troops` interface, and `blast()` reaches them once for
   every kind of explosion.
 - `Garrisons` puts enemy squads at compounds near the player, in singleplayer only.
+- `Transport` (`src/game/transport.ts`) decides who may get in or out, where, and what they weigh
+  (`Body.cargo`). It hands `SquadSim` a `Cabin`, which knows the doors, and the soldiers do the rest.
+  A squad aboard is taken out of `SquadSim` and put back when it gets out. While a squad is half in,
+  its `inside` mask hides those soldiers: use `present(q)`, not `q.alive`, for who can be seen or hit.
 - `SquadView` draws all soldiers, standing and fallen, as one instanced mesh, posed in the vertex shader.
 
 ## Multiplayer (`src/net`, `relay/`)

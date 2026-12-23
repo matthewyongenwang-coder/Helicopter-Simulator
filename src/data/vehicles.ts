@@ -8,6 +8,7 @@
  */
 import { AIRCRAFT, AIRCRAFT_ORDER, type AircraftData } from './aircraft';
 import { OSPREY_FORMS, OSPREY_ID } from './osprey';
+import type { TroopDoor } from './squads';
 
 export type VehicleKind = 'heli' | 'jet' | 'ground';
 
@@ -21,6 +22,9 @@ interface Common {
   /** Admins only (see AircraftData.admin). */
   admin?: boolean;
   mass: { empty: number; maxTakeoff: number; crew: number; payloadStd: number };
+  /** Squads of soldiers it can carry (none: 0), and the door they use. */
+  squads?: number;
+  door?: TroopDoor;
   fuel: { capacity: number; burnRated: number; idleFraction: number };
   body: { length: number; width: number; height: number };
   damage: { fragility: number; hardLanding: number; crash: number };
@@ -249,6 +253,8 @@ const mbt: GroundData = {
 const ifv: GroundData = {
   id: 'ifv', kind: 'ground', class: 'ifv', tracked: true, name: 'M2A3', designation: 'Bradley', role: 'Infantry fighting vehicle',
   blurb: 'A rapid 25 mm cannon for anything light and a TOW launcher for tanks. Far faster than a tank, but thin-skinned.',
+  squads: 1,
+  door: { z: 3.7, ramp: true },
   mass: { empty: 30000, maxTakeoff: 31000, crew: 270, payloadStd: 0 },
   fuel: { capacity: 750, burnRated: 160, idleFraction: 0.25 },
   body: { length: 6.55, width: 3.6, height: 2.98 },

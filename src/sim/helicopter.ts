@@ -109,6 +109,7 @@ export class Helicopter implements Body {
   // Loading
   fuel: number;
   payload: number;
+  cargo = 0;
 
   // Damage
   health = 1;
@@ -182,7 +183,7 @@ export class Helicopter implements Body {
 
   mass(): number {
     const d = this.ac.data;
-    return d.mass.empty + d.mass.crew + this.payload + this.fuel;
+    return d.mass.empty + d.mass.crew + this.payload + this.cargo + this.fuel;
   }
 
   /** Place the aircraft. On the ground it is set at rest height; airborne it starts in a trimmed hover or cruise. */
@@ -190,6 +191,7 @@ export class Helicopter implements Body {
     const ac = this.ac, d = ac.data;
     this.fuel = d.fuel.capacity * (o.fuelFraction ?? 1);
     this.payload = o.payload ?? d.mass.payloadStd;
+    this.cargo = 0;
     this.q.setFromHPR(o.heading ?? 0, 0, 0);
     this.omega.set(0, 0, 0);
     this.vel.set(0, 0, 0);
@@ -285,7 +287,7 @@ export class Helicopter implements Body {
   /** Most fuel the tanks can take without going over maximum takeoff weight (never less than what is aboard). */
   fuelLimit(): number {
     const d = this.ac.data;
-    return Math.max(this.fuel, Math.min(d.fuel.capacity, d.mass.maxTakeoff - d.mass.empty - d.mass.crew - this.payload));
+    return Math.max(this.fuel, Math.min(d.fuel.capacity, d.mass.maxTakeoff - d.mass.empty - d.mass.crew - this.payload - this.cargo));
   }
 
   /** Pump fuel in, up to the limit. Returns the kilograms added. */

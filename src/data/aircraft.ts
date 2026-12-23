@@ -6,6 +6,8 @@
  * origin at the centre of gravity.
  */
 
+import type { TroopDoor } from './squads';
+
 export type GearType = 'skids' | 'wheels';
 
 export interface AircraftData {
@@ -24,6 +26,9 @@ export interface AircraftData {
     /** Payload carried at the "standard" spawn loading. */
     payloadStd: number;
   };
+  /** Squads of soldiers it can carry (none: 0), and the door they use. */
+  squads?: number;
+  door?: TroopDoor;
   fuel: {
     capacity: number; // kg
     /** Burn at rated power, kg/h. */
@@ -149,6 +154,8 @@ const utility: AircraftData = {
   designation: 'UT-12',
   role: 'Utility transport',
   blurb: 'Two broad blades and an honest, steady feel. The classic whop-whop workhorse.',
+  squads: 1,
+  door: { z: -1 },
   mass: { empty: 2365, maxTakeoff: 4309, crew: 180, payloadStd: 450 },
   fuel: { capacity: 640, burnRated: 290, idleFraction: 0.3 },
   rotor: { diameter: 14.63, blades: 2, chord: 0.533, tipSpeed: 232, hubHeight: 2.25 },
@@ -183,6 +190,8 @@ const medium: AircraftData = {
   designation: 'MH-70',
   role: 'Medium assault',
   blurb: 'A night raider. Hard for seekers to lock and invisible to SAM radar down low: hug the ground, strike, and slip away.',
+  squads: 1,
+  door: { z: -0.3 },
   mass: { empty: 5350, maxTakeoff: 9980, crew: 270, payloadStd: 900 },
   fuel: { capacity: 1100, burnRated: 560, idleFraction: 0.28 },
   rotor: { diameter: 16.36, blades: 4, chord: 0.53, tipSpeed: 221, hubHeight: 2.0 },
@@ -216,6 +225,8 @@ const heavy: AircraftData = {
   designation: 'CH-90',
   role: 'Heavy lift',
   blurb: 'Seven blades and three engines. Enormous power, enormous inertia. Plan every move early.',
+  squads: 4,
+  door: { z: 7.4, ramp: true },
   mass: { empty: 15070, maxTakeoff: 33300, crew: 400, payloadStd: 4000 },
   fuel: { capacity: 4500, burnRated: 2300, idleFraction: 0.26 },
   rotor: { diameter: 24.08, blades: 7, chord: 0.74, tipSpeed: 223, hubHeight: 2.9 },
@@ -283,6 +294,8 @@ const rescue: AircraftData = {
   designation: 'SAR-14',
   role: 'Rescue / medevac',
   blurb: 'Smooth, quick and stable in the hover. Made for precise work over water and rooftops.',
+  squads: 1,
+  door: { z: -1 },
   mass: { empty: 3700, maxTakeoff: 6800, crew: 300, payloadStd: 500 },
   fuel: { capacity: 1250, burnRated: 430, idleFraction: 0.28 },
   rotor: { diameter: 13.8, blades: 5, chord: 0.4, tipSpeed: 214, hubHeight: 1.95 },

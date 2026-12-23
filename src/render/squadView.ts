@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FIRE, SQUAD } from '../data/squads';
-import { kneels, type Soldier, type SquadSim } from '../game/squads';
+import { kneels, present, type Soldier, type SquadSim } from '../game/squads';
 import { TEAM_COLORS } from '../game/match';
 import type { Engine } from './engine';
 import { merge, paint } from './ordnance';
@@ -224,7 +224,7 @@ export class SquadView {
     for (const s of this.sim.squads) {
       if (Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z) > SQUAD.drawRange) continue;
       for (let k = 0; k < s.soldiers.length && n < this.room; k++) {
-        if (!(s.alive & (1 << k))) continue;
+        if (!(present(s) & (1 << k))) continue;
         const m = s.soldiers[k];
         const want = kneels(s, k) ? 1 : 0;
         let kneel = this.knees.get(m) ?? want;

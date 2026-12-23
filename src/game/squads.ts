@@ -1,4 +1,4 @@
-import { FIRE, SQUAD } from '../data/squads';
+import { FIRE, SQUAD, TRANSPORT } from '../data/squads';
 import type { PathJob, SquadNav } from './squadNav';
 
 /**
@@ -45,7 +45,21 @@ export interface Squad {
    * it, and a squad that was walking stops until it is gone. `ground`: another squad or a vehicle.
    */
   target: { x: number; y: number; z: number; ground: boolean } | null;
+  /** Getting into a vehicle or out of it, or null; and one bit per soldier who is inside. */
+  ride: { way: 'in' | 'out'; cabin: Cabin; wait: number } | null;
+  inside: number;
 }
+
+/** The vehicle a squad gets into or out of, as its soldiers need it. */
+export interface Cabin {
+  /** Where someone at (x, z) runs next on the way in, round the hull if need be. `door`: that is the door itself. */
+  toward(x: number, z: number): { x: number; z: number; door: boolean };
+  /** Where someone stepping out stands. */
+  exit(): { x: number; z: number };
+}
+
+/** The soldiers who can be seen, shoot and be shot: alive, and not inside a vehicle. */
+export const present = (q: Squad): number => q.alive & ~q.inside;
 
 /** A soldier who has been hit, lying where they fell. */
 export interface Fallen {
@@ -69,7 +83,7 @@ export interface Fallen {
 /** Standing guard, every other soldier takes a knee. */
 export function kneels(q: Squad, k: number): boolean {
   const m = q.soldiers[k];
-  return q.state === 'hold' && !m.filed && m.speed < 0.05 && (k & 1) === 1;
+  return !q.ride && q.state === 'hold' && !m.filed && m.speed < 0.05 && (k & 1) === 1;
 }
 
 interface Walk {
@@ -101,6 +115,8 @@ const STRIDE_WALK = 1.45;
 const STRIDE_RUN = 2.5;
 const TURN = 7;
 
+const freshWalk = (x: number, z: number): Walk => ({ job: null, path: [], at: 0, trail: [x, z, 0], walked: 0, start: 0, ring: [], beat: null, paused: false, calm: 0, front: null });
+
 const headingOf = (dx: number, dz: number) => Math.atan2(dx, -dz);
 const turnBy = (from: number, to: number, most: number) => {
   let d = (to - from) % TAU;
@@ -127,7 +143,7 @@ export class SquadSim {
   add(team: 0 | 1, x: number, z: number, heading: number): Squad {
     const y = this.ground(x, z);
     const q: Squad = {
-      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null,
+      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null, ride: null, inside: 0,
       soldiers: Array.from({ length: SQUAD.size }, (_, k) => {
         const a = heading + (k / SQUAD.size) * TAU;
         const sx = x + Math.sin(a) * SQUAD.holdRadius, sz = z - Math.cos(a) * SQUAD.holdRadius;
@@ -135,7 +151,7 @@ export class SquadSim {
       }),
     };
     this.squads.push(q);
-    this.walks.set(q.id, { job: null, path: [], at: 0, trail: [x, z, 0], walked: 0, start: 0, ring: [], beat: null, paused: false, calm: 0, front: null });
+    this.walks.set(q.id, freshWalk(x, z));
     return q;
   }
 
@@ -157,7 +173,7 @@ export class SquadSim {
    * metres. A squad with nobody left is gone at the next update.
    */
   kill(q: Squad, k: number, fromX: number, fromZ: number, push = 0): boolean {
-    if (!(q.alive & (1 << k))) return false;
+    if (!(present(q) & (1 << k))) return false;
     q.alive &= ~(1 << k);
     const m = q.soldiers[k];
     const ax = m.x - fromX, az = m.z - fromZ, d = Math.hypot(ax, az) || 1;
@@ -182,7 +198,7 @@ export class SquadSim {
 
   private send(id: number, x: number, z: number, run: boolean): void {
     const q = this.get(id), w = this.walks.get(id);
-    if (!q || !w) return;
+    if (!q || !w || q.ride) return;
     if (w.job) w.job.cancelled = true;
     q.goal = { x, z };
     q.run = run;
@@ -215,9 +231,86 @@ export class SquadSim {
     for (let k = this.squads.length - 1; k >= 0; k--) if (!this.squads[k].alive) this.remove(this.squads[k].id);
     for (const q of this.squads) {
       const w = this.walks.get(q.id)!;
+      if (q.ride?.way === 'in') {
+        this.climbIn(q, q.ride, dt);
+        continue;
+      }
+      if (q.ride) this.climbOut(q, q.ride, dt);
       this.advance(q, w, dt);
       this.place(q, w, dt);
     }
+  }
+
+  // ---- In and out of vehicles -------------------------------------------------------------
+
+  /** Everyone runs for the vehicle and climbs in. Once all are inside, `takeAway` lifts them out of the world. */
+  board(q: Squad, cabin: Cabin): void {
+    this.halt(q.id);
+    q.target = null;
+    q.ride = { way: 'in', cabin, wait: 0 };
+    for (const m of q.soldiers) m.filed = false;
+  }
+
+  /** The squad is aboard: it is no longer anywhere on the ground. */
+  takeAway(q: Squad): void {
+    q.ride = null;
+    q.inside = q.alive;
+    this.remove(q.id);
+  }
+
+  /** A squad that was aboard gets out, one soldier after another, and forms up round (x, z). */
+  putOut(q: Squad, x: number, z: number, heading: number, cabin: Cabin): void {
+    Object.assign(q, { x, y: this.stand(x, z), z, heading, state: 'hold', run: true, goal: null, blocked: false, target: null, inside: q.alive });
+    q.ride = { way: 'out', cabin, wait: 0 };
+    this.squads.push(q);
+    this.walks.set(q.id, freshWalk(x, z));
+  }
+
+  /** The vehicle is leaving, or gone: whoever is inside is outside again (or lost with it), and the squad stands where it was to form up. */
+  breakOff(q: Squad, lost = false): void {
+    if (!q.ride) return;
+    if (lost) {
+      q.alive &= ~q.inside;
+      q.inside = 0;
+    }
+    for (let k = 0; k < q.soldiers.length; k++) if (q.inside & (1 << k)) this.stepOut(q, k, q.ride.cabin);
+    q.ride = null;
+    const w = this.walks.get(q.id);
+    if (w) w.ring.length = 0;
+  }
+
+  private stepOut(q: Squad, k: number, cabin: Cabin): void {
+    const m = q.soldiers[k], at = cabin.exit();
+    q.inside &= ~(1 << k);
+    Object.assign(m, { x: at.x, y: this.stand(at.x, at.z), z: at.z, heading: headingOf(q.x - at.x, q.z - at.z), speed: 0, filed: false, s: 0 });
+  }
+
+  private climbOut(q: Squad, r: NonNullable<Squad['ride']>, dt: number): void {
+    if ((r.wait -= dt) > 0) return;
+    r.wait = TRANSPORT.door;
+    const k = q.soldiers.findIndex((_, i) => q.alive & q.inside & (1 << i));
+    if (k >= 0) this.stepOut(q, k, r.cabin);
+    if (!(q.alive & q.inside)) q.ride = null;
+  }
+
+  private climbIn(q: Squad, r: NonNullable<Squad['ride']>, dt: number): void {
+    r.wait -= dt;
+    // Nearest the door goes first; the rest queue up behind.
+    const line: { k: number; d: number; x: number; z: number }[] = [];
+    for (let k = 0; k < q.soldiers.length; k++) {
+      if (!(present(q) & (1 << k))) continue;
+      const m = q.soldiers[k], p = r.cabin.toward(m.x, m.z);
+      if (p.door) line.push({ k, d: Math.hypot(p.x - m.x, p.z - m.z), x: p.x, z: p.z });
+      else this.stepTo(m, p.x, p.z, TRANSPORT.hurry * dt, headingOf(p.x - m.x, p.z - m.z), dt);
+    }
+    line.sort((a, b) => a.d - b.d);
+    line.forEach((e, i) => {
+      const m = q.soldiers[e.k], most = Math.min(TRANSPORT.hurry * dt, Math.max(0, e.d - 0.4 - i * 0.95));
+      this.stepTo(m, e.x, e.z, most, headingOf(e.x - m.x, e.z - m.z), dt);
+      if (i || e.d > 0.6 || r.wait > 0) return;
+      q.inside |= 1 << e.k;
+      r.wait = TRANSPORT.door;
+    });
   }
 
   // ---- The squad ------------------------------------------------------------------------
@@ -331,7 +424,8 @@ export class SquadSim {
     w.ring.length = 0;
   }
 
-  private stand(x: number, z: number): number {
+  /** The height a soldier stands at here. */
+  stand(x: number, z: number): number {
     return this.nav.floor(x, z, this.ground(x, z));
   }
 
@@ -343,7 +437,7 @@ export class SquadSim {
     const pace = q.run ? SQUAD.run : SQUAD.walk;
     let rank = 0, oldest = w.walked;
     for (let k = 0; k < q.soldiers.length; k++) {
-      if (!(q.alive & (1 << k))) continue;
+      if (!(present(q) & (1 << k))) continue;
       const m = q.soldiers[k], back = rank * SQUAD.spacing;
       const most = pace * SQUAD.catchUp * dt;
       let tx = m.x, tz = m.z, face = m.heading;
@@ -371,19 +465,7 @@ export class SquadSim {
         tz = w.ring[o + 1];
         face = q.target ? headingOf(q.target.x - m.x, q.target.z - m.z) : w.ring[o + 2];
       } else if (q.state === 'move') oldest = Math.min(oldest, w.start);
-      const dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz);
-      const go = Math.min(d, most);
-      if (d > 1e-4) {
-        m.x += (dx / d) * go;
-        m.z += (dz / d) * go;
-      }
-      m.y = this.stand(m.x, m.z);
-      const v = go / dt;
-      m.speed += (v - m.speed) * Math.min(1, dt * 9);
-      if (m.speed < 0.02) m.speed = 0;
-      const runK = Math.max(0, Math.min(1, (m.speed - SQUAD.walk) / (SQUAD.run - SQUAD.walk)));
-      m.phase = (m.phase + (go / (STRIDE_WALK + (STRIDE_RUN - STRIDE_WALK) * runK)) * TAU) % TAU;
-      m.heading = turnBy(m.heading, d > 0.25 ? headingOf(dx, dz) : face, TURN * dt);
+      this.stepTo(m, tx, tz, most, face, dt);
       rank++;
     }
     // Trail behind the last soldier is done with.
@@ -391,6 +473,22 @@ export class SquadSim {
     let drop = 0;
     while (drop + 6 < t.length && t[drop + 5] < oldest - 1) drop += 3;
     if (drop) t.splice(0, drop);
+  }
+
+  /** One soldier goes up to `most` metres toward a point, in step, and turns to `face` once there. */
+  private stepTo(m: Soldier, tx: number, tz: number, most: number, face: number, dt: number): void {
+    const dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz);
+    const go = Math.min(d, most);
+    if (d > 1e-4) {
+      m.x += (dx / d) * go;
+      m.z += (dz / d) * go;
+    }
+    m.y = this.stand(m.x, m.z);
+    m.speed += (go / dt - m.speed) * Math.min(1, dt * 9);
+    if (m.speed < 0.02) m.speed = 0;
+    const runK = Math.max(0, Math.min(1, (m.speed - SQUAD.walk) / (SQUAD.run - SQUAD.walk)));
+    m.phase = (m.phase + (go / (STRIDE_WALK + (STRIDE_RUN - STRIDE_WALK) * runK)) * TAU) % TAU;
+    m.heading = turnBy(m.heading, d > 0.25 ? headingOf(dx, dz) : face, TURN * dt);
   }
 
   /** Move a soldier's place on the trail up toward `want`, and work out where that is (into `pt`). */

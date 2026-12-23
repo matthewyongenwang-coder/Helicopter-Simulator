@@ -46,6 +46,8 @@ export interface PerkEffects {
   fieldRepairRate: number;
   /** ...once it has gone this many seconds without taking damage. */
   fieldRepairDelay: number;
+  /** Seconds in flight to put one lost soldier of a squad aboard back on their feet (0 = never). */
+  medic: number;
 }
 
 export interface Perk {
@@ -72,6 +74,7 @@ export const NO_PERKS: Readonly<PerkEffects> = Object.freeze({
   fieldRepairTo: 0,
   fieldRepairRate: 0,
   fieldRepairDelay: 0,
+  medic: 0,
 });
 
 export const PERKS: Record<string, Perk[]> = {
@@ -101,7 +104,7 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Ripple control', text: 'Fires missiles 25% faster when you hold the trigger.', effects: { launchInterval: 0.75 } },
   ],
   rescue: [
-    { name: 'Medevac kit', text: 'Repairs itself up to 75% health after 6 s without taking a hit.', effects: { fieldRepairTo: 0.75, fieldRepairRate: 0.03, fieldRepairDelay: 6 } },
+    { name: 'Medevac kit', text: 'Repairs itself up to 75% health after 6 s without a hit. In flight, a squad aboard gets a lost soldier back every 10 s.', effects: { fieldRepairTo: 0.75, fieldRepairRate: 0.03, fieldRepairDelay: 6, medic: 10 } },
     { name: 'Rescue priority', text: 'Supply points turn you around twice as fast.', effects: { resupply: 2 } },
   ],
   // ---- Jets ------------------------------------------------------------------------
@@ -172,7 +175,7 @@ export function perkEffects(id: string | undefined): PerkEffects {
   out = { ...NO_PERKS };
   for (const p of perksOf(id)) {
     for (const [k, v] of Object.entries(p.effects) as [keyof PerkEffects, number][]) {
-      if (k === 'samFloor' || k.startsWith('fieldRepair')) out[k] = Math.max(out[k], v);
+      if (k === 'samFloor' || k === 'medic' || k.startsWith('fieldRepair')) out[k] = Math.max(out[k], v);
       else out[k] *= v;
     }
   }

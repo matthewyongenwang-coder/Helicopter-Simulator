@@ -53,6 +53,39 @@ export const FIRE = {
   maxBodies: 40,
 } as const;
 
+/** Where soldiers get in and out: metres behind the vehicle's centre, on both sides, or down a ramp at the back. */
+export interface TroopDoor {
+  z: number;
+  ramp?: boolean;
+}
+
+/** Carrying squads in helicopters and the Bradley. Distances in metres, times in seconds. */
+export const TRANSPORT = {
+  /** A squad this close to the vehicle can board. */
+  reach: 30,
+  /** The vehicle must be on the ground and slower than this (m/s), for this long; once they are on the move it may roll a little. */
+  maxSpeed: 1.2,
+  settle: 0.5,
+  rolling: 2.5,
+  /** Highest its wheels or skids may stand above the ground there: soldiers do not climb down from roofs. */
+  step: 1.6,
+  /** Pace to the doors, m/s, and the time each soldier takes to get through one. */
+  hurry: 4.6,
+  door: 0.42,
+  /** Both ways are open on this landing: the key does one straight away, and the other when held this long. */
+  hold: 0.45,
+  /** Nobody waits longer than this for a squad that has to find its way round something. */
+  patience: 25,
+  /** Outside, the squad forms up this far from the vehicle's side, or further if there is no room. */
+  form: [9, 15, 22],
+  /** A pilot this close and this low over a friendly squad is told how to pick it up. */
+  hail: 160,
+  hailAlt: 70,
+  /** Friendly squads there may be at once, aboard included; home is made up to strength again once the player is `away` or starts afresh. */
+  most: 6,
+  away: 1000,
+} as const;
+
 /** Compounds' garrisons: squads that come and go with the player's distance. */
 export const GARRISON = {
   /** Soldiers stand to when the player comes within `near`, and are put away beyond `far`. */

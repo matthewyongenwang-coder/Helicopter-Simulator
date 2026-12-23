@@ -1,6 +1,8 @@
 import type { VehicleKind } from '../data/vehicles';
 import { chasesPlayer, compoundHealth, type Combat, type CombatEvent, type CompoundState } from '../game/combat';
 import type { SupplyEvent, SupplyStatus } from '../game/resupply';
+import type { Refusal, TransportEvent, TransportStatus } from '../game/transport';
+import { SQUAD, TRANSPORT } from '../data/squads';
 import { el } from './menu';
 
 /** Screen position of a world point: pixels, and whether it is in front of the camera. */
@@ -25,6 +27,9 @@ export interface CombatHudFrame {
   keys: Record<string, string>;
   supply: SupplyStatus;
   supplyEvents: SupplyEvent[];
+  /** Squads aboard and what the crew could do here, and what happened to them this frame. */
+  troops: TransportStatus;
+  troopEvents: TransportEvent[];
   /** The kind of vehicle, for how to reach a supply point. */
   kind: VehicleKind;
 }
@@ -35,6 +40,20 @@ const SUPPLY_TEXT: Record<VehicleKind, { reach: string; hold: string; ready: str
   jet: { reach: 'Land and stop on the green arming pad', hold: 'Brake to a stop to resupply', ready: 'Fully supplied · ready for take-off', hint: 'land on a runway and stop on its arming pad' },
   ground: { reach: 'Drive onto the green apron to resupply', hold: 'Stop on the apron to resupply', ready: 'Fully supplied · ready to roll', hint: 'drive to a motor pool or fuel point to rearm' },
 };
+
+/** Why soldiers cannot get in or out, and what to do about it. */
+const REFUSED: Record<Refusal, (over: number) => string> = {
+  seats: () => 'No seats for soldiers in this vehicle',
+  full: () => 'No seats left',
+  land: () => 'Land first',
+  stop: () => 'Come to a stop first',
+  heavy: (over) => `Too heavy by ${over} kg · carry less fuel or cargo`,
+  none: () => `No squad within ${TRANSPORT.reach} m`,
+  ground: () => 'No open ground here for soldiers',
+  way: () => 'They cannot get to you here',
+};
+
+const people = (n: number) => `${n} soldier${n === 1 ? '' : 's'}`;
 
 const SVG = 'http://www.w3.org/2000/svg';
 const MARKERS = 8;
@@ -48,6 +67,14 @@ function svg(tag: string, attrs: Record<string, string | number>): SVGElement {
   const n = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
   return n;
+}
+
+/** A soldier's head and shoulders: solid once they have a seat. */
+function soldier(seated = false): SVGElement {
+  const s = svg('svg', { class: `soldier${seated ? ' in' : ''}`, viewBox: '0 0 10 14', width: 9, height: 13 });
+  // Helmet with its brim, then shoulders and body.
+  s.append(svg('path', { d: 'M1.9 4.6 C1.9 1.9 3.3 .8 5 .8 S8.1 1.9 8.1 4.6 Z' }), svg('path', { d: 'M1 13.2 V9.4 C1 7.4 2.5 6.4 5 6.4 S9 7.4 9 9.4 V13.2 Z' }));
+  return s;
 }
 
 const km = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
@@ -86,6 +113,14 @@ export class CombatHud {
   private supplyMeta = el('div', { class: 'meta' });
   private supplyBar = el('i', {});
   private lastSupply = '';
+  private squadMark = el('div', { class: 'marker squad', 'aria-hidden': 'true' }, soldier());
+  private squadLabel = el('span', { class: 'num' });
+  private troopCard = el('div', { class: 'troop-card hud-panel', 'aria-live': 'polite' });
+  private troopKey = el('kbd', {});
+  private troopName = el('span', { class: 'name' });
+  private troopMeta = el('div', { class: 'meta' });
+  private troopRow = el('div', { class: 'troop-row', 'aria-hidden': 'true' });
+  private lastTroops = '';
   private emptyHint = 0;
   private flash = el('div', { class: 'screen-flash', 'aria-hidden': 'true' });
   private vignette = el('div', { class: 'hit-vignette', 'aria-hidden': 'true' });
@@ -152,8 +187,12 @@ export class CombatHud {
     this.supplyMark.append(this.supplyLabel);
     this.supplyCard.append(this.supplyName, this.supplyMeta, el('div', { class: 'bar' }, this.supplyBar));
     this.card.style.display = this.supplyCard.style.display = 'none';
-    this.top.append(this.card, this.supplyCard);
-    root.append(this.flash, this.vignette, this.reticle, this.lockBox, this.supplyMark, this.top, this.panel, this.toast);
+    this.squadMark.append(this.squadLabel);
+    for (let i = 0; i < SQUAD.size; i++) this.troopRow.append(soldier());
+    this.troopCard.style.display = 'none';
+    this.troopCard.append(el('div', { class: 'head' }, this.troopKey, this.troopName, this.troopRow), this.troopMeta);
+    this.top.append(this.troopCard, this.card, this.supplyCard);
+    root.append(this.flash, this.vignette, this.reticle, this.lockBox, this.supplyMark, this.squadMark, this.top, this.panel, this.toast);
   }
 
   /** Show a short message in the middle of the screen. */
@@ -213,6 +252,14 @@ export class CombatHud {
       if (e.type === 'started') this.say(`Resupplying at ${e.site.name}`, 'info');
       else this.say('Fully resupplied', 'ok');
     }
+    for (const e of f.troopEvents) {
+      if (e.type === 'boarded') this.say(`Squad aboard · ${people(e.men)}`, 'ok');
+      else if (e.type === 'landed') this.say(`Squad on the ground · ${people(e.men)}`, 'ok');
+      else if (e.type === 'healed') this.say(`Medic · ${e.men} of ${SQUAD.size} back on their feet`, 'ok');
+      else if (e.type === 'lost') this.say(`${people(e.men)} lost aboard`, 'warn');
+      else if (e.type === 'broken') this.say(e.way === 'in' ? 'Left without the squad' : 'The last of them jumped out', e.way === 'in' ? 'warn' : 'info');
+      else if (e.type === 'refused') this.say(REFUSED[e.why](e.over), 'warn');
+    }
     this.hitTimer -= dt;
     this.hitMark.classList.toggle('on', this.hitTimer > 0);
     this.hurt *= Math.exp(-dt * 2.2);
@@ -248,6 +295,58 @@ export class CombatHud {
     this.updateCard(f, dt);
     this.updatePanel(f);
     this.updateSupply(f);
+    this.updateTroops(f);
+  }
+
+  /** The nearest squad to pick up, what the key would do here, and the soldiers going through the door. */
+  private updateTroops(f: CombatHudFrame): void {
+    const S = f.troops, N = S.near, room = S.aboard.length < S.seats;
+    const p = N && room && !S.moving && f.alive && N.dist > TRANSPORT.reach && N.dist < 3000 ? f.project(N.x, N.y + 3.2, N.z) : null;
+    const seen = !!p && p.front && p.x > 0 && p.x < window.innerWidth && p.y > 0 && p.y < window.innerHeight;
+    this.squadMark.style.display = seen ? '' : 'none';
+    if (seen) {
+      this.squadMark.style.transform = `translate(${p.x}px, ${p.y}px)`;
+      this.squadLabel.textContent = km(N!.dist);
+    }
+
+    let name = '', meta = '', key = '', full = 0, of = 0, low = false;
+    const M = S.moving, k = f.keys.troops;
+    if (!f.alive || !S.seats) name = '';
+    else if (M) {
+      name = M.way === 'in' ? 'Squad getting in' : 'Squad getting out';
+      meta = f.kind === 'ground' ? 'Stay still' : 'Stay on the ground';
+      full = M.way === 'in' ? M.done : M.of - M.done;
+      of = M.of;
+    } else if (S.press) {
+      key = k;
+      name = S.press === 'in' ? 'Pick up squad' : 'Drop off squad';
+      full = S.press === 'in' ? 0 : S.aboard[0];
+      of = S.press === 'in' ? N!.men : S.aboard[0];
+      meta = S.hold === 'out' ? `Hold ${k} to drop off the squad aboard` : S.hold === 'in' ? `Hold ${k} to pick up the squad outside`
+        : S.press === 'in' ? people(of) + (f.kind === 'ground' ? '' : ` · ${of * SQUAD.soldierMass} kg`) : `${people(of)} aboard`;
+    } else if (S.why && S.why !== 'full') {
+      name = S.aboard.length ? 'Squad aboard' : 'Squad waiting';
+      meta = REFUSED[S.why](S.over);
+      low = true;
+      full = S.aboard[0] ?? 0;
+      of = S.aboard[0] ?? N?.men ?? 0;
+    } else if (N && room && N.dist < TRANSPORT.hail && (f.kind === 'ground' || f.y - N.y < TRANSPORT.hailAlt)) {
+      name = 'Friendly squad';
+      meta = N.dist <= TRANSPORT.reach ? (f.kind === 'ground' ? 'Stop here to pick them up' : 'Land here to pick them up')
+        : `${f.kind === 'ground' ? 'Stop' : 'Land'} within ${TRANSPORT.reach} m to pick them up · ${Math.round(N.dist)} m`;
+      of = N.men;
+    }
+    this.shown(this.troopCard, !!name);
+    const now = `${name}|${meta}|${key}|${full}|${of}|${low}`;
+    // On its way out the card keeps what it last said.
+    if (!name || now === this.lastTroops) return;
+    this.lastTroops = now;
+    this.troopKey.textContent = key;
+    this.troopKey.style.display = key ? '' : 'none';
+    this.troopName.textContent = name;
+    this.troopMeta.textContent = meta;
+    this.troopMeta.classList.toggle('low', low);
+    [...this.troopRow.children].forEach((c, i) => c.setAttribute('class', `soldier${i < full ? ' in' : ''}${i >= of ? ' gone' : ''}`));
   }
 
   /** The nearest supply point: a green marker until you are there, then the crew's progress. */
@@ -521,7 +620,8 @@ export class CombatHud {
     const c = f.combat, L = c.loadout, k = f.keys;
     let falling = 0;
     if (L.bombs) for (const b of c.bullets) if (b.fall && !b.remote) falling++;
-    const key = `${c.batteryAmmo.join(',')}|${c.gunSel}|${c.battery.bears}|${c.chaffLeft}|${falling}|${c.bombType}|${c.bombsTotal}|${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
+    const T = f.troops;
+    const key = `${T.seats}|${T.aboard.join(',')}|${k.troops}|${c.batteryAmmo.join(',')}|${c.gunSel}|${c.battery.bears}|${c.chaffLeft}|${falling}|${c.bombType}|${c.bombsTotal}|${c.gunAmmo}|${c.missilesLeft}|${c.flaresLeft}|${c.destroyedCount}|${c.lock.locked}|${k.fireGun}|${k.fireMissile}|${k.flares}|${c.shellsLeft.join(',')}|${c.shell}|${c.reloading > 0}|${c.bombsLeft}|${L.gun?.name}|${c.rocketsLeft}|${c.heavyLeft}|${c.artyQueue?.kind}|${!!c.artyTarget}`;
     if (key === this.lastPanel) return;
     this.lastPanel = key;
     const rows: HTMLElement[] = [];
@@ -570,6 +670,12 @@ export class CombatHud {
     }
     if (L.flares > 0) rows.push(row(L.autoDispense ? 'Flares · auto' : 'Flares', String(c.flaresLeft), k.flares, c.flaresLeft < L.salvo * 2));
     if (L.chaff) rows.push(row('Chaff', String(c.chaffLeft), k.flares, c.chaffLeft < (L.chaffSalvo ?? 0) * 2));
+    if (T.seats) {
+      // One figure a soldier; a big cabin counts whole squads instead.
+      const men = T.aboard.reduce((a, b) => a + b, 0), figures = el('b', { class: 'troop-row' });
+      if (T.seats === 1) for (let i = 0; i < SQUAD.size; i++) figures.append(soldier(i < men));
+      rows.push(row(T.seats > 1 ? men ? `Squads aboard · ${people(men)}` : 'Squads aboard' : 'Squad aboard', T.seats > 1 ? `${T.aboard.length}/${T.seats}` : figures, k.troops, false));
+    }
     if (!L.gun && !L.missile && !L.cannon && !L.artillery && !L.battery && !L.bombs?.length) rows.push(el('div', { class: 'note' }, 'Unarmed · flares only'));
     if (c.destroyedCount > 0) rows.push(el('div', { class: 'note' }, `Compounds destroyed · ${c.destroyedCount}`));
     this.panel.replaceChildren(...rows);

@@ -44,6 +44,8 @@ export interface Body {
   destroyed: boolean;
   destroyedReason: string;
   fuel: number;
+  /** Soldiers aboard, kg. Helicopters feel it; it is nothing to a vehicle on the ground. */
+  cargo: number;
   /** Full tanks, kg. */
   readonly fuelCapacity: number;
   /** Centre of gravity above the surface when resting, m. */

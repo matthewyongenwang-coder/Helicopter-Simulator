@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
 import { canTransform, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
-import { NAV } from '../data/squads';
+import { NAV, TRANSPORT } from '../data/squads';
 import { bombCount, MATCH_RULES } from '../data/weapons';
 import { packIds, Trees } from './trees';
 import type { VehicleFeed } from '../render/cockpit';
@@ -39,6 +39,7 @@ import { Match, type Team } from './match';
 import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './combat';
 import { KeyboardInput } from './input';
 import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
+import { Transport, type TransportEvent } from './transport';
 import { WeatherSystem } from './weather';
 import { WorldEnvironment } from './worldEnv';
 import { CraterField } from '../world/craters';
@@ -159,6 +160,9 @@ export class Game {
   readonly supplyView: SupplyView;
   readonly airfieldView: AirfieldView;
   supplyEvents: SupplyEvent[] = [];
+  /** Squads riding along, and what happened to them this frame. */
+  readonly transport: Transport;
+  transportEvents: TransportEvent[] = [];
   /** Mouse trigger (left button held), and one-shot missile and flare requests. */
   gunHeld = false;
   /** Right mouse button held: ripple the missiles. */
@@ -316,6 +320,7 @@ export class Game {
     this.squadFight = new SquadFight(this.squads, this.combat);
     this.combat.troops = this.squadFight;
     this.garrisons = new Garrisons(this.squads, this.combat);
+    this.transport = new Transport(this.squads);
     this.supply = new Resupply(this.world);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.airfieldView = new AirfieldView(this.engine, this.world);
@@ -494,6 +499,8 @@ export class Game {
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
+    this.transport.serve(data, !this.match);
+    this.homeCheck = 0;
     // The crew serve this kind of vehicle only (and, in a match, this team).
     this.supply.serve(kindOf(data), this.match ? this.team : null);
     this.gunHeld = this.missileHeld = this.missileQueued = this.flaresQueued = this.bombQueued = this.switchQueued = false;
@@ -521,6 +528,11 @@ export class Game {
   /** The helipad a helicopter flight starts from doubles as a supply point. */
   setSupplyHome(at: SpawnPoint): void {
     this.supply.setHome(at.x, at.y ?? Math.max(0, this.env.ground(at.x, at.z)), at.z, at.heading);
+    this.setSquadHome(at);
+  }
+
+  /** The friendly squads stand here: round the home helipad, or by the motor pool a troop carrier starts from. */
+  private setSquadHome(at: { x: number; z: number; heading: number }): void {
     const s = this.squadHome;
     if (!s || Math.hypot(s.x - at.x, s.z - at.z) > 150) {
       this.squads.clear();
@@ -529,13 +541,30 @@ export class Game {
     }
   }
 
-  /** Singleplayer: the home pad with the friendly squads round it, and whether they are out yet. */
+  /** Singleplayer: the home pad (or motor pool) with the friendly squads round it, and whether they are out yet. */
   private squadHome: { x: number; z: number; heading: number; placed: boolean } | null = null;
 
+  private homeCheck = 0;
+
+  /** Squads missing at home: two belong there, as long as there are not too many out in the field. */
+  private homeWant(h: { x: number; z: number }): number {
+    const ours = this.squads.squads.filter((q) => q.team === 0);
+    const here = ours.filter((q) => Math.hypot(q.x - h.x, q.z - h.z) < 150).length;
+    return Math.min(2 - here, TRANSPORT.most - ours.length - this.transport.aboard.length);
+  }
+
+  /** Once in a while, with the player well away or only just started: is home short of a squad? */
+  private homeShort(h: { x: number; z: number }, dt: number): boolean {
+    if ((this.homeCheck -= dt) > 0) return false;
+    this.homeCheck = 5;
+    const away = Math.hypot(this.renderPos.x - h.x, this.renderPos.z - h.z) > TRANSPORT.away;
+    return (away || this.flightTime < 1) && this.homeWant(h) > 0;
+  }
+
   /** Once the ground round the home pad is known: one squad waits by the pad, another walks round it. */
-  private placeHomeSquads(): void {
+  private placeHomeSquads(dt: number): void {
     const h = this.squadHome, nav = this.squads.nav;
-    if (!h || h.placed) return;
+    if (!h || h.placed && !this.homeShort(h, dt)) return;
     // The nearest open ground in a direction, at least `from` metres out: null if there is none, undefined while it is not known.
     const spot = (a: number, from: number): { x: number; z: number } | null | undefined => {
       for (let r = from; r < from + 50; r += 4) {
@@ -556,8 +585,13 @@ export class Game {
       if (q) round.push(q);
     }
     h.placed = true;
-    if (near.length) this.squads.add(0, near[0].x, near[0].z, h.heading);
-    if (round.length > 2) this.squads.patrol(this.squads.add(0, round[2].x, round[2].z, h.heading).id, round.filter((_, k) => k % 2 === 0), 6);
+    // Those still here keep their places; only who is missing is replaced.
+    let want = this.homeWant(h);
+    if (near.length && want > 0 && !this.squads.squads.some((q) => q.team === 0 && Math.hypot(q.x - near[0].x, q.z - near[0].z) < 14)) {
+      this.squads.add(0, near[0].x, near[0].z, h.heading);
+      want--;
+    }
+    if (round.length > 2 && want > 0) this.squads.patrol(this.squads.add(0, round[2].x, round[2].z, h.heading).id, round.filter((_, k) => k % 2 === 0), 6);
   }
 
   /** Back to where the vehicle last started (or, for a helicopter, the last helipad it stood on). */
@@ -610,7 +644,11 @@ export class Game {
     else if (kind === 'jet') {
       if (at.kind === 'runway') this.spawn(data, at);
       else this.spawn(data, at, 700, 230);
-    } else if (kind === 'ground') this.spawn(data, at.kind === 'garage' ? at : this.groundSpawn(at));
+    } else if (kind === 'ground') {
+      const from = at.kind === 'garage' ? at : this.groundSpawn(at);
+      this.spawn(data, from);
+      if (data.squads) this.setSquadHome(from);
+    }
     else {
       this.spawn(data, at);
       this.setSupplyHome(at);
@@ -772,8 +810,10 @@ export class Game {
     // Online, the clock is the room's: pausing does not stop it.
     this.updateWeather(live || this.mode === 'menu' || this.onNet ? dt : 0, w.y);
     this.updateEffects(live ? dt : 0, dt);
-    if (this.ready) this.placeHomeSquads();
+    if (this.ready) this.placeHomeSquads(live ? dt : 0);
     if (this.ready && !this.match && !this.online) this.garrisons.update(live ? dt : 0, this.renderPos.x, this.renderPos.z);
+    if (live) this.transport.update(dt, h, this.sim.actions.isHeld('troops'), this.combat.perk);
+    this.transportEvents = this.transport.takeEvents();
     this.squads.update(live ? dt : 0);
     this.squadView.update(live ? dt : 0, w);
     this.terrain.update(w.x, w.y, w.z);
@@ -1676,6 +1716,7 @@ export class Game {
     else if (a === 'flares') this.releaseFlares();
     else if (a === 'dropBomb') this.bombQueued = true;
     else if (a === 'switchAmmo') this.switchQueued = true;
+    else if (a === 'troops' && !this.match && this.mode === 'fly' && !this.paused) this.transport.press();
     else if (a === 'zoom' && this.rig.gunship && this.mode === 'fly') {
       // From outside or the flight deck, zoom goes to the sensor; there it steps the field of view.
       if (this.rig.sensor) this.rig.zoomSensor(1);

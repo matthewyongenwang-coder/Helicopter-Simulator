@@ -1830,6 +1830,77 @@ kbd {
   transition: width 240ms linear;
 }
 
+/* Soldiers: a row of figures, hollow on the ground and solid once they are aboard. */
+.soldier {
+  flex: none;
+  overflow: visible;
+}
+.soldier path {
+  fill: rgba(14, 12, 8, 0.45);
+  stroke: rgba(246, 243, 234, 0.62);
+  stroke-width: 1;
+  transition: fill 180ms ease-out, stroke 180ms ease-out;
+}
+.soldier.in path {
+  fill: var(--friend);
+  stroke: var(--friend);
+}
+.soldier.gone {
+  opacity: 0.25;
+}
+.troop-row {
+  display: flex;
+  gap: 3px;
+}
+.troop-card {
+  min-width: 250px;
+  padding: 7px 12px 8px;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 160ms ease-out, transform 320ms var(--spring);
+}
+.troop-card.on {
+  opacity: 1;
+  transform: none;
+}
+.troop-card .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.troop-card .troop-row {
+  margin-left: auto;
+  padding-left: 14px;
+}
+.troop-card kbd {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: transparent;
+}
+.troop-card .name {
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--friend);
+}
+.troop-card .meta {
+  margin-top: 2px;
+  font-size: 0.6875rem;
+  color: var(--dim);
+}
+.troop-card .meta.low {
+  color: var(--warn);
+}
+.marker.squad {
+  color: #c3ecff;
+}
+.marker.squad .soldier path {
+  fill: var(--friend);
+  stroke: rgba(0, 0, 0, 0.55);
+}
+
 .hud-weapons {
   left: 22px;
   bottom: 172px;
@@ -1917,6 +1988,10 @@ kbd {
   border: 1px solid var(--stroke);
   opacity: 0;
   transition: opacity 220ms ease-out, transform 320ms var(--spring);
+}
+/* Two cards at the top: the message goes under them. */
+.hud-topstack:has(.troop-card.on):has(.supply-card.on, .target-card.on) ~ .toast {
+  top: max(22%, 196px);
 }
 .toast.on {
   opacity: 1;

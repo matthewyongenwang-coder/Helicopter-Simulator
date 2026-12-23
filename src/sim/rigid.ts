@@ -50,6 +50,7 @@ export abstract class RigidBody implements Body {
   destroyed = false;
   destroyedReason = '';
   fuel: number;
+  cargo = 0;
   abstract readonly fuelCapacity: number;
   abstract readonly restHeight: number;
   time = 0;
@@ -104,6 +105,7 @@ export abstract class RigidBody implements Body {
     this.destroyed = false;
     this.destroyedReason = '';
     this.fuel = this.fuelCapacity * (o.fuelFraction ?? 1);
+    this.cargo = 0;
     this.pos.set(o.x, o.y + this.restHeight + 0.03, o.z);
     this.refreshAttitude();
   }
