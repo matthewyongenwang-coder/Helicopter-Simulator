@@ -58,4 +58,10 @@ describe('hit grouping', () => {
     const jet = { x: 0, z: 0, heading: 0, vehicle: 'f16' };
     expect(hitGroup({ id: 4, missile: false, pen: 12, fx: 4, fz: -6 }, jet).key).toBe(hitGroup({ id: 4, missile: false, pen: 12, fx: 6, fz: -4 }, jet).key);
   });
+
+  it('goes by what the Osprey is just now: armour only on its wheels', () => {
+    const at = (kind: 'heli' | 'ground') => ({ x: 0, z: 0, heading: 0, vehicle: 'osprey', kind });
+    expect(hitGroup(hit(0, -300), at('heli')).key.endsWith('|-')).toBe(true);
+    expect(hitGroup(hit(0, -300), at('ground')).key.endsWith('|b0')).toBe(true);
+  });
 });

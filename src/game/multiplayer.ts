@@ -3,7 +3,7 @@ import type { Incoming, NetClient } from '../net/netClient';
 import { cleanName, DAMAGE_ID, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, packDamage, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
 import { PVP } from '../data/weapons';
-import { isGround, kindOf, VEHICLES } from '../data/vehicles';
+import { isGround, kindOf, specFor, VEHICLES, type VehicleKind } from '../data/vehicles';
 import { GroundVehicle } from '../sim/ground';
 import { Jet } from '../sim/jet';
 import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
@@ -76,6 +76,8 @@ export interface Peer {
   /** When the pose they are drawn from arrived (seconds, performance clock). */
   poseAt: number;
   vehicle: string;
+  /** What it is just now: the Osprey changes. */
+  kind: VehicleKind;
 }
 
 /** A player's game is running: heard from in the last HOST_AWAY seconds (a hidden tab sends nothing). */
@@ -88,10 +90,10 @@ export function running(heardAt: number, now: number): boolean {
  * the same target, penetration and missile, and (on a ground vehicle) the same armour face,
  * worked out as the target does, from where the shot came and the way the vehicle faces.
  */
-export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?: number; fz?: number }, target?: { x: number; z: number; heading: number; vehicle: string }): { key: string; fx?: number; fz?: number } {
+export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?: number; fz?: number }, target?: { x: number; z: number; heading: number; vehicle: string; kind?: VehicleKind }): { key: string; fx?: number; fz?: number } {
   const pen = Math.round(hit.pen ?? 12);
   const head = `${hit.id}|${hit.missile ? 1 : 0}|${pen}`;
-  const ground = !!target && Object.hasOwn(VEHICLES, target.vehicle) && isGround(VEHICLES[target.vehicle]);
+  const ground = !!target && Object.hasOwn(VEHICLES, target.vehicle) && (target.kind ?? kindOf(VEHICLES[target.vehicle])) === 'ground';
   if (!ground || hit.fx === undefined) return { key: `${head}|-`, fx: hit.fx, fz: hit.fz };
   // The target judges each message by its own pose and the one origin the message carries.
   // Hits share a message only when they came from the same bearing (to BEARING_BIN), and the
@@ -151,7 +153,7 @@ export class Multiplayer {
   private awayTo = 0;
   private wasDown = false;
   private readonly tmp = new Array<number>(10).fill(0);
-  private readonly pose: RemotePose = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
+  private readonly pose: RemotePose = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false, form: 'heli', onWheels: false, onGround: false, firing: false };
   /** Seconds since welcome, until a team is picked. */
   private teamClock = -1;
   /** A team has been picked for this player (automatically, or from the menu). */
@@ -707,7 +709,7 @@ export class Multiplayer {
     const myR = sizeOf(g.aircraft) * 0.84;
     const ground = h.tel.onGround;
     for (const p of this.peers.values()) {
-      const peerGround = Object.hasOwn(VEHICLES, p.vehicle) && isGround(VEHICLES[p.vehicle]);
+      const peerGround = p.kind === 'ground';
       // Ground vehicles meet as hulls (solidPeers): only a rotor or a fast knock wrecks here.
       if (!p.shown || (ground && p.onGround) || (h.kind === 'ground' && peerGround)) continue;
       const dx = h.pos.x - p.x, dy = h.pos.y - p.y, dz = h.pos.z - p.z;
@@ -762,7 +764,7 @@ export class Multiplayer {
       id: p.id, name, buf: new PoseBuffer(), view: null, x: 0, y: 0, z: 0, heading: 0, shown: false, destroyed: false,
       onGround: false, rotorN: 0, discR: 5, hx: 1, hy: 1, hz: 2, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
-      team: 0, known: false, poseAt: -Infinity, vehicle: 'medium',
+      team: 0, known: false, poseAt: -Infinity, vehicle: 'medium', kind: 'heli',
     };
     this.peers.set(p.id, peer);
     // Someone new: the player running the match tells them what has become of the buildings.
@@ -894,6 +896,12 @@ export class Multiplayer {
       if (h.gearPos > 0.5) f |= Flag.GearDown;
       if (h.afterburner) f |= Flag.Afterburner;
     } else if (h instanceof GroundVehicle) r = packTurret(h.turretYaw, h.gunPitch);
+    const shape = g.sim.shape;
+    if (shape) {
+      if (shape.form === 'jet') f |= Flag.ToJet;
+      else if (shape.form === 'ground') f |= Flag.ToGround;
+      if (shape.bodyForm === 'ground') f |= Flag.OnWheels;
+    }
     // Parked in the menu or paused: no velocity, so others do not see it drift.
     const still = g.mode !== 'fly' || g.paused;
     this.client.send(encodePose(g.aircraft.id, p.x, p.y, p.z, q.x, q.y, q.z, q.w, still ? 0 : h.vel.x, still ? 0 : h.vel.y, still ? 0 : h.vel.z, r, f));
@@ -931,13 +939,17 @@ export class Multiplayer {
       peer.health = peer.destroyed ? 0 : sample.f & Flag.Burning ? 0.2 : sample.f & Flag.Smoking ? 0.45 : 1;
       peer.vx = s[7]; peer.vy = s[8]; peer.vz = s[9];
       peer.onGround = (sample.f & Flag.OnGround) !== 0;
-      const spec = Object.hasOwn(VEHICLES, sample.a) ? VEHICLES[sample.a] : AIRCRAFT.medium;
+      const onWheels = (sample.f & Flag.OnWheels) !== 0;
+      const form: VehicleKind = sample.f & Flag.ToGround ? 'ground' : sample.f & Flag.ToJet ? 'jet' : 'heli';
+      // On its wheels it is a ground vehicle whatever it is about to become; not yet on them, it still flies.
+      const spec = specFor(sample.a, onWheels ? 'ground' : form === 'jet' ? 'jet' : 'heli') ?? AIRCRAFT.medium;
       const kind = kindOf(spec);
       peer.rotorN = kind === 'ground' ? 0.5 : Math.max(0, Math.min(1.2, sample.r));
       peer.discR = sizeOf(spec) * 0.84;
       peer.hx = spec.body.width / 2; peer.hy = spec.body.height / 2; peer.hz = spec.body.length / 2;
       peer.team = sample.f & Flag.TeamEast ? 1 : 0;
       peer.vehicle = spec.id;
+      peer.kind = kind;
       const tg = peer.target;
       tg.x = s[0]; tg.y = s[1]; tg.z = s[2]; tg.vx = s[7]; tg.vy = s[8]; tg.vz = s[9];
       tg.radius = kind === 'ground' ? Math.max(2, spec.body.length * 0.42) : Math.max(2.4, spec.body.length * 0.28);
@@ -970,6 +982,10 @@ export class Multiplayer {
       pose.qx = qx; pose.qy = qy; pose.qz = qz; pose.qw = qw;
       pose.rotorN = peer.rotorN;
       if (kind === 'ground') [pose.turretYaw, pose.gunPitch] = unpackTurret(sample.r);
+      pose.form = form;
+      pose.onWheels = onWheels;
+      pose.onGround = peer.onGround;
+      pose.firing = (sample.f & Flag.Gun) !== 0;
       pose.gearDown = (sample.f & Flag.GearDown) !== 0;
       pose.afterburner = (sample.f & Flag.Afterburner) !== 0;
       pose.powered = (sample.f & Flag.Powered) !== 0;

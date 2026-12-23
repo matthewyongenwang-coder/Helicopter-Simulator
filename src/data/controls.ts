@@ -13,7 +13,10 @@ export type FlightAction =
   | 'wheelBrake'
   | 'gearToggle'
   | 'airbrake'
-  | 'flyByWireToggle';
+  | 'flyByWireToggle'
+  | 'formHeli'
+  | 'formJet'
+  | 'formGround';
 
 export type GameAction =
   | 'cameraNext'
@@ -49,6 +52,9 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   gearToggle: ['KeyU'],
   airbrake: ['KeyZ'],
   flyByWireToggle: ['KeyV'],
+  formHeli: ['Digit1'],
+  formJet: ['Digit2'],
+  formGround: ['Digit3'],
   cameraNext: ['KeyC'],
   freeLook: ['KeyV'],
   toggleControls: ['KeyH', 'F1'],
@@ -80,6 +86,9 @@ export const ACTION_LABELS: Record<Action, string> = {
   gearToggle: 'Landing gear (jets)',
   airbrake: 'Airbrake (jets, hold)',
   flyByWireToggle: 'Fly-by-wire on / off (F-22 only)',
+  formHeli: 'Change to helicopter (Osprey)',
+  formJet: 'Change to jet (Osprey)',
+  formGround: 'Change to ground vehicle (Osprey)',
   cameraNext: 'Next camera · gunner sight',
   freeLook: 'Centre view',
   toggleControls: 'Controls overlay',
@@ -101,6 +110,9 @@ export const TOGGLE_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'engineToggle',
   'autohoverToggle',
   'flyByWireToggle',
+  'formHeli',
+  'formJet',
+  'formGround',
   'wheelBrake',
   'cameraNext',
   'freeLook',

@@ -42,6 +42,14 @@ export class Jet extends RigidBody {
   fbwOn = true;
   /** Nose-authority gain of fly-by-wire off over fly-by-wire on (1 when on). */
   fbwGain = 1;
+  /**
+   * A tiltrotor between shapes (sim/transformer.ts): how much of its weight the nozzles may hold (0–1),
+   * so it neither falls nor stalls before the wings carry it, and how hard they brake it (0–1).
+   */
+  vtol = 0;
+  vtolBrake = 0;
+  /** What the nozzles are holding now, as a share of the weight (for drawing them). */
+  vtolLift = 0;
   /** How far behind the CG the main wheels are, m (the weight pitches the nose down about them). */
   private readonly mainArm: number;
   /** Total drag coefficient this frame (for telemetry and tests). */
@@ -117,6 +125,7 @@ export class Jet extends RigidBody {
     this.fbwGain = 1;
     this.autoland.disengage();
     this.orbit.disengage();
+    this.vtol = this.vtolBrake = this.vtolLift = 0;
     this.autohover.engaged = this.autohover.active = false;
     if (o.airborne) {
       this.pos.set(o.x, o.y, o.z);
@@ -135,6 +144,26 @@ export class Jet extends RigidBody {
       this.brake = true;
     }
     this.gearCompression.fill(this.data.gear.stroke * 0.5);
+    this.refreshAttitude();
+  }
+
+  /** Carry on from another shape of the same vehicle (sim/transformer.ts), whose place and motion it already has: full throttle, wheels coming up. */
+  takeOver(running: boolean): void {
+    this.airbrakeOut = 0;
+    this.stickRoll = this.stickPitch = this.stickYaw = 0;
+    this.fbwOn = true;
+    this.fbwGain = 1;
+    this.autoland.disengage();
+    this.orbit.disengage();
+    this.autohover.engaged = this.autohover.active = false;
+    this.engine = running ? 'running' : 'off';
+    this.throttle = 1;
+    this.spool = running ? 0.85 : 0;
+    this.gearDown = false;
+    this.gearPos = 1;
+    this.brake = false;
+    this.vtol = 1;
+    this.vtolBrake = 0;
     this.refreshAttitude();
   }
 
@@ -248,6 +277,16 @@ export class Jet extends RigidBody {
       } else T = (this.afterburner ? d.engine.abKN : d.engine.dryKN * this.spool) * 1000 * lapse;
     }
     this.F.addScaled(this.fwd, T);
+    this.vtolLift = 0;
+    if (this.vtol > 0 && running) {
+      // Nozzles turned down: whatever the wings do not yet lift, along the way the nose points and no further down.
+      const along = Math.min(0, this.fwd.y * Math.max(0, this.vel.dot(this.fwd)));
+      const need = clamp(-this.F.y + m * 1.6 * (along - this.vel.y), 0, m * G * 1.8) * this.vtol;
+      this.F.y += need;
+      this.vtolLift = need / (m * G);
+      this.F.addScaled(this.right, -this.vel.dot(this.right) * m * 0.7 * this.vtol);
+    }
+    if (this.vtolBrake > 0 && V > 1) this.F.addScaled(va, (-m * Math.min(24, V * 0.35) * this.vtolBrake) / V);
 
     // Flight control system: rate commands, held inside the g and alpha limits.
     const auth = this.destroyed ? 0.01 : h.vectoring ? clamp(0.55 + V / (h.controlSpeed * 2), 0.55, 1) : clamp((V - 15) / h.controlSpeed, 0.04, 1);
@@ -280,7 +319,10 @@ export class Jet extends RigidBody {
       if (qc > 0) qc *= clamp((lim - a) / (6 * DEG), 0, 1);
       if (qc < 0) qc *= clamp((lim + a + 10 * DEG) / (6 * DEG), 0, 1);
     }
-    const pc = ap ? ap.wz : -this.stickRoll * h.rollRate * DEG * clamp(V / (h.controlSpeed * 1.6), 0.08, 1);
+    // On its nozzles with the stick let go, it levels itself.
+    const level = !ap && this.vtol > 0.05 && input.pitch === 0 && input.roll === 0 && !this.destroyed;
+    if (level) qc = clamp(1.8 * (0.05 - this.att.pitch), -0.7, 0.7);
+    const pc = ap ? ap.wz : level ? clamp(2.2 * this.att.roll, -1.6, 1.6) : -this.stickRoll * h.rollRate * DEG * clamp(V / (h.controlSpeed * 1.6), 0.08, 1);
     const yc = ap ? ap.wy : -this.stickYaw * h.yawRate * DEG;
     const om = this.omega;
     // Roll is held softer than pitch, so the wings come round smoothly rather than snapping.

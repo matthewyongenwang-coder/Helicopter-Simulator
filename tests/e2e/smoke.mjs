@@ -51,7 +51,7 @@ try {
     await page.click('#title .title-item.sp');
     await page.waitForSelector('#menu.open');
     const cards = await page.$$eval('#menu [aria-label="Vehicles"] .card', (r) => r.map((n) => n.textContent));
-    check(cards.length === 18, 'hangar lists all eighteen vehicles', cards.join(' | '));
+    check(cards.length === 19, 'hangar lists all nineteen vehicles', cards.join(' | '));
     const pads = await page.$$eval('#menu [aria-label="Start location"] .row', (r) => r.map((n) => n.textContent));
     check(pads.length >= 3 && pads.some((p) => p.includes('Free flight')), 'deploy page offers helipads and free flight', `${pads.length} choices`);
     const seedShown = await page.$eval('#menu input[aria-label="World seed"]',(i) => i.value);
@@ -76,6 +76,17 @@ try {
       await page.screenshot({ path: join(out, `model_${id}.png`) });
       await page.evaluate(() => (document.getElementById('menu').style.visibility = ''));
     }
+    // The admin Osprey stays locked until its password is typed.
+    await (await card(count - 1)).click();
+    const field = '#admin-password';
+    await page.fill(field, 'wrong');
+    await page.press(field, 'Enter');
+    const locked = await page.evaluate(() => window.__game.aircraft.id !== 'osprey' && !window.__settings.admin);
+    await page.fill(field, 'Claudeontop');
+    await page.press(field, 'Enter');
+    await page.waitForFunction(() => window.__settings.aircraft === 'osprey', null, { timeout: 10000 }).catch(() => {});
+    const open = await page.evaluate(() => window.__settings.admin && window.__settings.aircraft === 'osprey');
+    check(locked && open, 'the Osprey opens to its password only', JSON.stringify({ locked, open }));
     await (await card(2)).click();
     await page.click('#menu .go .fly');
     await page.waitForFunction(() => window.__game.mode === 'fly' && window.__game.ready, null, { timeout: 60000 });

@@ -64,6 +64,21 @@ The controller may use more cyclic authority than the keyboard does, which is ho
 reaches a stable hover in 1–2 s. It is unavailable unless the engine is running with
 RPM in the green. Switching it off changes nothing: lever and trim stay where they are.
 
+### The Osprey (`sim/transformer.ts`)
+
+One vehicle with three bodies: `Helicopter`, `Jet` and `GroundVehicle`, one of them active.
+`Transformer` holds them, takes the request for a shape, and hands position, velocity, fuel and
+health from one body to the next at the moment the parts could carry it (rotors up to speed,
+wheels out and on the ground). While a jet is slow its nozzles hold it up (`Jet.vtol`).
+`OspreyJoints` works out every joint (tilt, spread, sweep, wheels, guns) as springs heading
+for the asked shape, so a change can be turned round at any point. The renderer poses the
+model from the same joints (`render/ospreyModel.ts`), and other players' games run their own
+from the shape in the pose flags.
+
+`Simulation.body` is the active body and `Simulation.shape` the transformer (null for every other
+vehicle). `specFor(id, kind)` gives the spec for the shape in use: `VEHICLES.osprey` is the
+helicopter one.
+
 ### Testing
 
 `Simulation` wraps the helicopter with the key-binding map and a fixed-step clock.
@@ -184,7 +199,8 @@ One seed drives everything. All generation is a deterministic function of positi
   the last ends); others fly them on between reports and ease onto each one. A missile tracked
   at you counts as incoming, with the same marker and warning as a SAM.
 - Pose flags carry damage (smoking, burning, wrecked), so others draw your smoke and fire and
-  see you blow up.
+  see you blow up. Three more say which shape an Osprey is heading for and whether it is on its
+  wheels. The relay passes them on unread, so it needs no update for them.
 - The clock and weather are the room's: the pilot there longest (lowest id) sends a `wx`
   snapshot every 2.5 s and at once to a newcomer; the others follow it and never draw their
   own next preset. A change made from the menu is sent marked `set` and everyone takes it.

@@ -209,18 +209,7 @@ export class Helicopter implements Body {
     }
     if (o.airborne) {
       this.pos.set(o.x, o.y, o.z);
-      this.engine = 'running';
-      this.rotorN = 1;
-      this.qEng = ac.torqueRated * ac.computed.hoverPowerFraction;
-      // Hover collective for the actual mass.
-      const w = this.mass() * G;
-      const rho = this.env.density(o.y);
-      const vh = Math.sqrt(w / (2 * rho * ac.area));
-      this.vi = vh;
-      const ct = w / (rho * ac.area * (ac.omega0 * ac.R) ** 2);
-      const th = 3 * ((2 * ct) / (ac.sigma * TUNING.rotor.liftSlope) + vh / (ac.omega0 * ac.R) / 2);
-      this.theta = th;
-      this.collective = clamp((th - ac.thetaMin) / (ac.thetaMax - ac.thetaMin), 0, 1);
+      this.trimHover();
       if (o.speed) this.q.rotate(this.t1.set(0, 0, -o.speed), this.vel);
     } else {
       this.pos.set(o.x, o.y + ac.restHeight + 0.02, o.z);
@@ -231,6 +220,46 @@ export class Helicopter implements Body {
       this.collective = 0;
       this.theta = ac.thetaMin;
     }
+    this.refreshAttitude();
+  }
+
+  /** Rotor at flying speed, with the lever where it holds this weight in a hover. */
+  private trimHover(): void {
+    const ac = this.ac;
+    this.engine = 'running';
+    this.rotorN = 1;
+    this.qEng = ac.torqueRated * ac.computed.hoverPowerFraction;
+    const w = this.mass() * G;
+    const rho = this.env.density(this.pos.y);
+    const vh = Math.sqrt(w / (2 * rho * ac.area));
+    this.vi = vh;
+    const ct = w / (rho * ac.area * (ac.omega0 * ac.R) ** 2);
+    const th = 3 * ((2 * ct) / (ac.sigma * TUNING.rotor.liftSlope) + vh / (ac.omega0 * ac.R) / 2);
+    this.theta = th;
+    this.collective = clamp((th - ac.thetaMin) / (ac.thetaMax - ac.thetaMin), 0, 1);
+  }
+
+  /**
+   * Carry on from another shape of the same vehicle (sim/transformer.ts), whose place and motion it
+   * already has: rotors turning, trimmed for a hover in the air or flat on the ground. `hold`: let
+   * autohover bring it to a stop.
+   */
+  takeOver(running: boolean, hold: boolean): void {
+    for (const p of this.points) {
+      p.touching = p.wallTouching = false;
+      p.compression = 0;
+    }
+    this.pedalTrim = 0;
+    this.autohover.engaged = hold && !this.tel.onGround;
+    this.autohover.reset();
+    this.trimHover();
+    this.brake = true;
+    if (this.tel.onGround) {
+      this.collective = 0;
+      this.theta = this.ac.thetaMin;
+      this.vi = 0;
+    }
+    if (!running) this.engine = 'off';
     this.refreshAttitude();
   }
 
@@ -470,7 +499,7 @@ export class Helicopter implements Body {
     let gearForce = 0;
     let radarAlt = aglCg - ac.restHeight;
     let anyGear = false;
-    const nearStructure = env.collide ? env.collide(this.pos.x, this.pos.y, this.pos.z, ac.R + 4, this.sc) : false;
+    const nearStructure = env.collide ? env.collide(this.pos.x, this.pos.y, this.pos.z, ac.reach + 4, this.sc) : false;
     const speed = this.vel.len();
     if (aglCg < ac.R + 12 + speed * 0.5 || nearStructure) {
       this.q.rotate(w, this.ww);

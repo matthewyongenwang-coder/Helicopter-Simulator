@@ -1,5 +1,5 @@
 import { FlightAudio } from './audio/audio';
-import { kindOf, VEHICLES } from './data/vehicles';
+import { isAdminVehicle, kindOf, VEHICLES } from './data/vehicles';
 import type { Action } from './data/controls';
 import type { QualityName } from './data/graphics';
 import { DAY_CYCLE, WEATHER } from './data/weather';
@@ -46,7 +46,7 @@ const q = params.get('quality');
 if (q === 'low' || q === 'medium' || q === 'high') settings.quality = q;
 // Own keys only: `?aircraft=constructor` must not pick up an inherited property.
 const acParam = params.get('aircraft');
-if (acParam && Object.hasOwn(VEHICLES, acParam)) settings.aircraft = acParam;
+if (acParam && Object.hasOwn(VEHICLES, acParam) && (settings.admin || !isAdminVehicle(acParam))) settings.aircraft = acParam;
 const wxParam = params.get('weather');
 if (wxParam && (wxParam === 'auto' || Object.hasOwn(WEATHER, wxParam))) settings.weather = wxParam;
 const hourParam = Number(params.get('hour') ?? NaN);
@@ -98,6 +98,13 @@ game.onSpawn = () => {
   audio.setAircraft(game.aircraft, game.visual);
   lastImpacts = game.sim.body.tel.impactCount;
   wasDestroyed = false;
+};
+
+game.onReshape = () => audio.setAircraft(game.aircraft, game.visual, true);
+game.onShapeAsk = (_form, refused) => {
+  if (!refused) return;
+  combatHud.say(refused, 'warn');
+  audio.tone(260, 0.05, 0.1, 'square');
 };
 
 /**
@@ -511,7 +518,7 @@ function vehicleInstruments() {
     return {
       throttle: b.throttle, turretYaw: b.turretYaw,
       reload: C ? c.reloading / C.reload : 0,
-      shell: C ? C.shells[c.shell].name : c.loadout.artillery ? 'Rockets' : c.loadout.gun?.name,
+      shell: C ? C.shells[c.shell].name : c.loadout.artillery ? 'Rockets' : isAdminVehicle(game.aircraft.id) ? 'Miniguns' : c.loadout.gun?.name,
       shellsLeft: C ? `${c.shellsLeft[c.shell]} left` : c.loadout.artillery ? `${c.rocketsLeft} + ${c.heavyLeft}` : c.loadout.gun ? `${c.gunAmmo}` : `${c.missilesLeft} msl`,
     };
   }
@@ -612,6 +619,7 @@ game.onFrame = (dt) => {
       autolandStatus: h instanceof Jet && h.autoland.engaged ? h.autoland.status : h instanceof Jet && h.orbit.engaged ? h.orbit.status : undefined,
       destroyed: h.destroyed,
       destroyedReason: h.destroyedReason,
+      shape: game.sim.shape ? { form: game.sim.shape.form, body: game.sim.shape.bodyForm, progress: game.sim.shape.joints.progress(game.sim.shape.form) } : null,
       brake: h.brake,
       x: h.pos.x,
       z: h.pos.z,
@@ -730,6 +738,7 @@ game.onFrame = (dt) => {
     autohover: h.autohover.engaged,
     afterburner: h instanceof Jet && h.afterburner,
     groundSpeed: h.tel.groundSpeed,
+    servo: flying && !h.destroyed ? game.sim.shape?.joints.motion ?? 0 : 0,
   });
   if (t.impactCount !== lastImpacts) {
     lastImpacts = t.impactCount;

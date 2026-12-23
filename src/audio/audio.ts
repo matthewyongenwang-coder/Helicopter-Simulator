@@ -26,6 +26,8 @@ export interface AudioFrame {
   /** Jets: afterburner lit. Ground vehicles: speed over the ground, m/s. */
   afterburner?: boolean;
   groundSpeed?: number;
+  /** The Osprey: how hard the motors that change its shape are working, 0–1. */
+  servo?: number;
 }
 
 /**
@@ -184,10 +186,12 @@ export class FlightAudio {
   /** This helicopter's rotor, baked on first use. */
   private rotorKey(d: VehicleSpec): string {
     if (!isHeli(d)) return '';
-    const bpf = (d.rotor.tipSpeed / (Math.PI * d.rotor.diameter)) * d.rotor.blades, key = `rotor${d.rotor.blades}@${bpf.toFixed(1)}`;
+    // Two rotors side by side turn together: what is heard is the beat of one.
+    const R = d.rotor.pair ? { diameter: d.rotor.pair.diameter, blades: d.rotor.blades / 2 } : d.rotor;
+    const bpf = (d.rotor.tipSpeed / (Math.PI * R.diameter)) * R.blades, key = `rotor${R.blades}@${bpf.toFixed(1)}`;
     if (!this.bank.has(`${key}:push`) && this.baker) {
       this.bank.set(`${key}:push`, []);
-      this.baker.postMessage({ sr: BAKE_RATE, rotor: { key, blades: d.rotor.blades, bpf } } satisfies SynthJob);
+      this.baker.postMessage({ sr: BAKE_RATE, rotor: { key, blades: R.blades, bpf } } satisfies SynthJob);
     }
     return key;
   }
@@ -212,11 +216,12 @@ export class FlightAudio {
     this.setVolume(this.volume);
   }
 
-  setAircraft(d: VehicleSpec, v: AircraftVisual): void {
+  /** `running`: the same machine in another shape, its engines already turning. */
+  setAircraft(d: VehicleSpec, v: AircraftVisual, running = false): void {
     this.aircraft = d;
     this.mode = kindOf(d);
     this.visual = v;
-    this.ng = 0;
+    this.ng = running ? 0.95 : 0;
     if (this.ctx) this.build();
   }
 
@@ -401,7 +406,37 @@ export class FlightAudio {
     set(this.outside.frequency, f.cockpit ? 2600 : 18000, 0.1);
   }
 
+  private servo: { out: GainNode; whine: OscillatorNode; rush: AudioBufferSourceNode; peak: number } | null = null;
+
+  /** Hydraulics: a pump's whine and the rush of fluid while parts move, and a clunk as the last one locks home. */
+  private hydraulics(level: number): void {
+    const ctx = this.ctx;
+    if (!ctx || (!this.servo && level < 0.02)) return;
+    if (!this.servo) {
+      const out = this.gain(0), whine = ctx.createOscillator(), rush = ctx.createBufferSource();
+      whine.type = 'sawtooth';
+      rush.buffer = this.noise;
+      rush.loop = true;
+      whine.connect(this.filter('bandpass', 900, 2.2)).connect(this.gain(0.5)).connect(out);
+      rush.connect(this.filter('bandpass', 1500, 0.8)).connect(this.gain(0.35)).connect(out);
+      out.connect(this.master);
+      whine.start();
+      rush.start();
+      this.servo = { out, whine, rush, peak: 0 };
+    }
+    const s = this.servo, t = ctx.currentTime;
+    s.peak = Math.max(s.peak, level);
+    s.whine.frequency.setTargetAtTime(170 + 330 * level, t, 0.08);
+    s.out.gain.setTargetAtTime(level > 0.02 ? 0.16 * Math.sqrt(level) : 0, t, 0.04);
+    if (level > 0.02) return;
+    if (s.peak > 0.15) this.thump(0.3, 120, 48, 0.09, 0, this.master);
+    s.whine.stop(t + 0.3);
+    s.rush.stop(t + 0.3);
+    this.servo = null;
+  }
+
   update(f: AudioFrame): void {
+    this.hydraulics(f.paused ? 0 : f.servo ?? 0);
     if (this.ctx && this.burst && this.ctx.currentTime > this.burst.until) this.endBurst();
     if (this.ctx && this.e && this.aircraft && this.mode !== 'heli') {
       this.updateEngine(f);

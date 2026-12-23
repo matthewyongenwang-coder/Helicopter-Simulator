@@ -933,6 +933,25 @@ select:focus-visible {
   padding: 12px 16px 16px;
   border-top: 1px solid var(--m-line);
 }
+.det-lock {
+  display: grid;
+  gap: 8px;
+}
+.det-lock label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+/* The password is case sensitive: never shown as capitals. */
+.det-lock .seed input {
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+.det-lock [role='alert'] {
+  margin: 0;
+  min-height: 1.2em;
+  font-size: 0.75rem;
+  color: var(--warn);
+}
 .det-chosen {
   padding: 0.82rem;
   border: 1px dashed var(--m-gold-line);
@@ -1216,6 +1235,58 @@ kbd {
   opacity: 0.45;
 }
 
+/* The Osprey's three shapes from above, each over its key; the one it is taking fills in. */
+.hud-forms {
+  right: 22px;
+  bottom: 54px;
+  display: flex;
+  gap: 14px;
+}
+.hud-forms .form {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  color: var(--text);
+  opacity: 0.5;
+  transition: opacity 200ms ease-out;
+}
+.hud-forms .form.on {
+  opacity: 1;
+}
+.hud-forms svg {
+  display: block;
+  width: 46px;
+  height: 40px;
+  filter: drop-shadow(0 0 1px rgba(8, 8, 6, 0.9));
+}
+.hud-forms .solid {
+  fill: rgba(14, 12, 8, 0.45);
+}
+.hud-forms .on .solid {
+  fill: currentColor;
+}
+.hud-forms .form-bar {
+  width: 46px;
+  height: 3px;
+  border-radius: 1.5px;
+  background: rgba(12, 11, 8, 0.42);
+  overflow: hidden;
+}
+.hud-forms .form-bar i {
+  display: block;
+  height: 100%;
+  background: #f2c14e;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.hud-forms .form-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
 /* Warnings are the caution panel's lamps: a dark lens in a frame, lit from behind. */
 .pills {
   position: absolute;
@@ -1474,6 +1545,7 @@ kbd {
 
 @media (max-width: 900px) {
   .hud-map,
+  .hud-forms,
   .hud-hint {
     display: none;
   }
@@ -1776,6 +1848,10 @@ kbd {
 .hud-weapons .wrow b {
   font-size: 1rem;
   font-weight: 680;
+}
+.hud-weapons .wrow b.endless {
+  font-size: 1.25rem;
+  line-height: 0.8;
 }
 .hud-weapons .wrow.low b {
   color: var(--warn);

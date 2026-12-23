@@ -2,9 +2,10 @@
 
 A browser combined-arms game: helicopters, jets and ground vehicles in a seeded world.
 Singleplayer is an endless open world with enemy outposts; multiplayer is a bounded
-battlefield for two teams with four game modes. Fifteen vehicles (seven helicopters,
-the F-16, F-22 and F-35, a main battle tank, an IFV, an anti-aircraft gun truck, a SAM
-truck and a turreted humvee), each on its own 6-DOF model at a fixed 120 Hz. Everything
+battlefield for two teams with four game modes. Nineteen vehicles (seven helicopters,
+the F-16, F-22 and F-35, the B-52 and AC-130, a main battle tank, an IFV, an anti-aircraft
+gun truck, a SAM truck, a rocket launcher, a turreted humvee, and an Osprey for admins that
+turns from helicopter to jet to ground vehicle), each on its own 6-DOF model at a fixed 120 Hz. Everything
 you see and hear is generated: there are no downloaded models, textures or audio files.
 
 Weapons change the world. Blasts dig craters with rims, and hitting the same hole again
@@ -41,7 +42,8 @@ URL parameters: `?seed=K7M2-QX9` (any text works), `quality=low|medium|high`,
 `aircraft=scout|utility|medium|heavy|attack|rescue`, `weather=clear|fair|gale|mist|overcast|showers|rain|storm|fog|snow`,
 `hour=0–24`, `autostart=1` (skip the menu), `mp=TDM-37M2-QX9` (join that match: mode
 `TDM`, `KOTH`, `CTF` or `DOM`, then the map seed). `aircraft=` also takes `f16`, `f22`,
-`f35`, `mbt`, `ifv`, `spaa`, `samtruck`, `humvee`.
+`f35`, `b52`, `ac130`, `mbt`, `ifv`, `spaa`, `samtruck`, `rocket`, `humvee`, and `osprey` once it is
+unlocked.
 
 ## Jets
 
@@ -91,6 +93,27 @@ elevation rates, and a small circle shows where the gun actually points.
 
 Armour is real: rounds carry a penetration figure, and a hit on armour it cannot get
 through does nothing. Tanks are thickest at the front.
+
+## The admin Osprey
+
+At the bottom of the Hangar, behind a password. Pick it, type the password and it is yours;
+this browser remembers. The check (`src/data/admin.ts`) runs in the browser, so it keeps out
+friends, not anyone who reads the code.
+
+| Key | Shape | What moves |
+|---|---|---|
+| **1** | Helicopter | The nacelles stand up and the rotors spread and spin |
+| **2** | Jet | The nacelles tip forward, the blades fold back along them and the nozzles open |
+| **3** | Ground vehicle | The wing swings back along the hull, six wheels come out of the sides, the guns rise onto the roof and armour slides over the canopy |
+
+Go to jet from the air. Go to ground vehicle from a low, slow hover or on the ground: it sets
+itself down. From the ground it needs room for its rotors before it will take off. Press another
+key halfway through and it turns round from where it has got to. It flies as a real
+helicopter, jet or ground vehicle in each shape, with that shape's keys.
+
+It carries four miniguns that fire 100 rounds a second between them, each round as strong as the
+AC-130's howitzer shell (999,999 of them), and missiles that never run out and lock on
+from 6.9 km, in matches too.
 
 ## Multiplayer matches
 
@@ -187,6 +210,7 @@ low, terrain-masked flight is the way in.
 | Nightjar | 20 mm turret, 4 missiles | 60 |
 | Shrike | 30 mm chin turret, 8 missiles | 60 |
 | Mantis | 30 mm chin turret, 24 missiles | 90 |
+| Osprey (admin) | 4 miniguns firing howitzer rounds, endless missiles | 600 |
 | Mule, Atlas, Petrel | Unarmed | 30–90 |
 
 The reticle shows where you are aiming: the guns fire where you look (turrets traverse,
@@ -244,6 +268,7 @@ compounds and to other players alike.
 | SAM truck | **Track-while-scan**: missiles lock 35 % faster. **Long-range search**: missiles lock from 15 % farther away. |
 | M142 HIMARS | **Precision guidance**: half the rocket scatter. **Shoot and scoot**: rockets leave the rails 30 % faster. |
 | HMMWV | **Scout**: enemy machine guns and flak hold fire until you are within 60 % of their range. **Low profile**: missiles aimed at you lock from only 70 % of their range. |
+| Osprey (admin) | **Living hull**: repairs itself to full health after 4 s without a hit. **Spoofed seekers**: flares are 60 % more likely to pull a missile off, and warheads do 60 % less damage. |
 
 In a match, perks that extend your own lock range apply on top of the match's shorter
 lock ranges (the Mantis locks from 1,875 m instead of 1,500 m).
@@ -376,7 +401,8 @@ covers what was verified, the design decisions and the known issues.
   collective, autorotation, contact and
   damage, the seven aircraft against each other, seeded worlds, settlements and bridges,
   weather and turbulence, compound placement, aiming and missile lock, enemy fire, flares,
-  destroying a compound, its rebuild, ripple fire, every vehicle's perks, crater digging,
+  destroying a compound, its rebuild, ripple fire, every vehicle's perks, the Osprey's
+  changes of shape and its password, crater digging,
   building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
   into the city and through compound gates on 20 seeds, and shooting: hits, blasts, cover,
   friendly fire, squad against squad, and compound garrisons.

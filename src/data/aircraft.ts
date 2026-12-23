@@ -14,6 +14,8 @@ export interface AircraftData {
   designation: string;
   role: string;
   blurb: string;
+  /** Admins only: its own group in the hangar, and locked in matches without the admin code. */
+  admin?: boolean;
 
   mass: {
     empty: number;
@@ -36,6 +38,8 @@ export interface AircraftData {
     tipSpeed: number; // m/s at 100 %
     /** Hub height above the CG. */
     hubHeight: number;
+    /** Side-by-side rotors: each one's distance out, place along the body and diameter (`diameter` is then one disc of the same area). */
+    pair?: { x: number; z: number; diameter: number };
   };
   tail: {
     /** Distance from CG back to the tail rotor. */

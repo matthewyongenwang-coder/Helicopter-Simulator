@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PoseBuffer } from '../../src/net/interp';
 import { VEHICLES } from '../../src/data/vehicles';
-import { BIN_POSES, burstDistance, cleanName, cleanRoom, decodePoses, encodePose, encodePoseBytes, INTERP_DELAY, isEvent, isPose, POSE_BYTES, POSE_ENTRY, VEHICLE_CODES } from '../../src/net/protocol';
+import { BIN_POSES, burstDistance, cleanName, cleanRoom, decodePoses, encodePose, encodePoseBytes, Flag, INTERP_DELAY, isEvent, isPose, POSE_BYTES, POSE_ENTRY, VEHICLE_CODES } from '../../src/net/protocol';
 
 const pose = (x: number, vx = 0, a = 'medium') => encodePose(a, x, 100, 0, 0, 0, 0, 1, vx, 0, 0, 1, 24);
 
@@ -152,6 +152,17 @@ describe('binary poses', () => {
     for (let k = 3; k < 7; k++) expect(got.msg.s[k]).toBeCloseTo(p.s[k], 4);
     for (let k = 7; k < 10; k++) expect(Math.abs(got.msg.s[k] - p.s[k])).toBeLessThan(0.02);
     expect(isPose(got.msg)).toBe(true);
+  });
+
+  it('carries the shape of an Osprey in the flags', () => {
+    for (const f of [Flag.ToJet, Flag.ToGround, Flag.OnWheels, Flag.ToGround | Flag.OnWheels | Flag.Gun]) {
+      const [got] = decodePoses(relayed([encodePoseBytes(encodePose('osprey', 0, 100, 0, 0, 0, 0, 1, 0, 0, 0, 1, f))]));
+      expect([got.msg.a, got.msg.f]).toEqual(['osprey', f]);
+    }
+    // Every flag its own bit, all within the 16 a pose carries.
+    const bits = Object.values(Flag);
+    expect(new Set(bits).size).toBe(bits.length);
+    expect(bits.reduce((a, b) => a | b, 0)).toBeLessThan(65536);
   });
 
   it('drops nonsense and cut-off lists without throwing', () => {

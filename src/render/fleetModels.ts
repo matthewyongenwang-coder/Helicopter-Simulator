@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { OSPREY, type OspreyForm } from '../data/osprey';
 import type { VehicleSpec } from '../data/vehicles';
+import { OspreyJoints } from '../sim/ospreyJoints';
+import { restOsprey, type OspreyParts } from './ospreyModel';
 import { buildVehicleModel, type VehicleModel } from './vehicleModels';
 import { weather, type WeatherKind } from './weathering';
 
@@ -24,6 +27,8 @@ export interface FleetModel {
   flames: THREE.MeshBasicMaterial[];
   navLights: THREE.MeshBasicMaterial[];
   beacon?: THREE.MeshBasicMaterial;
+  /** The Osprey: its moving parts, and what its rotors blur and its jets burn in. */
+  osprey?: { parts: OspreyParts; blur: THREE.MeshBasicMaterial; flame: THREE.MeshBasicMaterial };
   /** Painted and metal materials, for the weathering. */
   materials: THREE.MeshStandardMaterial[];
 }
@@ -37,8 +42,10 @@ export interface FleetType {
   box: THREE.Box3;
   /** The far-off mesh: position, normal and colour, in body axes. */
   far: THREE.BufferGeometry;
-  /** Main rotor hub and radius, for the far-off disc (radius 0: none). */
-  hub: THREE.Vector3;
+  /** The Osprey's other shapes, from far off. */
+  farForms?: Partial<Record<OspreyForm, THREE.BufferGeometry>>;
+  /** Main rotor hubs and radius, for the far-off discs (radius 0: none). */
+  hubs: THREE.Vector3[];
   rotorR: number;
   /** Nav lights (red, green, white) and beacon, in body axes. */
   lamps: THREE.Vector3[];
@@ -87,6 +94,8 @@ export function buildFleetType(spec: VehicleSpec): FleetType {
   // Everything that is turned or hidden on its own keeps its own group; the rest merges into the nearest one above it.
   const movers = new Map<THREE.Object3D, THREE.Object3D>();
   for (const o of [src.turret, src.gun, src.gear, ...(heli ? [src.blades, src.tailBlades, ...src.bladeTilts] : [])]) if (o) movers.set(o, new THREE.Group());
+  const osprey = src.osprey;
+  if (osprey) for (const list of Object.values(osprey.parts)) for (const o of list) movers.set(o, new THREE.Group());
   const root = new THREE.Group();
   const holders = new Map<THREE.Object3D, Holder>();
   const fleetRoot: Holder = { node: root, inv: src.root.matrixWorld.clone().invert(), groups: new Map() };
@@ -121,7 +130,7 @@ export function buildFleetType(spec: VehicleSpec): FleetType {
       const body = moved(m.geometry, m.matrixWorld);
       body.computeBoundingBox();
       if (painted.has(mat)) box.union(body.boundingBox!);
-      const spinning = heli && within(o, src.rotor, src.tailRotor);
+      const spinning = heli && within(o, src.rotor, src.tailRotor, ...(osprey?.parts.rotors ?? []));
       const legs = kind === 'jet' && !!src.gear && within(o, src.gear);
       if (mat.isMeshStandardMaterial && !(mat.transparent && mat.opacity < 0.5) && !spinning && !legs) far.push({ geo: body, mat });
     }
@@ -136,6 +145,26 @@ export function buildFleetType(spec: VehicleSpec): FleetType {
       mesh.renderOrder = g.order;
       h.node.add(mesh);
     }
+  }
+
+  const cell = Math.max(0.09, spec.body.length / 75);
+  // Its other shapes from far off: the model posed in each, its rotors folded away or still.
+  let farForms: FleetType['farForms'];
+  if (osprey) {
+    farForms = {};
+    const joints = new OspreyJoints();
+    for (const form of ['jet', 'ground'] as const) {
+      restOsprey(osprey.parts, joints, form);
+      src.root.updateMatrixWorld(true);
+      const bits: typeof far = [];
+      src.root.traverseVisible((o) => {
+        const m = o as THREE.Mesh, mat = m.material as THREE.MeshStandardMaterial;
+        if (m.isMesh && mat.isMeshStandardMaterial && !(mat.transparent && mat.opacity < 0.5)) bits.push({ geo: moved(m.geometry, m.matrixWorld), mat });
+      });
+      farForms[form] = coarse(bits, cell, form);
+    }
+    restOsprey(osprey.parts, joints, 'heli');
+    src.root.updateMatrixWorld(true);
   }
 
   const to = (o: THREE.Object3D | undefined) => (o ? movers.get(o) : undefined);
@@ -154,12 +183,18 @@ export function buildFleetType(spec: VehicleSpec): FleetType {
       bladeTilts: heli ? src.bladeTilts.map((t) => movers.get(t)!) : [], droop: src.droop,
       rotorBlur: heli ? basic(src.rotorBlur) : undefined, tailBlur: heli ? basic(src.tailBlur) : undefined,
       flames: (src.flames ?? []).map((f) => f.material as THREE.MeshBasicMaterial), navLights: src.navLights, beacon: src.beacon, materials: src.materials,
+      osprey: osprey && { parts: partsOf(osprey.parts, (o) => movers.get(o)!), blur: osprey.blur, flame: osprey.flame },
     },
-    far: coarse(far, Math.max(0.09, spec.body.length / 75), kind),
-    hub: heli ? src.rotor.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(),
-    rotorR: heli && 'rotor' in spec ? spec.rotor.diameter / 2 : 0,
+    far: coarse(far, cell, kind), farForms,
+    hubs: osprey ? [-1, 1].map((e) => new THREE.Vector3(e * (OSPREY.hinge.x + OSPREY.wing), OSPREY.hinge.y + OSPREY.hub, OSPREY.hinge.z)) : heli ? [src.rotor.getWorldPosition(new THREE.Vector3())] : [],
+    rotorR: osprey ? OSPREY.rotor : heli && 'rotor' in spec ? spec.rotor.diameter / 2 : 0,
     lamps: [...src.navLights, src.beacon].map(lampAt),
   };
+}
+
+/** The same lists with each part swapped for its counterpart. */
+function partsOf(p: OspreyParts, twin: (o: THREE.Object3D) => THREE.Object3D): OspreyParts {
+  return Object.fromEntries(Object.entries(p).map(([k, list]) => [k, (list as THREE.Object3D[]).map(twin)])) as unknown as OspreyParts;
 }
 
 function within(o: THREE.Object3D, ...of: (THREE.Object3D | undefined)[]): boolean {
@@ -256,7 +291,7 @@ function coarse(parts: { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMater
 export function copyFleetModel(t: FleetType): FleetModel {
   const src = t.model;
   const own = new Map<THREE.Material, THREE.Material>();
-  for (const m of [...src.materials, ...src.navLights, ...src.flames, src.beacon, src.rotorBlur, src.tailBlur]) if (m && !own.has(m)) own.set(m, m.clone());
+  for (const m of [...src.materials, ...src.navLights, ...src.flames, src.beacon, src.rotorBlur, src.tailBlur, src.osprey?.blur, src.osprey?.flame]) if (m && !own.has(m)) own.set(m, m.clone());
   const twins = new Map<THREE.Object3D, THREE.Object3D>();
   const copy = (o: THREE.Object3D): THREE.Object3D => {
     const m = o as THREE.Mesh;
@@ -279,10 +314,11 @@ export function copyFleetModel(t: FleetType): FleetModel {
   return {
     root, turret: obj(src.turret), gun: obj(src.gun), gear: obj(src.gear), blades: obj(src.blades), tailBlades: obj(src.tailBlades), bladeTilts: src.bladeTilts.map((b) => twins.get(b)!),
     droop: src.droop, rotorBlur: mat(src.rotorBlur), tailBlur: mat(src.tailBlur), flames: src.flames.map((m) => mat(m)), navLights: src.navLights.map((m) => mat(m)), beacon: mat(src.beacon), materials,
+    osprey: src.osprey && { parts: partsOf(src.osprey.parts, (o) => twins.get(o)!), blur: mat(src.osprey.blur), flame: mat(src.osprey.flame) },
   };
 }
 
 /** Let go of a copy (the geometry stays with the type). */
 export function disposeFleetCopy(m: FleetModel): void {
-  for (const x of [...m.materials, ...m.navLights, ...m.flames, m.beacon, m.rotorBlur, m.tailBlur]) x?.dispose();
+  for (const x of [...m.materials, ...m.navLights, ...m.flames, m.beacon, m.rotorBlur, m.tailBlur, m.osprey?.blur, m.osprey?.flame]) x?.dispose();
 }

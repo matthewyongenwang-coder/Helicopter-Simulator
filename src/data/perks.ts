@@ -150,6 +150,11 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Scout', text: 'Enemy machine guns and flak hold fire until you are within 60% of their range.', effects: { spotRange: 0.6 } },
     { name: 'Low profile', text: 'Missiles aimed at you lock from only 70% of their range.', effects: { seekerRange: 0.7 } },
   ],
+  // ---- Admin -----------------------------------------------------------------------
+  osprey: [
+    { name: 'Living hull', text: 'Repairs itself to full health after 4 s without taking a hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.08, fieldRepairDelay: 4 } },
+    { name: 'Spoofed seekers', text: 'Flares are 60% more likely to pull a missile off, and warheads do 60% less damage.', effects: { flareChance: 1.6, blastTaken: 0.4 } },
+  ],
 };
 
 /** A vehicle's declared perks (none for an unknown id). */
