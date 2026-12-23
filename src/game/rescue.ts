@@ -1,5 +1,6 @@
 import { NAV, RESCUE, SQUAD, TRANSPORT } from '../data/squads';
 import { compoundsNear } from '../world/compounds';
+import { treeWithin } from '../world/forest';
 import type { SupplySite } from '../world/supply';
 import type { World } from '../world/world';
 import { count } from './squadFight';
@@ -104,14 +105,37 @@ export class Rescues {
     this.timer = wait;
   }
 
+  /** Somewhere open to the sky, as far as the map alone can tell. Clearings are rare in a forest: a few places at a time. */
+  private search(p: Rescuer): { x: number; z: number; wait: number } | null {
+    for (let i = 0, looks = 0; i < RESCUE.tries && looks < RESCUE.looks; i++) {
+      const a = this.rand() * Math.PI * 2, r = RESCUE.near + this.rand() * (RESCUE.far - RESCUE.near);
+      const x = p.x + Math.sin(a) * r, z = p.z + Math.cos(a) * r;
+      if (this.world.height(x, z) < 3 || this.world.density(x, z) > 0.002 || !this.flat(x, z)) continue;
+      const road = this.world.roadAt(x, z);
+      if (road && road.d < RESCUE.sky) continue;
+      if (compoundsNear(this.world, x, z, RESCUE.compoundClear + 80).length || this.supplies(x, z, RESCUE.supplyClear).length) continue;
+      looks++;
+      if (!treeWithin(this.world, x, z, RESCUE.sky)) return { x, z, wait: 0 };
+    }
+    return null;
+  }
+
+  /** Roughly level, from a few heights round about. `clearing` looks properly. */
+  private flat(x: number, z: number): boolean {
+    let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4, y = this.world.height(x + Math.sin(a) * RESCUE.clearing, z + Math.cos(a) * RESCUE.clearing);
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y);
+    }
+    return lo > NAV.waterLine && hi - lo <= RESCUE.relief;
+  }
+
   /** Try one place; the next if it will not do. */
   private look(p: Rescuer): void {
     if (!this.spot) {
-      const a = this.rand() * Math.PI * 2, r = RESCUE.near + this.rand() * (RESCUE.far - RESCUE.near);
-      const x = p.x + Math.sin(a) * r, z = p.z + Math.cos(a) * r;
-      if (this.world.height(x, z) < 3 || this.world.density(x, z) > 0.002) return;
-      if (compoundsNear(this.world, x, z, RESCUE.compoundClear + 80).length || this.supplies(x, z, RESCUE.supplyClear).length) return;
-      this.spot = { x, z, wait: 0 };
+      this.spot = this.search(p);
+      if (!this.spot) return;
     }
     const s = this.spot, ok = this.clearing(s.x, s.z);
     if (ok === null && (s.wait += this.check) < 12) return;

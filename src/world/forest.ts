@@ -12,6 +12,9 @@ export const TREE_STRIDE = 7;
 /** A tree's lasting name: the grid point it grew from. The same in every game on the same map. */
 export const treeKey = (ix: number, iz: number) => `${ix},${iz}`;
 
+/** What sets the single trees apart from any other scatter over the same ground. */
+const FOREST_SALT = 0x7ee5;
+
 export interface ForestCell {
   cx: number;
   cz: number;
@@ -48,6 +51,14 @@ export function scatterTrees(world: World, x0: number, z0: number, size: number,
   }
 }
 
+/** Does a tree stand within `r` of a point? From the seed alone, so for ground nobody is near too. */
+export function treeWithin(world: World, x: number, z: number, r: number): boolean {
+  const out: number[] = [];
+  scatterTrees(world, x - r, z - r, r * 2, PROPS.treeSpacing, FOREST_SALT, 1, out);
+  for (let o = 0; o < out.length; o += TREE_STRIDE) if (Math.hypot(out[o] - r, out[o + 2] - r) < r) return true;
+  return false;
+}
+
 /**
  * Individual trees for one forest cell near the camera. Every graphics setting gets the
  * same trees: they are cover and obstacles, so in a match everyone must see the same ones.
@@ -56,6 +67,6 @@ export function buildForestCell(world: World, cx: number, cz: number): ForestCel
   const size = PROPS.forestCell;
   const x0 = cx * size, z0 = cz * size;
   const out: number[] = [];
-  scatterTrees(world, x0, z0, size, PROPS.treeSpacing, 0x7ee5, 1, out);
+  scatterTrees(world, x0, z0, size, PROPS.treeSpacing, FOREST_SALT, 1, out);
   return { cx, cz, x0, z0, trees: new Float32Array(out) };
 }
