@@ -135,15 +135,15 @@ try {
     }
     g.gunHeld = false;
     await new Promise((r) => setTimeout(r, 400));
-    const secured = cardState();
-    return { destroyedAt, fired, launched, ammo: g.combat.gunAmmo, raiding, secured };
+    const down = cardState();
+    return { destroyedAt, fired, launched, ammo: g.combat.gunAmmo, raiding, down };
   }, site);
   check(result.ammo < 600, 'the gun fires', `${600 - result.ammo} rounds`);
   check(result.fired > 0, 'missiles lock and fire', `${result.fired} missiles`);
   check(result.destroyedAt > 0, 'the compound is destroyed', `${(result.destroyedAt / 1000).toFixed(1)} s, ${result.launched} missiles launched`);
   check(result.launched > 0 && result.launched <= 5, 'missiles are decisive: a handful takes a compound down', `${result.launched}`);
   check(result.raiding?.on && result.raiding.status === 'Raiding' && result.raiding.top < 0.2, 'the compound card sits at the top and reads "Raiding"', JSON.stringify(result.raiding));
-  check(result.secured.on && result.secured.status === 'Secured', 'the card turns to "Secured" when the compound falls', JSON.stringify(result.secured));
+  check(result.down.on && result.down.status === 'Destroyed', 'the card turns to "Destroyed" when the compound falls', JSON.stringify(result.down));
 
   // The big one, from outside.
   await page.evaluate(() => {

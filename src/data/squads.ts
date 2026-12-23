@@ -84,6 +84,66 @@ export const TRANSPORT = {
   /** Friendly squads there may be at once, aboard included; home is made up to strength again once the player is `away` or starts afresh. */
   most: 6,
   away: 1000,
+  /** Squads holding captured compounds do not count toward `most`, but there are never more than this many in all. */
+  all: 10,
+  /** At a supply point one lost soldier is made good this often. */
+  mend: 1.5,
+} as const;
+
+/** Going down ropes from a helicopter in the hover. Distances in metres, times in seconds, speeds in m/s. */
+export const ROPE = {
+  /** Highest the wheels or skids may be above the ground, and how still the helicopter must be, for this long. */
+  max: 30,
+  drift: 3,
+  climb: 1.5,
+  settle: 0.4,
+  /** Once they are on their way down it may wander more than that; past these the ropes are let go. */
+  loose: 6,
+  tooHigh: 40,
+  /** How fast the ropes drop out of the doors. */
+  fall: 24,
+  /** One soldier after another on each rope, and how fast they slide: quicker once the rope is loose. */
+  gap: 1.15,
+  slide: 6.5,
+  drop: 12,
+  /** How far above the vehicle's centre the ropes hang from, and how far each is out from the hull (or from the middle of a ramp). */
+  top: 0.75,
+  out: 0.45,
+  ramp: 0.75,
+  /** Where they form up: this far from under the helicopter. Hovering low (below `low`), clear of it. */
+  form: [0, 7, 12, 18, 24],
+  low: 5,
+  /** Told about it when below this height and slower than this. */
+  hail: 70,
+  hailSpeed: 14,
+} as const;
+
+/** Taking and keeping a fallen compound. Times in seconds. */
+export const HOLD = {
+  /** A squad must have the yard to itself for this long. */
+  take: 15,
+} as const;
+
+/** Stranded squads to fetch, in singleplayer. Distances in metres, times in seconds. */
+export const RESCUE = {
+  /** Until the first call, and from one that is over to the next. */
+  first: 40,
+  next: 120,
+  /** How far off they are, and how far from any compound's walls, and from supply points. */
+  near: 3000,
+  far: 6000,
+  compoundClear: 1200,
+  supplyClear: 900,
+  /** Open and level ground round them: this wide, with no more than this between its highest and lowest point. */
+  clearing: 22,
+  relief: 3.5,
+  /** Soldiers left in a stranded squad. */
+  least: 3,
+  most: 5,
+  /** With the player further off than this the call goes to someone else. */
+  giveUp: 14000,
+  /** On the ground this close to the edge of a supply point counts as there. */
+  reach: 25,
 } as const;
 
 /** Friendly squads attacking compounds on their own. Distances in metres, times in seconds. */

@@ -1,3 +1,4 @@
+import { TEAM_COLORS } from '../game/match';
 import type { MapResponse } from '../world/chunkWorker';
 import { RoadKind } from '../world/roads';
 import { SettlementKind } from '../world/settlements';
@@ -106,8 +107,10 @@ export class Minimap {
   }
 
   /** Draw the map around (x, z). `heading` in radians (0 = north, clockwise). */
-  /** Enemy compounds to mark: position and whether it still stands. */
-  compounds: { x: number; z: number; dead: boolean; hot: boolean }[] = [];
+  /** Enemy compounds to mark: position, whether it still stands, and whether a friendly squad holds it. */
+  compounds: { x: number; z: number; dead: boolean; hot: boolean; held: boolean }[] = [];
+  /** A stranded squad to fetch. */
+  rescue: { x: number; z: number } | null = null;
   /** Supply points to mark. */
   supplies: { x: number; z: number }[] = [];
   /** Runways to draw (every airfield, whatever is being flown or driven). */
@@ -219,7 +222,7 @@ export class Minimap {
       if (px < -8 || py < -8 || px > S + 8 || py > S + 8) continue;
       c.save();
       c.translate(px, py);
-      if (k.dead) {
+      if (k.dead && !k.held) {
         c.strokeStyle = 'rgba(20,20,20,0.85)';
         c.lineWidth = 3;
         c.beginPath();
@@ -230,7 +233,7 @@ export class Minimap {
         c.stroke();
       } else {
         c.rotate(Math.PI / 4);
-        c.fillStyle = k.hot ? '#ff453a' : '#e0443a';
+        c.fillStyle = k.held ? TEAM_COLORS[0] : k.hot ? '#ff453a' : '#e0443a';
         c.strokeStyle = 'rgba(0,0,0,0.75)';
         c.lineWidth = 1.5;
         c.beginPath();
@@ -318,6 +321,21 @@ export class Minimap {
       c.stroke();
       c.fill();
       c.restore();
+    }
+
+    // A stranded squad: the orange of its smoke, pinned to the edge when out of range.
+    if (this.rescue) {
+      const px = Math.max(7, Math.min(S - 7, mx(this.rescue.x))), py = Math.max(7, Math.min(S - 7, my(this.rescue.z)));
+      c.fillStyle = '#ff8a1f';
+      c.strokeStyle = 'rgba(0,0,0,0.75)';
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(px, py, 5.5, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.fillStyle = '#231102';
+      c.fillRect(px - 1, py - 3.5, 2, 4.5);
+      c.fillRect(px - 1, py + 2, 2, 1.6);
     }
 
     // Last helipad (respawn point).

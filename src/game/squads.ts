@@ -1,4 +1,4 @@
-import { ASSAULT, FIRE, SQUAD, TRANSPORT } from '../data/squads';
+import { ASSAULT, FIRE, ROPE, SQUAD, TRANSPORT } from '../data/squads';
 import type { PathJob, SquadNav } from './squadNav';
 
 /**
@@ -48,12 +48,43 @@ export interface Squad {
    */
   target: { x: number; y: number; z: number; ground: boolean } | null;
   /** Getting into a vehicle or out of it, or null; and one bit per soldier who is inside. */
-  ride: { way: 'in' | 'out'; cabin: Cabin; wait: number } | null;
+  ride: { way: 'in' | 'out'; cabin: Cabin; wait: number; down?: Descent } | null;
   inside: number;
+  /** One bit per soldier on a rope between the vehicle and the ground. */
+  roped: number;
+  /** Cut off somewhere, waiting to be fetched (Rescues): they do nothing else. */
+  stranded: boolean;
   /** Off to attack something: they close in, and stop only for enemies who are near (Assault keeps it up to date). */
   eager: boolean;
   /** How well they shoot at other squads, 1 being usual. */
   skill: number;
+}
+
+/** A rope from a helicopter to the ground (Transport moves it): its top end, its foot, and how much of it is out (0–1). */
+export interface Rope {
+  x: number;
+  y: number;
+  z: number;
+  fx: number;
+  fy: number;
+  fz: number;
+  out: number;
+  /** Someone can stand at its foot. */
+  open: boolean;
+  /** The side it hangs on, 1 right or −1 left, and which way someone on it faces: toward the hull. */
+  side: number;
+  face: number;
+  /** Let go: it falls, this fast. */
+  free: boolean;
+  v: number;
+}
+
+/** A squad on its way down ropes: who is on which, and how far down. `cut`: the helicopter has let go, and nobody else follows. */
+export interface Descent {
+  ropes: Rope[];
+  turn: number;
+  cut: boolean;
+  on: { k: number; rope: Rope; down: number }[];
 }
 
 /** The vehicle a squad gets into or out of, as its soldiers need it. */
@@ -78,6 +109,8 @@ export interface Fallen {
   age: number;
   /** Where the ground is under their head once they are down, relative to their feet. */
   slope: number;
+  /** How far above the ground they were (on a rope). */
+  drop: number;
   /** Falling on their back (1) or their face (−1); how far a blast throws them, m. */
   way: 1 | -1;
   dx: number;
@@ -148,18 +181,33 @@ export class SquadSim {
 
   /** A full squad, standing at a point. */
   add(team: 0 | 1, x: number, z: number, heading: number): Squad {
+    const q = this.make(team, x, z, heading);
+    this.squads.push(q);
+    this.walks.set(q.id, freshWalk(x, z));
+    return q;
+  }
+
+  private make(team: 0 | 1, x: number, z: number, heading: number): Squad {
     const y = this.ground(x, z);
-    const q: Squad = {
-      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, jog: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null, ride: null, inside: 0, eager: false, skill: 1,
+    return {
+      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, jog: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null, ride: null, inside: 0, roped: 0, stranded: false, eager: false, skill: 1,
       soldiers: Array.from({ length: SQUAD.size }, (_, k) => {
         const a = heading + (k / SQUAD.size) * TAU;
         const sx = x + Math.sin(a) * SQUAD.holdRadius, sz = z - Math.cos(a) * SQUAD.holdRadius;
         return { x: sx, y: this.ground(sx, sz), z: sz, heading: a, speed: 0, phase: k * 1.9, filed: false, s: 0 };
       }),
     };
-    this.squads.push(q);
-    this.walks.set(q.id, freshWalk(x, z));
-    return q;
+  }
+
+  /** One more soldier back on their feet, beside the others. False if nobody is missing. */
+  revive(q: Squad): boolean {
+    const k = q.soldiers.findIndex((_, i) => !(q.alive & (1 << i)));
+    if (k < 0) return false;
+    const bit = 1 << k;
+    q.alive |= bit;
+    if (q.inside) q.inside |= bit;
+    Object.assign(q.soldiers[k], { x: q.x, y: q.y, z: q.z, speed: 0, filed: false, s: 0 });
+    return true;
   }
 
   remove(id: number): void {
@@ -181,8 +229,9 @@ export class SquadSim {
    */
   kill(q: Squad, k: number, fromX: number, fromZ: number, push = 0): boolean {
     if (!(present(q) & (1 << k))) return false;
+    const m = q.soldiers[k], roped = !!(q.roped & (1 << k));
     q.alive &= ~(1 << k);
-    const m = q.soldiers[k];
+    q.roped &= q.alive;
     const ax = m.x - fromX, az = m.z - fromZ, d = Math.hypot(ax, az) || 1;
     // Hit from the front they go over backward, from behind on to their face.
     const way = ax * Math.sin(m.heading) - az * Math.cos(m.heading) <= 0 ? 1 : -1;
@@ -191,7 +240,7 @@ export class SquadSim {
     const x = m.x + dx, z = m.z + dz, y = this.stand(x, z);
     const hx = x - Math.sin(m.heading) * 1.7 * way, hz = z + Math.cos(m.heading) * 1.7 * way;
     const slope = Math.max(-0.9, Math.min(0.9, this.stand(hx, hz) - y));
-    this.fallen.push({ x: m.x, y, z: m.z, heading: m.heading, team: q.team, age: 0, slope, way, dx, dz, phase: m.phase, look: ((q.id * 13 + k * 5) % 32) / 32 });
+    this.fallen.push({ x: m.x, y, z: m.z, heading: m.heading, team: q.team, age: 0, slope, drop: roped ? Math.max(0, m.y - y) : 0, way, dx, dz, phase: m.phase, look: ((q.id * 13 + k * 5) % 32) / 32 });
     if (this.fallen.length > FIRE.maxBodies) this.fallen.shift();
     return true;
   }
@@ -255,7 +304,8 @@ export class SquadSim {
         this.climbIn(q, q.ride, dt);
         continue;
       }
-      if (q.ride) this.climbOut(q, q.ride, dt);
+      if (q.ride?.down) this.descend(q, q.ride.down, dt);
+      else if (q.ride) this.climbOut(q, q.ride, dt);
       this.advance(q, w, dt);
       this.place(q, w, dt);
     }
@@ -284,6 +334,75 @@ export class SquadSim {
     q.ride = { way: 'out', cabin, wait: 0 };
     this.squads.push(q);
     this.walks.set(q.id, freshWalk(x, z));
+  }
+
+  /** A squad aboard a hovering helicopter goes down these ropes and forms up round (x, z). */
+  ropeDown(q: Squad, x: number, z: number, heading: number, cabin: Cabin, ropes: Rope[]): void {
+    this.putOut(q, x, z, heading, cabin);
+    q.ride!.down = { ropes, turn: 0, cut: false, on: [] };
+  }
+
+  /**
+   * The ropes are let go. Whoever is on one goes on down it; whoever has not left yet stays in
+   * the cabin (or is `lost` with it) as a squad of their own, which is returned.
+   */
+  cutLoose(q: Squad, lost = false): Squad | null {
+    const D = q.ride?.down, left = q.alive & q.inside;
+    q.inside = 0;
+    if (D) D.cut = true;
+    if (!left) return null;
+    q.alive &= ~left;
+    if (lost) return null;
+    if (!q.alive) {
+      // Nobody had gone yet: the same squad, back in its seats.
+      q.alive = left;
+      this.takeAway(q);
+      return q;
+    }
+    const rest = this.make(q.team, q.x, q.z, q.heading);
+    rest.alive = rest.inside = left;
+    return rest;
+  }
+
+  /** One after another they take hold of a rope and slide down it. */
+  private descend(q: Squad, D: Descent, dt: number): void {
+    const r = q.ride!;
+    r.wait -= dt;
+    if (!D.cut && r.wait <= 0) {
+      const k = q.soldiers.findIndex((_, i) => q.alive & q.inside & (1 << i));
+      const ready = D.ropes.filter((o) => o.out >= 1 && o.open);
+      if (k >= 0 && ready.length) {
+        const rope = ready[D.turn++ % ready.length];
+        q.inside &= ~(1 << k);
+        q.roped |= 1 << k;
+        Object.assign(q.soldiers[k], { heading: rope.face, speed: 0, filed: false, s: 0 });
+        D.on.push({ k, rope, down: 0 });
+        r.wait = ROPE.gap / ready.length;
+      }
+    }
+    D.on = D.on.filter((e) => {
+      if (!(q.roped & (1 << e.k))) return false;
+      const m = q.soldiers[e.k], o = e.rope, floor = this.stand(o.fx, o.fz);
+      const fresh = e.down === 0;
+      if (o.free) m.y -= ROPE.drop * dt;
+      else {
+        // They let themselves go gently at first, and brake just above the ground.
+        const left = o.y - 1.95 - e.down - floor;
+        e.down += Math.min(ROPE.slide, 2 + e.down * 4, 2.2 + Math.max(0, left) * 2.2) * dt;
+        m.y = o.y - 1.95 - e.down;
+      }
+      if (!o.free || fresh) {
+        const u = Math.max(0, Math.min(1, (o.y - m.y - 1.6) / Math.max(1, o.y - floor)));
+        m.x = o.x + (o.fx - o.x) * u - Math.sin(o.face) * 0.2;
+        m.z = o.z + (o.fz - o.z) * u + Math.cos(o.face) * 0.2;
+      }
+      const down = this.stand(m.x, m.z);
+      if (m.y > down + 0.03) return true;
+      m.y = down;
+      q.roped &= ~(1 << e.k);
+      return false;
+    });
+    if (!D.on.length && (D.cut || !(q.alive & q.inside))) q.ride = null;
   }
 
   /** The vehicle is leaving, or gone: whoever is inside is outside again (or lost with it), and the squad stands where it was to form up. */
@@ -457,7 +576,7 @@ export class SquadSim {
     const pace = paceOf(q);
     let rank = 0, oldest = w.walked;
     for (let k = 0; k < q.soldiers.length; k++) {
-      if (!(present(q) & (1 << k))) continue;
+      if (!(present(q) & ~q.roped & (1 << k))) continue;
       const m = q.soldiers[k], back = rank * SQUAD.spacing;
       const most = pace * SQUAD.catchUp * dt;
       let tx = m.x, tz = m.z, face = m.heading;

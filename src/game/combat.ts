@@ -194,6 +194,9 @@ export interface CompoundState {
   structural: number;
   /** Combat clock time at which a fallen compound is rebuilt. */
   respawnAt: number;
+  /** How far a friendly squad has got with taking the fallen compound (0–1), and whether it is theirs now (Holds). Neither is rebuilt. */
+  taking: number;
+  held: boolean;
 }
 
 export const enum Owner {
@@ -879,7 +882,7 @@ export class Combat {
       };
     });
     const maxHp = parts.reduce((s, q) => s + q.hp, 0);
-    const c: CompoundState = { site, parts, hp: maxHp, maxHp, structural: 0, destroyed: false, sees: false, seeTimer: this.rand() * 0.4, dist: Infinity, engaged: false, respawnAt: Infinity };
+    const c: CompoundState = { site, parts, hp: maxHp, maxHp, structural: 0, destroyed: false, sees: false, seeTimer: this.rand() * 0.4, dist: Infinity, engaged: false, respawnAt: Infinity, taking: 0, held: false };
     this.compounds.set(site.id, c);
     // Wrecked by another pilot before this aircraft came near: it is already a ruin, no blasts.
     const dead = this.remoteParts.get(site.id);
@@ -901,8 +904,8 @@ export class Combat {
   /** Down with no blasts or events; the rebuild clock starts. */
   private wreck(c: CompoundState): void {
     c.destroyed = true;
-    c.engaged = false;
-    c.hp = 0;
+    c.engaged = c.held = false;
+    c.taking = c.hp = 0;
     c.respawnAt = this.time + COMPOUNDS.respawnTime;
     for (const q of c.parts) {
       q.dead = true;
@@ -980,10 +983,15 @@ export class Combat {
     for (const m of this.missiles) if (m.source && c.parts.includes(m.source)) m.source = null;
   }
 
+  /** Start the wait for a fallen compound's rebuilding afresh. */
+  rebuildLater(c: CompoundState): void {
+    c.respawnAt = this.time + COMPOUNDS.respawnTime;
+  }
+
   /** Fallen compounds whose time is up are rebuilt, once the aircraft is well clear of them. */
   private respawnDue(p: PlayerState): void {
     for (const c of this.compounds.values()) {
-      if (!c.destroyed || this.time < c.respawnAt) continue;
+      if (!c.destroyed || c.held || c.taking > 0 || this.time < c.respawnAt) continue;
       if (Math.hypot(c.site.x - p.x, c.site.z - p.z) < COMPOUNDS.respawnClear) continue;
       this.respawnCompound(c);
     }
@@ -1007,7 +1015,8 @@ export class Combat {
     c.hp = c.maxHp;
     c.destroyed = false;
     c.sees = false;
-    c.engaged = false;
+    c.engaged = c.held = false;
+    c.taking = 0;
     c.respawnAt = Infinity;
     this.events.push({ type: 'compoundRespawned', compound: c });
   }
