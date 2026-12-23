@@ -366,7 +366,7 @@ const hud = new Hud(ui, game.world, game.pool, (x, z, r) => game.helipads(x, z, 
   keys: keyLabels,
 });
 
-const combatHud = new CombatHud(ui);
+const combatHud = new CombatHud(ui, hud.pills);
 /** Where a player is (this one or another), for flags carried in capture the flag. */
 const carrierAt = (id: number) => {
   if (mp && id === mp.client.id) return game.sim.body.pos;

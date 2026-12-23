@@ -1,4 +1,4 @@
-import { FIRE, SQUAD, TRANSPORT } from '../data/squads';
+import { ASSAULT, FIRE, SQUAD, TRANSPORT } from '../data/squads';
 import type { PathJob, SquadNav } from './squadNav';
 
 /**
@@ -33,6 +33,8 @@ export interface Squad {
   heading: number;
   state: SquadState;
   run: boolean;
+  /** At a jog: quicker than a walk, but unlike a run they still stop to fight. */
+  jog: boolean;
   /** One bit per soldier still standing. */
   alive: number;
   soldiers: Soldier[];
@@ -42,12 +44,16 @@ export interface Squad {
   blocked: boolean;
   /**
    * What the squad is shooting at (SquadFight keeps it up to date), or null. Soldiers turn to
-   * it, and a squad that was walking stops until it is gone. `ground`: another squad or a vehicle.
+   * it, and a squad that was walking stops until it is gone. `ground`: another squad, a vehicle, or part of a compound.
    */
   target: { x: number; y: number; z: number; ground: boolean } | null;
   /** Getting into a vehicle or out of it, or null; and one bit per soldier who is inside. */
   ride: { way: 'in' | 'out'; cabin: Cabin; wait: number } | null;
   inside: number;
+  /** Off to attack something: they close in, and stop only for enemies who are near (Assault keeps it up to date). */
+  eager: boolean;
+  /** How well they shoot at other squads, 1 being usual. */
+  skill: number;
 }
 
 /** The vehicle a squad gets into or out of, as its soldiers need it. */
@@ -117,6 +123,7 @@ const TURN = 7;
 
 const freshWalk = (x: number, z: number): Walk => ({ job: null, path: [], at: 0, trail: [x, z, 0], walked: 0, start: 0, ring: [], beat: null, paused: false, calm: 0, front: null });
 
+const paceOf = (q: Squad) => (q.run ? SQUAD.run : q.jog ? ASSAULT.jog : SQUAD.walk);
 const headingOf = (dx: number, dz: number) => Math.atan2(dx, -dz);
 const turnBy = (from: number, to: number, most: number) => {
   let d = (to - from) % TAU;
@@ -143,7 +150,7 @@ export class SquadSim {
   add(team: 0 | 1, x: number, z: number, heading: number): Squad {
     const y = this.ground(x, z);
     const q: Squad = {
-      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null, ride: null, inside: 0,
+      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, jog: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null, ride: null, inside: 0, eager: false, skill: 1,
       soldiers: Array.from({ length: SQUAD.size }, (_, k) => {
         const a = heading + (k / SQUAD.size) * TAU;
         const sx = x + Math.sin(a) * SQUAD.holdRadius, sz = z - Math.cos(a) * SQUAD.holdRadius;
@@ -190,18 +197,31 @@ export class SquadSim {
   }
 
   /** Send a squad somewhere. It sets off once the way is found (a moment later). */
-  order(id: number, x: number, z: number, run = false): void {
+  order(id: number, x: number, z: number, run = false, jog = false): void {
     const w = this.walks.get(id);
     if (w) w.beat = null;
-    this.send(id, x, z, run);
+    this.send(id, x, z, run, jog);
   }
 
-  private send(id: number, x: number, z: number, run: boolean): void {
+  /** Standing about with nothing to do: no order, no beat to walk, nobody to fight. */
+  idle(q: Squad): boolean {
+    const w = this.walks.get(q.id);
+    return !!w && q.state === 'hold' && !q.target && !q.ride && !w.job && !w.beat && !w.paused;
+  }
+
+  /** Where the way it is walking ends, or null. */
+  bound(q: Squad): { x: number; z: number } | null {
+    const p = this.walks.get(q.id)?.path;
+    return p?.length ? { x: p[p.length - 2], z: p[p.length - 1] } : null;
+  }
+
+  private send(id: number, x: number, z: number, run: boolean, jog = false): void {
     const q = this.get(id), w = this.walks.get(id);
     if (!q || !w || q.ride) return;
     if (w.job) w.job.cancelled = true;
     q.goal = { x, z };
     q.run = run;
+    q.jog = jog;
     q.blocked = false;
     w.job = this.nav.find(q.x, q.z, x, z);
   }
@@ -367,7 +387,7 @@ export class SquadSim {
       } else this.stop(q, w);
     }
     if (q.state !== 'move') return;
-    let left = (q.run ? SQUAD.run : SQUAD.walk) * dt;
+    let left = paceOf(q) * dt;
     while (left > 0) {
       const tx = w.path[w.at], tz = w.path[w.at + 1];
       const dx = tx - q.x, dz = tz - q.z, d = Math.hypot(dx, dz);
@@ -434,7 +454,7 @@ export class SquadSim {
   private place(q: Squad, w: Walk, dt: number): void {
     // Known ground only: the ring is laid out round whatever stands there.
     if (q.state === 'hold' && !w.ring.length && this.nav.tileAt(q.x, q.z)) this.layRing(q, w);
-    const pace = q.run ? SQUAD.run : SQUAD.walk;
+    const pace = paceOf(q);
     let rank = 0, oldest = w.walked;
     for (let k = 0; k < q.soldiers.length; k++) {
       if (!(present(q) & (1 << k))) continue;

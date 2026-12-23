@@ -77,6 +77,7 @@ export class Garrisons {
       if (!n || !beat.length) return -1;
       const q = this.sim.add(1, beat[0].x, beat[0].z, s.yaw + Math.PI);
       q.alive = (1 << n) - 1;
+      q.skill = GARRISON.skill;
       if (beat.length > 1) this.sim.patrol(q.id, beat.slice(1).concat(beat[0]), 10);
       return q.id;
     });

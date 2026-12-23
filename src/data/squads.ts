@@ -86,6 +86,26 @@ export const TRANSPORT = {
   away: 1000,
 } as const;
 
+/** Friendly squads attacking compounds on their own. Distances in metres, times in seconds. */
+export const ASSAULT = {
+  /** A squad standing this close to a compound's walls goes for it. */
+  reach: 600,
+  /** Pace on the way there, m/s: a jog, and they still stop to fight. */
+  jog: 3,
+  /** Nothing to shoot at for this long, and they move on to the next target. */
+  settle: 1.5,
+  /** They shoot at a compound's guns and buildings from this close. */
+  engage: 110,
+  /** Hit points a second from each rifle, and the share of it that tells on a solid building. A rocket's worth. */
+  rifle: 1.5,
+  solid: 0.2,
+  rocket: 120,
+  /** Where they stand to take on a target: this far from its walls. */
+  stand: [9, 15, 24],
+  /** A target they could not get at is left this long before another go. */
+  retry: 20,
+} as const;
+
 /** Compounds' garrisons: squads that come and go with the player's distance. */
 export const GARRISON = {
   /** Soldiers stand to when the player comes within `near`, and are put away beyond `far`. */
@@ -93,6 +113,8 @@ export const GARRISON = {
   far: 3400,
   /** Compounds this big (half the wall's length) hold a second squad, which walks round the outside. */
   largeHalf: 50,
+  /** They are no match for the player's squads: they hit them at this share of the usual rate. */
+  skill: 0.7,
 } as const;
 
 /** The path-finding grid. */

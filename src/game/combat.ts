@@ -225,7 +225,7 @@ export interface Bullet {
   flown?: number;
   /** Fired by another pilot: drawn and stopped by what it hits, but their game decides the damage. */
   remote?: boolean;
-  /** Squads shooting at each other: drawn, but it hurts nobody (they wear each other down at a set rate). */
+  /** Squads shooting at each other or at a compound: drawn, but the round hurts nobody (they wear their target down at a set rate). */
   show?: boolean;
   /** A soldier's round: which side fired it. */
   team?: 0 | 1;
@@ -789,33 +789,33 @@ export class Combat {
     return true;
   }
 
-  /** A soldier at one point can see the other: no ground, building, wood or compound wall between. */
-  sight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  /** A soldier at one point can see the other: no ground, building, wood or compound wall between. `at`: the part of a compound looked at, which does not hide itself. */
+  sight(ax: number, ay: number, az: number, bx: number, by: number, bz: number, at?: PartState): boolean {
     const d = Math.hypot(bx - ax, bz - az);
     const n = Math.max(4, Math.min(40, Math.ceil(d / 12)));
     for (let k = 1; k < n; k++) {
       const t = k / n;
       if (ay + (by - ay) * t < this.surface(ax + (bx - ax) * t, az + (bz - az) * t) + 0.2) return false;
     }
-    return !this.blocked(ax, ay, az, bx, by, bz);
+    return !this.blocked(ax, ay, az, bx, by, bz, at);
   }
 
   /** Something solid between two points: a building, a tree, or a compound's walls and what stands inside them. */
-  blocked(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
-    return this.occluded(ax, ay, az, bx, by, bz) || this.walled(ax, ay, az, bx, by, bz, true);
+  blocked(ax: number, ay: number, az: number, bx: number, by: number, bz: number, at?: PartState): boolean {
+    return this.occluded(ax, ay, az, bx, by, bz) || this.walled(ax, ay, az, bx, by, bz, true, at);
   }
 
   /**
    * A compound's wall (or, with `parts`, a building of one still standing) cuts this line. A line
    * that only touches one, such as a burst against its face, does not count.
    */
-  private walled(ax: number, ay: number, az: number, bx: number, by: number, bz: number, parts: boolean): boolean {
+  private walled(ax: number, ay: number, az: number, bx: number, by: number, bz: number, parts: boolean, at?: PartState): boolean {
     const mx = (ax + bx) / 2, mz = (az + bz) / 2, half = Math.hypot(bx - ax, bz - az) / 2;
     for (const c of this.active) {
       const s = c.site;
       if (Math.hypot(s.x - mx, s.z - mz) > s.half * 1.6 + half) continue;
       for (const w of s.walls) if (cutsBox(ax, ay, az, bx, by, bz, w.x, w.y + WALL.height / 2 - 0.6, w.z, w.yaw, w.len / 2, WALL.height / 2 + 0.6, WALL.half)) return true;
-      if (parts) for (const q of c.parts) if (!q.dead && cutsBox(ax, ay, az, bx, by, bz, q.cx, q.cy, q.cz, q.def.yaw, q.type.hx, q.type.hy, q.type.hz)) return true;
+      if (parts) for (const q of c.parts) if (!q.dead && q !== at && cutsBox(ax, ay, az, bx, by, bz, q.cx, q.cy, q.cz, q.def.yaw, q.type.hx, q.type.hy, q.type.hz)) return true;
     }
     return false;
   }
@@ -2281,6 +2281,17 @@ export class Combat {
           if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, hx, hy, hz, mark);
           else if (b.splash > 0) this.blast(hx, hy, hz, b.damage * 0.35, b.splash, true);
           this.events.push({ type: 'impact', shell: b.shell, x: hx, y: hy, z: hz, water: false, hit: true, player: true, cal: b.damage });
+          gone = true;
+        }
+      } else if (b.show && b.team === this.side) {
+        // A friendly squad's round at a compound stops on what it hits. Their rockets do the harm; rifles wear a target down (SquadFight).
+        const hit = this.segmentPart(ax, ay, az, b.x, b.y, b.z);
+        if (hit) {
+          b.x = ax + (b.x - ax) * hit.t;
+          b.y = ay + (b.y - ay) * hit.t;
+          b.z = az + (b.z - az) * hit.t;
+          if (b.owner === Owner.Rocket) this.damagePart(hit.c, hit.q, b.damage, false);
+          this.events.push({ type: 'impact', x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false, cal: 3 });
           gone = true;
         }
       } else if (p.alive && !b.show) {
