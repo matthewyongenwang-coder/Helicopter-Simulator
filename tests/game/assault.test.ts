@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASSAULT, GARRISON } from '../../src/data/squads';
+import { ASSAULT, GARRISON, GUNS } from '../../src/data/squads';
 import { Assault } from '../../src/game/assault';
 import { Combat, type PlayerState } from '../../src/game/combat';
 import { Garrisons } from '../../src/game/garrisons';
@@ -13,15 +13,16 @@ import { squadWorld } from './navHelp';
 const IDLE = { gun: false, missile: false, flares: false, ray: null };
 const DT = 1 / 20;
 
-/** A real compound, and a friendly squad put down `out` metres from its middle. */
-function scene(seed: number, out: number, guarded = false) {
+/** A real compound, and a friendly squad put down `out` metres from its middle. Nobody there hurts them unless it is `guarded`: by its 'guns' alone, or by soldiers too (true). */
+function scene(seed: number, out: number, guarded: boolean | 'guns' = false) {
   const world = new World(seed), site = compoundsNear(world, 0, 0, 16000)[0];
   const { sim, nav } = squadWorld(world);
   const hits: number[] = [];
   const combat = new Combat(world, { hit: (a) => hits.push(a) }, rng(seed));
   combat.home = { x: 1e6, z: 0 };
   combat.arm('utility');
-  combat.troops = new SquadFight(sim, combat, rng(seed + 6));
+  const fight = (combat.troops = new SquadFight(sim, combat, rng(seed + 6))), rake = fight.rake.bind(fight);
+  fight.rake = (...a) => guarded && rake(...a);
   const guard = new Garrisons(sim, combat), assault = new Assault(sim, combat);
   // The player watches from high up and out of the fight.
   const p: PlayerState = { x: site.x, y: 900, z: site.z + 1500, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, radius: 4, agl: 900, alive: false, fragility: 1 };
@@ -38,7 +39,7 @@ function scene(seed: number, out: number, guarded = false) {
     let t = 0;
     for (; t < seconds && !until?.(); t += DT) {
       combat.update(DT, p, IDLE, true);
-      if (guarded) guard.update(DT, p.x, p.z);
+      if (guarded === true) guard.update(DT, p.x, p.z);
       assault.update(DT);
       sim.update(DT);
       combat.takeEvents();
@@ -127,6 +128,58 @@ describe('squads attack compounds', () => {
     expect(s.sim.squads.filter((o) => o.team === 1).every((o) => o.skill === GARRISON.skill)).toBe(true);
     expect(s.c.destroyed).toBe(true);
     expect(count(s.q.alive)).toBeLessThan(6);
+  });
+});
+
+describe("a compound's guns on squads", () => {
+  /** Only one gun left, a guard tower, and a squad `d` metres in front of it. */
+  const range = (d: number, team: 0 | 1 = 0) => {
+    const s = scene(1000, 14, 'guns');
+    s.sim.remove(s.q.id);
+    const gun = s.c.parts.find((k) => k.type.name === 'Guard tower')!;
+    for (const k of s.c.parts) if (k !== gun) k.dead = true;
+    // Straight out from the corner the tower stands on, clear of the walls' shadow.
+    const a = Math.atan2(gun.cx - s.site.x, gun.cz - s.site.z);
+    const q = s.sim.add(team, gun.cx + Math.sin(a) * d, gun.cz + Math.cos(a) * d, 0);
+    s.sim.patrol(q.id, []);
+    s.combat.sight = () => true;
+    // Too tough to be shot out of the test.
+    gun.hp = 1e9;
+    return { ...s, q, gun };
+  };
+
+  it('they cut a squad down, but never their own', () => {
+    const f = range(60);
+    f.run(120);
+    expect(count(f.q.alive)).toBeLessThan(6);
+    const own = range(60, 1);
+    own.run(30);
+    expect(count(own.q.alive)).toBe(6);
+    expect(own.gun.squad).toBeNull();
+  });
+
+  it('beyond their reach, or out of sight, a squad is safe', () => {
+    const f = range(GUNS.range + 15);
+    f.run(40);
+    expect(count(f.q.alive)).toBe(6);
+    const hid = range(60);
+    hid.combat.sight = () => false;
+    hid.run(40);
+    expect(count(hid.q.alive)).toBe(6);
+  });
+
+  it('they shoot at whichever is nearer, the squad or the player', () => {
+    const f = range(60);
+    f.combat.lineOfSight = () => true;
+    f.p.alive = true;
+    Object.assign(f.p, { x: f.gun.mx + 300, y: f.gun.my + 40, z: f.gun.mz, agl: 40 });
+    f.run(8);
+    expect(f.gun.squad).toBe(f.q.id);
+    expect(f.hits, 'the player is left alone meanwhile').toEqual([]);
+    f.p.x = f.gun.mx + 25;
+    f.run(8, () => f.hits.length > 0);
+    expect(f.gun.squad).toBeNull();
+    expect(f.hits.length).toBeGreaterThan(0);
   });
 });
 

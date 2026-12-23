@@ -117,6 +117,18 @@ export const GARRISON = {
   skill: 0.7,
 } as const;
 
+/** A compound's guns against friendly squads. Distances in metres, times in seconds. */
+export const GUNS = {
+  /** They reach this far down at soldiers, in full out to `near` and falling to nothing at `range`. */
+  range: 220,
+  near: 80,
+  /** How often a gun looks round for a squad. */
+  look: 0.6,
+  /** Soldiers put down by each round, in full. */
+  mg: 0.012,
+  aaa: 0.018,
+} as const;
+
 /** The path-finding grid. */
 export const NAV = {
   /** Grid spacing, and cells along one side of a tile (a tile is 256 m square). */
