@@ -259,13 +259,13 @@ export class Hud {
     else if (kind === 'ground' && isGround(s.aircraft) && s.aircraft.class === 'mlrs') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], [`${k.toggleMap} or ${k.fireGun}`, 'Fire map'], [k.toggleControls, 'Controls']];
     else if (kind === 'ground') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], ['Mouse', 'Aim'], [k.cameraNext, 'Sight'], [k.toggleControls, 'Controls']];
     else if (kind === 'jet' && s.tel.onGround && s.tel.airspeed < 5) hint = [[k.collectiveUp, 'Throttle up'], [k.wheelBrake, s.brake ? 'Release brake' : 'Parking brake'], [k.toggleControls, 'Controls']];
-    else if (kind === 'jet' && s.tel.onGround) hint = [[k.pitchUp, 'Pull to rotate'], [k.collectiveUp, 'Throttle'], [k.gearToggle, 'Gear']];
+    else if (kind === 'jet' && s.tel.onGround) hint = [[k.pitchUp, 'Pull up to take off'], [k.collectiveUp, 'Throttle'], [k.gearToggle, 'Gear']];
     else if (kind === 'jet' && s.autohoverEngaged) hint = [[k.autohoverToggle, 'Cancel autoland'], ['Stick', 'Take over']];
     else if (kind === 'jet' && (LOADOUTS[s.aircraft.id]?.bombs?.length ?? 0) > 1) hint = [[`${k.collectiveUp}/${k.collectiveDown}`, 'Throttle'], [k.autohoverToggle, 'Autoland'], [k.dropBomb, 'Release'], [k.switchAmmo, 'Bomb type'], [k.cameraNext, 'Camera']];
     else if (kind === 'jet') hint = [[`${k.collectiveUp}/${k.collectiveDown}`, 'Throttle'], [k.gearToggle, 'Gear'], [k.autohoverToggle, 'Autoland'], [k.dropBomb, 'Bomb'], [k.cameraNext, 'Camera']];
     else if (s.engine === 'off' && s.tel.rotorRpm < 0.05) hint = [[k.engineToggle, 'Start engine'], [k.toggleControls, 'Controls']];
     else if (s.engine === 'starting') hint = [['', 'Rotor spooling up, wait for the green']];
-    else if (s.tel.onGround && s.tel.rotorRpm >= TUNING.engine.greenMin) hint = [[k.collectiveUp, 'Raise collective to lift off'], [k.autohoverToggle, 'Autohover']];
+    else if (s.tel.onGround && s.tel.rotorRpm >= TUNING.engine.greenMin) hint = [[k.collectiveUp, 'Hold to lift off'], [k.autohoverToggle, 'Autohover']];
     else if (!s.mouseLook) hint = [['Click', 'Look around'], [k.cameraNext, 'Camera'], [k.toggleControls, 'Controls']];
     else hint = [[k.freeLook, 'Centre view'], [k.cameraNext, 'Camera'], [k.toggleControls, 'Controls']];
     const hs = JSON.stringify(hint);

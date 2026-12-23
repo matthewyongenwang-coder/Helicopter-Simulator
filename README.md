@@ -199,7 +199,7 @@ the attitude of the aircraft; all motion comes from where the thrust points.
 | Mouse | Look around: click the view once and the camera follows the mouse. **Esc** frees the cursor. |
 | **V** | Centre the view |
 | **M** | Minimap zoom |
-| **H** or **F1** | Controls overlay (rebind any key here) |
+| **H** or **F1** | How to play and every key, for whatever you are in (change any key here) |
 | Left click / **F** | Fire the gun (hold) |
 | Right click / **G** | Fire a missile (hold to ripple-fire) |
 | **K** | Release flares |
@@ -438,7 +438,7 @@ src/data/    Plain data: aircraft, visuals and sound, tuning, world-gen, weather
 src/sim/     Flight physics. Pure TypeScript, no DOM or Three.js, fixed 120 Hz
 src/world/   World generation. Pure functions of (seed, x, z); runs in workers, the main thread and tests
 src/render/  Three.js: engine and floating origin, terrain, props, water, sky, clouds, effects, models, cameras
-src/ui/      Menu, HUD, minimap, controls overlay
+src/ui/      Menu, HUD, minimap, controls guide (its words are in src/data/guide.ts)
 src/audio/   Web Audio synthesis
 src/net/     Multiplayer wire format, relay client, and smoothing of other pilots' aircraft
 src/game/    Orchestration: frame loop, input, settings, weather, spawn and respawn, multiplayer

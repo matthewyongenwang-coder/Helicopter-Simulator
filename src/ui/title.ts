@@ -48,7 +48,7 @@ export class TitleScreen {
       item('Singleplayer', 'Endless world. Fly, drive or fight enemy outposts on foot.', () => host.singleplayer(), 'sp'),
       this.mpBtn,
       item('Settings', 'World, picture, sound.', () => host.openSettings()),
-      item('Controls', 'Every key, and rebinding.', () => host.openControls()),
+      item('Controls', 'How to play, and every key.', () => host.openControls()),
     );
     const brand = el('header', { class: 'title-brand' },
       el('h1', {}, 'Combined Arms'),

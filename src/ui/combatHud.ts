@@ -85,7 +85,7 @@ function svg(tag: string, attrs: Record<string, string | number>): SVGElement {
 }
 
 /** A soldier's head and shoulders: solid once they have a seat. */
-function soldier(seated = false): SVGElement {
+export function soldier(seated = false): SVGElement {
   const s = svg('svg', { class: `soldier${seated ? ' in' : ''}`, viewBox: '0 0 10 14', width: 9, height: 13 });
   // Helmet with its brim, then shoulders and body.
   s.append(svg('path', { d: 'M1.9 4.6 C1.9 1.9 3.3 .8 5 .8 S8.1 1.9 8.1 4.6 Z' }), svg('path', { d: 'M1 13.2 V9.4 C1 7.4 2.5 6.4 5 6.4 S9 7.4 9 9.4 V13.2 Z' }));
