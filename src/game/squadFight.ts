@@ -35,6 +35,9 @@ interface Fighter {
   /** Harm done to the other squad since it last lost someone, and how much the next one takes. */
   harm: number;
   next: number;
+  /** Harm a compound's guns have done to this one since they last put someone down, and how much the next one takes. */
+  raked: number;
+  toll: number;
   /** Nobody in the squad is further than this from its middle. */
   reach: number;
 }
@@ -49,7 +52,7 @@ export class SquadFight implements Troops {
     let f = this.fighters.get(q.id);
     if (!f) {
       f = {
-        look: this.rand() * FIRE.look, foe: null, part: null, vehicle: false, rocket: FIRE.launcher.aim, harm: 0, next: this.toll(), reach: SQUAD.size * SQUAD.spacing,
+        look: this.rand() * FIRE.look, foe: null, part: null, vehicle: false, rocket: FIRE.launcher.aim, harm: 0, next: this.toll(), raked: 0, toll: this.toll(), reach: SQUAD.size * SQUAD.spacing,
         guns: q.soldiers.map(() => ({ cool: 0.3 + this.rand() * 1.2, burst: 0, shot: 0, bx: 0, by: 0, bz: 0 })),
       };
       this.fighters.set(q.id, f);
@@ -200,12 +203,45 @@ export class SquadFight implements Troops {
     if (f.harm < f.next) return;
     f.harm -= f.next;
     f.next = this.toll();
-    let n = Math.floor(this.rand() * count(present(foe)));
-    for (let k = 0; k < foe.soldiers.length; k++) {
-      if (!(present(foe) & (1 << k)) || n-- > 0) continue;
-      this.down(foe, k, q.x, q.z, 0, false);
+    this.pickOff(foe, q.x, q.z);
+  }
+
+  /** Someone in the squad goes down. */
+  private pickOff(q: Squad, fromX: number, fromZ: number): void {
+    let n = Math.floor(this.rand() * count(present(q)));
+    for (let k = 0; k < q.soldiers.length; k++) {
+      if (!(present(q) & (1 << k)) || n-- > 0) continue;
+      this.down(q, k, fromX, fromZ, 0, false);
       break;
     }
+  }
+
+  // ---- A compound's guns on friendly squads ----------------------------------------------
+
+  prey(gun: PartState, reach: number): { id: number; d: number } | null {
+    let best: { id: number; d: number } | null = null;
+    for (const q of this.sim.squads) {
+      if (q.team !== this.combat.side || !present(q)) continue;
+      const d = Math.hypot(q.x - gun.mx, q.y - gun.my, q.z - gun.mz);
+      if (d < (best?.d ?? reach) && this.combat.sight(gun.mx, gun.my, gun.mz, q.x, q.y + 1, q.z, gun)) best = { id: q.id, d };
+    }
+    return best;
+  }
+
+  at(id: number): { x: number; y: number; z: number } | null {
+    const q = this.sim.get(id);
+    return q && present(q) ? { x: q.x, y: q.y + 1, z: q.z } : null;
+  }
+
+  rake(id: number, harm: number, fromX: number, fromZ: number): void {
+    const q = this.sim.get(id);
+    if (!q) return;
+    const f = this.of(q);
+    f.raked += harm * (q.state === 'hold' ? FIRE.squad.dugIn : 1);
+    if (f.raked < f.toll) return;
+    f.raked -= f.toll;
+    f.toll = this.toll();
+    this.pickOff(q, fromX, fromZ);
   }
 
   /** Everyone who has settled and faces the target fires in short bursts. `at`: a real target to lead and hit; null for show. */

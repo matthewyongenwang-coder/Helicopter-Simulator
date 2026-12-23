@@ -248,8 +248,10 @@ prompt says and hold it for the other.
 
 Squads attack by themselves. Let one out within 600 m of a compound's walls and it jogs in, stops to
 fight whoever it meets, shoots up the guns first and then rockets the buildings until the compound
-falls. A message tells you when it sets off, or that there is no way there on foot. One squad can take
-a small compound; bring two or more, or your own guns, to a large one, which has two garrison squads.
+falls. A message tells you when it sets off, or that there is no way there on foot. The compound's
+machine guns and anti-aircraft guns fire back at squads within 220 m, or at you if you are nearer to
+them. One squad alone wins about one time in three. Send two, or shoot up the guns yourself first;
+large compounds have two garrison squads.
 Pick them up again with **I** at any time.
 
 **Supply points** (a green cross on a painted apron, crates and a blinking green beacon;

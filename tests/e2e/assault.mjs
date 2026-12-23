@@ -91,6 +91,11 @@ try {
     await snap('go');
     // The garrison is another test's: this squad must live to see it through.
     await page.evaluate(() => { const q = window.__q, kill = window.__game.squads.kill.bind(window.__game.squads); window.__game.squads.kill = (o, ...a) => o !== q && kill(o, ...a); });
+    // Inside, the guns may have the helicopter nearer to them than the squad.
+    if (way === 'outside') {
+      await wait(() => window.__c.parts.some((k) => k.squad === window.__q.id && k.flash < 0.2), 90000);
+      check(true, "the compound's guns fire at them");
+    }
     await wait(() => window.__c.parts.some((k) => k.dead), 150000);
     check(true, 'a gun or building is taken out', await page.evaluate(() => window.__c.parts.filter((k) => k.dead).map((k) => k.type.name).join(', ')));
     if (way === 'inside') {

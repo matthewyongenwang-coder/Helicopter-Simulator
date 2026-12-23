@@ -70,6 +70,7 @@ These all go in `src/data/squads.ts` and will be tuned by playing.
 | Garrison soldiers against squads | 0.7 of that rate |
 | Friendly squad attacks a compound | From within 600 m of its walls, at a 3 m/s jog |
 | Squad against a compound's guns and buildings | From 110 m: 1.5 hit points a second per rifle (a fifth of that on the command post and barracks), 120 per rocket |
+| Compound guns against squads | Within 220 m, in full up to 80 m: 0.012 soldiers per machine-gun round, 0.018 per anti-aircraft round, so about 0.04 a second from each gun |
 | Target squad is holding still | Loses soldiers half as fast |
 | Smallest squad that counts in a zone | 3 soldiers |
 | Garrison | 1 squad per compound, 2 at large ones |
@@ -176,8 +177,9 @@ browser test; a unit test lifts a full Mule off with its engine.
 
 ### 4. Singleplayer missions
 
-- Attacking is done: `src/game/assault.ts`. A squad put down within 600 m of a compound goes for the guns, then the buildings, until it falls, then for what is left of the garrison. If there is no way on foot it says so and stays. Over 16 real compounds, one squad put down in the middle wins 12, taking 1.5 to 3 minutes. `tests/game/assault.test.ts` and `tests/e2e/assault.mjs` cover it.
-- Garrisons at compounds are done (step 2). Still to do: live machine guns there also shoot at friendly squads.
+- Attacking is done: `src/game/assault.ts`. A squad put down within 600 m of a compound goes for the guns, then the buildings, until it falls, then for what is left of the garrison. If there is no way on foot it says so and stays. `tests/game/assault.test.ts` and `tests/e2e/assault.mjs` cover it.
+- Garrisons at compounds are done (step 2), and so are the guns: machine guns and anti-aircraft guns shoot at a squad when it is nearer to them than the player, or when they cannot see the player. Missiles never do.
+- Over 16 real compounds, one squad put down in the middle with no help wins 6, and two win 14.
 - Capture and hold: `Combat.respawnDue` skips a compound while its squad is alive.
 - Rescues: one at a time, 3 to 6 km away, on level ground and at least 1.2 km from any compound.
 - Squads delivered to a supply point return to full strength.

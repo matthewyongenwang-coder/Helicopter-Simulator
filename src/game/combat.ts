@@ -5,7 +5,7 @@ import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
 import type { CraterField } from '../world/craters';
 import { newSolidHit, type SolidHit } from './colliders';
-import { FIRE } from '../data/squads';
+import { FIRE, GUNS } from '../data/squads';
 import { NO_PERKS, perkEffects, perkLoadout, type PerkEffects } from '../data/perks';
 
 /**
@@ -72,6 +72,12 @@ export interface Troops {
   blast(x: number, y: number, z: number, damage: number, radius: number): void;
   /** Distance to the nearest hostile soldier within `reach`, or Infinity. */
   nearest(x: number, y: number, z: number, reach: number): number;
+  /** The nearest squad of the player's side that this gun of a compound can see within `reach`: its id and how far, or null. */
+  prey(gun: PartState, reach: number): { id: number; d: number } | null;
+  /** Where that squad is now (chest height), or null once it is gone. */
+  at(id: number): { x: number; y: number; z: number } | null;
+  /** A gun's round at a squad does this much harm: 1 is one soldier, on average. */
+  rake(id: number, harm: number, fromX: number, fromZ: number): void;
 }
 
 export interface CombatInput {
@@ -163,6 +169,9 @@ export interface PartState {
   reload: number;
   /** Seconds since this mount last fired, for muzzle flashes. */
   flash: number;
+  /** The friendly squad it has turned on instead of the player, if any, and when it next looks round for one. */
+  squad: number | null;
+  look: number;
 }
 
 export interface CompoundState {
@@ -866,7 +875,7 @@ export class Combat {
         mx: def.x, my: def.y + (type.mount ?? type.hy * 2), mz: def.z,
         aimYaw: def.yaw, aimPitch: 0.25,
         cool: 1 + this.rand() * 2, burst: 0, shot: 0, biasX: 0, biasY: 0, biasZ: 0,
-        lock: 0, reload: 2, flash: 9,
+        lock: 0, reload: 2, flash: 9, squad: null, look: (index % 6) * GUNS.look / 6,
       };
     });
     const maxHp = parts.reduce((s, q) => s + q.hp, 0);
@@ -2107,6 +2116,7 @@ export class Combat {
         const dx = p.x - q.mx, dy = p.y - q.my, dz = p.z - q.mz;
         const d = Math.hypot(dx, dy, dz);
         // Perks: a stealthy aircraft is locked from closer in, a small one fired on from closer in.
+        if (w !== 'sam' && this.gunSquad(dt, q, ENEMY[w], w, c.sees && p.alive ? d : Infinity)) continue;
         const range = w === 'sam' ? ENEMY.sam.range * this.perk.seekerRange : ENEMY[w].range * this.perk.spotRange;
         if (!c.sees || !p.alive || d > range) {
           q.lock = Math.max(0, q.lock - dt);
@@ -2160,7 +2170,44 @@ export class Combat {
     }
   }
 
-  private fireEnemyGun(q: PartState, g: EnemyGun, owner: Owner, p: PlayerState, d: number): void {
+  /** A gun turns on a friendly squad that is nearer to it than the player is (at `playerD`). True while it is busy with one. */
+  private gunSquad(dt: number, q: PartState, g: EnemyGun, w: 'mg' | 'aaa', playerD: number): boolean {
+    if (!this.troops) return false;
+    if ((q.look -= dt) <= 0) {
+      q.look = GUNS.look;
+      const s = this.troops.prey(q, Math.min(GUNS.range, playerD));
+      if ((s?.id ?? null) !== q.squad) q.burst = 0;
+      q.squad = s?.id ?? null;
+    }
+    const at = q.squad === null ? null : this.troops.at(q.squad);
+    if (!at) {
+      q.squad = null;
+      return false;
+    }
+    const dx = at.x - q.mx, dy = at.y - q.my, dz = at.z - q.mz, d = Math.hypot(dx, dy, dz);
+    let dYaw = Math.atan2(dx, dz) - q.aimYaw;
+    dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+    q.aimYaw += Math.max(-g.slew * dt, Math.min(g.slew * dt, dYaw));
+    q.aimPitch += Math.max(-g.slew * dt, Math.min(g.slew * dt, Math.atan2(dy, Math.hypot(dx, dz)) - q.aimPitch));
+    q.cool -= dt;
+    if (q.burst <= 0) {
+      if (q.cool > 0 || Math.abs(dYaw) > 0.25) return true;
+      q.burst = g.burstMin + Math.floor(this.rand() * (g.burstMax - g.burstMin + 1));
+      q.shot = 0;
+      q.biasX = q.biasY = q.biasZ = 0;
+    }
+    q.shot -= dt;
+    while (q.shot <= 0 && q.burst > 0) {
+      this.fireEnemyGun(q, g, w === 'aaa' ? Owner.Aaa : Owner.Mg, { ...at, vx: 0, vy: 0, vz: 0 }, d, true);
+      this.troops.rake(q.squad!, GUNS[w] * Math.max(0, Math.min(1, (GUNS.range - d) / (GUNS.range - GUNS.near))), q.mx, q.mz);
+      q.burst--;
+      q.shot += 1 / g.rate;
+    }
+    if (q.burst <= 0) q.cool = g.pauseMin + this.rand() * (g.pauseMax - g.pauseMin);
+    return true;
+  }
+
+  private fireEnemyGun(q: PartState, g: EnemyGun, owner: Owner, p: Pick<PlayerState, 'x' | 'y' | 'z' | 'vx' | 'vy' | 'vz'>, d: number, show = false): void {
     // Lead the target by the time of flight, and hold off for the drop.
     const tof = d / g.speed;
     const tx = p.x + p.vx * tof, ty = p.y + p.vy * tof + 0.5 * G * tof * tof, tz = p.z + p.vz * tof;
@@ -2173,7 +2220,7 @@ export class Combat {
     this.bullets.push({
       x: q.mx, y: q.my, z: q.mz,
       vx: (dx / n) * g.speed, vy: (dy / n) * g.speed, vz: (dz / n) * g.speed,
-      life: Math.min(4, (g.range * 1.25) / g.speed), owner, damage: g.damage, splash: g.proximity, tracer: true, nearMissed: false,
+      life: Math.min(4, (g.range * 1.25) / g.speed), owner, damage: g.damage, splash: show ? 0 : g.proximity, tracer: true, nearMissed: show, show: show || undefined,
     });
     q.flash = 0;
     this.events.push({ type: 'enemyFire', x: q.mx, y: q.my, z: q.mz, kind: owner, dist: d });
