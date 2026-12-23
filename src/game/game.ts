@@ -628,6 +628,13 @@ export class Game {
     this.interiors.update(near);
   }
 
+  /** All of a vehicle as it looks from outside: the view from its seats hides what is in the way. */
+  showWhole(m: VehicleModel): void {
+    m.root.visible = m.exterior.visible = m.shell.visible = true;
+    for (const o of m.hideInside ?? []) o.visible = true;
+    m.cockpit.visible = false;
+  }
+
   /** Rotors, wheels and lights of an empty vehicle. */
   animateParked(p: Parked, dt: number): void {
     const { sim, model, aircraft } = this;
@@ -995,8 +1002,7 @@ export class Game {
     // a frame-old view leaves them trailing their targets (and jumping when the origin moves).
     e.camera.updateMatrixWorld();
     // Inside, the parts that would block the view go; the gunner's sight hides only the hull, as before.
-    for (const o of m.hideInside ?? []) o.visible = true;
-    m.shell.visible = true;
+    this.showWhole(m);
     // (The landing light hangs on the root, not in here: a light that comes or goes makes every shader rebuild.)
     m.exterior.visible = !this.wreck && m.kind !== 'foot';
     if (inside) for (const o of m.hideInside ?? [m.shell]) o.visible = false;
