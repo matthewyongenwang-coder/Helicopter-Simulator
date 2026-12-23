@@ -80,9 +80,9 @@ export function loft(stations: Station[], paint: THREE.Color, accent: THREE.Colo
 /**
  * Rotor disc as the eye sees it at speed: faint near the hub, denser toward the
  * tips, a smear behind each blade so it shimmers as it turns, and a thin
- * tip-path ring.
+ * tip-path ring. `bold` makes a heavier disc whose painted tips draw a yellow ring.
  */
-function blurTexture(radius: number, blades: number): THREE.CanvasTexture {
+export function blurTexture(radius: number, blades: number, bold = false): THREE.CanvasTexture {
   const S = 256, c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d')!;
@@ -100,6 +100,12 @@ function blurTexture(radius: number, blades: number): THREE.CanvasTexture {
       const tip = Math.exp(-Math.pow((r - 0.965) / 0.014, 2));
       const alpha = Math.min(1, (body * smear * (r > 0.05 ? 1 : 0) + tip * 0.35) * (1 - Math.pow(r, 24)));
       const k = (j * S + i) * 4;
+      if (bold) {
+        const ring = Math.exp(-Math.pow((r - 0.94) / 0.03, 2)) * (0.45 + 0.55 * smear);
+        img.data[k] = 14 + 225 * ring; img.data[k + 1] = 15 + 150 * ring; img.data[k + 2] = 18 + 8 * ring;
+        img.data[k + 3] = Math.min(1, 0.2 + 0.95 * smear * (0.55 + 0.45 * r) + 0.4 * ring) * (1 - Math.pow(r, 40)) * 255;
+        continue;
+      }
       const shade = 26 + 40 * tip;
       img.data[k] = shade; img.data[k + 1] = shade + 2; img.data[k + 2] = shade + 4; img.data[k + 3] = alpha * 255;
     }

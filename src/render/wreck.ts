@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AIRCRAFT_VISUAL } from '../data/aircraftVisual';
+import { OSPREY } from '../data/osprey';
 import { kindOf, type VehicleSpec } from '../data/vehicles';
 import { SurfaceKind, type Environment, type SphereContact, type SurfaceHit } from '../sim/types';
 import type { Effects, TrailState } from './effects';
@@ -144,7 +145,21 @@ interface Plan {
   at(x: number, y: number, z: number): number;
 }
 
-function planFor(d: VehicleSpec): Plan {
+function planFor(d: VehicleSpec, shapes: boolean): Plan {
+  if (shapes) {
+    // Everything that moves is a part of its own (see build), wherever it was in changing shape: only the fuselage is cut.
+    return {
+      parts: [
+        { name: 'hull', parent: -1, strength: Infinity },
+        { name: 'nose', parent: 0, strength: 17, kick: [0, 2, -5] },
+        { name: 'tail', parent: 0, strength: 9, kick: [1, 3, 4] },
+      ],
+      at(x, y, z) {
+        const e = tear(x, y) * 0.35;
+        return z > OSPREY.tail * 0.5 + e ? 2 : z < OSPREY.nose * 0.55 + e ? 1 : 0;
+      },
+    };
+  }
   const L = d.body.length, W = d.body.width;
   const kind = kindOf(d);
   if (kind === 'heli') {
@@ -273,7 +288,7 @@ export class Wreck {
 
   /** Cut the model's meshes up: every triangle goes to the part it belongs to, split where a tear crosses it. */
   private build(d: VehicleSpec, model: VehicleModel): void {
-    const plan = planFor(d);
+    const shapes = model.osprey?.parts, plan = planFor(d, !!shapes);
     const specs = [...plan.parts];
     const root = model.root;
     root.updateMatrixWorld(true);
@@ -285,7 +300,19 @@ export class Wreck {
       own.set(o, specs.length);
       specs.push(s);
     };
-    if (kindOf(d) === 'heli') {
+    if (shapes) {
+      const each = (list: THREE.Object3D[], part: (i: number) => PartSpec) => list.forEach((o, i) => o.visible && single(o, part(i)));
+      const at = specs.length;
+      each(shapes.wings, (i) => ({ name: 'wing', parent: 0, strength: 12 + i * 4, kick: [6, 4, 1] }));
+      each(shapes.nacelles, (i) => ({ name: 'nacelle', parent: at + i, strength: 9 + i * 5, kick: [5, 5, 1] }));
+      each(shapes.folds, (i) => ({ name: 'blade', parent: at + 2 + (i < OSPREY.blades ? 0 : 1), strength: 2 + (i % 3), kick: [9, 5, 0] }));
+      each(shapes.fins, (i) => ({ name: 'fin', parent: 2, strength: 8 + i * 5, kick: [4, 4, 3] }));
+      each(shapes.tailplane, () => ({ name: 'tailplane', parent: 2, strength: 14, kick: [1, 5, 4] }));
+      each(shapes.arms, (i) => ({ name: 'guns', parent: 0, strength: 15 + i * 4, kick: [5, 5, -1] }));
+      each(shapes.pods, (i) => ({ name: 'pod', parent: 0, strength: 13 + i * 5, kick: [6, 3, 0] }));
+      each(shapes.carriers, (i) => ({ name: 'wheel', parent: 0, strength: i % 3 === 1 ? 14 : 30, kick: [5, 3, 0] }));
+      each(shapes.legs, (i) => ({ name: 'gear', parent: 0, strength: 10 + i * 3, kick: [3, 2, 0] }));
+    } else if (kindOf(d) === 'heli') {
       model.bladeTilts.forEach((b, i) => single(b, { name: 'blade', parent: 0, strength: 2 + (i % 3), kick: [9, 5, 0] }));
       single(model.tailBlades, { name: 'tail-rotor', parent: 3, strength: 5, kick: [6, 4, 2] });
     } else {

@@ -4,6 +4,7 @@
  * Damage to the player is a fraction of airframe health before the aircraft's
  * own fragility is applied; damage to compounds is in hit points.
  */
+import { OSPREY, OSPREY_ID } from './osprey';
 
 export type V3 = [number, number, number];
 
@@ -38,6 +39,10 @@ export interface GunSpec {
    * the computed lead goes along the lead instead, so a gunner who is close puts rounds on it.
    */
   lead?: number;
+  /** Explosive rounds: the size of each one's burst (1 ≈ a missile warhead). Each does its full damage; the flashes of a burst are drawn as one. */
+  blast?: number;
+  /** Guns that swivel each on its own mount: `muzzles` are then the mounts, and the barrels reach this far along the line of fire. */
+  reach?: number;
 }
 
 /** A tank's main gun: one shell type at a time, a reload between shots. */
@@ -124,6 +129,10 @@ export interface MissileSpec {
   pen?: number;
   /** Damage to other players, as a multiple of PVP.missileDamage (default 1). */
   pvpScale?: number;
+  /** Firing never empties the rails. */
+  infinite?: boolean;
+  /** Launchers fixed to the hull and raised this many degrees (a ground vehicle's otherwise turn with its turret). */
+  elev?: number;
 }
 
 /**
@@ -184,6 +193,8 @@ export interface BatteryGun {
 export const BATTERY_ARC = { side: 0.3, up: 0.25 };
 
 export interface Loadout {
+  /** A vehicle that changes shape: what differs about the gun and launchers in each. */
+  mounts?: Record<'heli' | 'jet' | 'ground', { gun?: Partial<GunSpec>; missile?: Partial<MissileSpec> }>;
   /** A gunship's side-firing guns (the trigger fires the selected one). */
   battery?: BatteryGun[];
   gun?: GunSpec;
@@ -486,6 +497,8 @@ export const MATCH_RULES = {
   lockRange: 1500,
   longLockRange: 2000,
   longLock: ['samtruck', 'f16', 'f22', 'f35', 'b52'],
+  /** The admin vehicle keeps its full reach. */
+  freeLock: [OSPREY_ID],
   artillery: {
     rocket: { minRange: 1000, maxRange: 4000 },
     heavy: { minRange: 2000, maxRange: 4500 },
@@ -497,7 +510,7 @@ export const MATCH_RULES = {
 /** The loadout as it is in a match (see MATCH_RULES); the open world's is unchanged. */
 export function matchLoadout(id: string, l: Loadout): Loadout {
   const out: Loadout = { ...l };
-  if (l.missile && l.missile.guidance !== 'saclos') {
+  if (l.missile && l.missile.guidance !== 'saclos' && !MATCH_RULES.freeLock.includes(id)) {
     const reach = MATCH_RULES.longLock.includes(id) ? MATCH_RULES.longLockRange : MATCH_RULES.lockRange;
     out.missile = { ...l.missile, lockRange: Math.min(l.missile.lockRange, reach) };
   }
@@ -512,6 +525,34 @@ export function matchLoadout(id: string, l: Loadout): Loadout {
   return out;
 }
 
+/**
+ * The admin Osprey: four miniguns on two arms, whose rounds each burst like the gunship's
+ * 105 mm howitzer (same damage, blast and armour figures), and missiles that never run out.
+ */
+const HOWITZER = LOADOUTS.ac130.battery![0];
+const guns = (y: number): V3[] => [-1, 1].flatMap((s): V3[] => [[s * (OSPREY.arm.x - 0.2), y, OSPREY.arm.z], [s * (OSPREY.arm.x + 0.2), y, OSPREY.arm.z]]);
+const tubes = [0.16, -0.16].flatMap((y) => [-0.15, 0.15].flatMap((x) => [-1, 1].map((s): V3 => [s * (OSPREY.pod.x + x), OSPREY.pod.y + y, OSPREY.pod.z])));
+LOADOUTS[OSPREY_ID] = {
+  gun: {
+    name: '4× howitzer miniguns', caliber: 30, rate: 100, ammo: 999_999, speed: 1100,
+    damage: HOWITZER.damage, splash: HOWITZER.splash, pen: HOWITZER.pen, blast: HOWITZER.blast,
+    spread: 0.0045, muzzles: guns(OSPREY.arm.y - OSPREY.arm.len), reach: OSPREY.arm.reach, yawLimit: 180, pitchMin: -90, pitchMax: 90, tracerEvery: 2,
+  },
+  missile: {
+    ...aam(tubes, 6900),
+    name: 'Endless seekers', infinite: true, reload: 0.18, lockTime: 0.45, lockCone: 16, pen: 800,
+  },
+  flares: 600, salvo: 10, dispensers: [[-1.2, -0.6, 5.5], [1.2, -0.6, 5.5]], chaff: 120, chaffSalvo: 4, autoDispense: true,
+  mounts: {
+    heli: {},
+    jet: {},
+    ground: {
+      gun: { onTurret: true, muzzles: guns(OSPREY.arm.y + OSPREY.arm.len) },
+      missile: { elev: OSPREY.pod.raise },
+    },
+  },
+};
+
 /** Every bomb aboard, of every type. */
 export function bombCount(l: Loadout): number {
   return (l.bombs ?? []).reduce((n, b) => n + b.count, 0);
@@ -523,7 +564,7 @@ export function armamentText(id: string): string {
   if (!l) return '—';
   const parts: string[] = [];
   if (l.gun) parts.push(l.gun.name);
-  if (l.missile) parts.push(`${l.missile.rails.length} missiles`);
+  if (l.missile) parts.push(l.missile.infinite ? 'endless missiles' : `${l.missile.rails.length} missiles`);
   if (l.artillery) parts.push(`${l.artillery.rocket.count} rockets`, `${l.artillery.heavy.count} heavy missile`);
   if (l.bombs) parts.push(`${bombCount(l)} bombs`);
   if (l.battery) parts.push(...l.battery.map((g) => `${g.short} mm`.replace('7.62 mm', '2× 7.62 mm')));

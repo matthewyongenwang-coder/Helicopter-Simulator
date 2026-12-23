@@ -284,7 +284,7 @@ export function bladeGeometry(chord: number, root: number, tip: number, base: TH
     p.setXYZ(i, x * Math.cos(tw) - yy * Math.sin(tw), x * Math.sin(tw) + yy * Math.cos(tw), z - tip);
   }
   geo.computeVertexNormals();
-  const g = geo.toNonIndexed();
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
   geo.dispose();
   const pos = g.attributes.position;
   const c = new Float32Array(pos.count * 3);

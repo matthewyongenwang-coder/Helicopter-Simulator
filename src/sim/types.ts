@@ -115,6 +115,8 @@ export interface Aircraft {
   gearK: number[];
   gearC: number[];
   rotorTips: [number, number, number][];
+  /** Farthest a blade tip gets from the middle of the aircraft, m. */
+  reach: number;
   /** CG height above the ground when resting at standard mass. */
   restHeight: number;
   // Autohover (rad, rad/s)

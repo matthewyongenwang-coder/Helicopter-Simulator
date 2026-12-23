@@ -65,6 +65,10 @@ export const Flag = {
   /** Jets: gear down, afterburner lit. */
   GearDown: 2048,
   Afterburner: 4096,
+  /** The Osprey: the shape it is heading for (neither: helicopter), and whether it is on its road wheels now. */
+  ToJet: 8192,
+  ToGround: 16384,
+  OnWheels: 32768,
 } as const;
 
 /** Numbers in a weather blend (`fr`, `to` in a `wx` event), in WeatherSystem's order. */
@@ -254,7 +258,7 @@ export function isPose(m: unknown): m is PoseMsg {
  * or players on different versions would see each other in the wrong vehicle.
  */
 export const VEHICLE_CODES = [
-  'scout', 'utility', 'medium', 'heavy', 'attack', 'rescue', 'gunship', 'f16', 'f22', 'f35', 'b52', 'ac130', 'mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee',
+  'scout', 'utility', 'medium', 'heavy', 'attack', 'rescue', 'gunship', 'f16', 'f22', 'f35', 'b52', 'ac130', 'mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee', 'osprey',
 ] as const;
 
 /**

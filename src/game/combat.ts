@@ -168,6 +168,9 @@ export const enum Owner {
   Aaa = 2,
 }
 
+/** Bursts of explosive minigun rounds shown as one: within this far (m) and long (s), and no more than this many at once. */
+const FLASH = { reach: 14, hold: 0.11, most: 2 };
+
 export interface Bullet {
   x: number;
   y: number;
@@ -189,6 +192,8 @@ export interface Bullet {
   shell?: boolean;
   /** A gunship's explosive round: the size of its burst (overrides the size from its splash). */
   blast?: number;
+  /** From an automatic gun with explosive rounds: its bursts are shown a few at a time (see `flash`). */
+  rapid?: boolean;
   bomb?: boolean;
   /** A bomb of this aircraft's: where it will come down, and the combat time it gets there. */
   fall?: BombFall;
@@ -533,6 +538,8 @@ export class Combat {
     const base = LOADOUTS[aircraftId] ?? { flares: 30, salvo: 4, dispensers: [[-1, -0.5, 1.5], [1, -0.5, 1.5]] };
     this.perk = perkEffects(aircraftId);
     this.loadout = perkLoadout(aircraftId, this.matchRules ? matchLoadout(aircraftId, base) : base);
+    this.mountBase = null;
+    this.flashes.length = 0;
     this.gunAmmo = this.loadout.gun?.ammo ?? 0;
     this.shellsLeft = this.loadout.cannon?.shells.map((q) => q.ammo) ?? [];
     this.shell = 0;
@@ -582,6 +589,16 @@ export class Combat {
       }
     }
   }
+
+  /** A vehicle that changes shape: its guns and launchers are where this shape puts them. Ammunition and locks carry on. */
+  remount(kind: 'heli' | 'jet' | 'ground'): void {
+    const L = this.loadout, m = L.mounts?.[kind];
+    if (!m) return;
+    this.mountBase ??= { gun: L.gun, missile: L.missile };
+    if (this.mountBase.gun) L.gun = { ...this.mountBase.gun, ...m.gun };
+    if (this.mountBase.missile) L.missile = { ...this.mountBase.missile, ...m.missile };
+  }
+  private mountBase: Pick<Loadout, 'gun' | 'missile'> | null = null;
 
   /** True when every gun, rail and flare bucket is full. */
   get fullyArmed(): boolean {
@@ -973,7 +990,7 @@ export class Combat {
     this.aimTimer -= dt;
     if (this.aimTimer > 0) return;
     this.aimTimer = 1 / 30;
-    const far = 4500;
+    const far = Math.max(4500, this.loadout.missile?.guidance === 'saclos' ? 0 : Math.min(7000, this.loadout.missile?.lockRange ?? 0));
     // Terrain: march out with a growing step, then refine the crossing.
     let hitT = far;
     let prevT = 0;
@@ -1372,7 +1389,7 @@ export class Combat {
     const gun = this.loadout.gun!;
     const mz = gun.muzzles[this.muzzle++ % gun.muzzles.length];
     const o = this.rotate(p, mz[0], mz[1], mz[2], this.v);
-    const ox = p.x + o[0], oy = p.y + o[1], oz = p.z + o[2];
+    let ox = p.x + o[0], oy = p.y + o[1], oz = p.z + o[2];
     // Toward the aim point, raised for the drop over the distance.
     const a = this.aim;
     let dy = a.y - oy;
@@ -1386,6 +1403,9 @@ export class Combat {
     const yaw = Math.max(-gun.yawLimit * R, Math.min(gun.yawLimit * R, Math.atan2(b[0] / l, -b[2] / l)));
     const pitch = Math.max(gun.pitchMin * R, Math.min(gun.pitchMax * R, Math.asin(Math.max(-1, Math.min(1, b[1] / l)))));
     const w = this.rotate(p, Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch), this.u);
+    if (gun.reach) {
+      ox += w[0] * gun.reach; oy += w[1] * gun.reach; oz += w[2] * gun.reach;
+    }
     const s = gun.spread;
     const gx = w[0] + this.gauss() * s, gy = w[1] + this.gauss() * s, gz = w[2] + this.gauss() * s;
     const gl = Math.hypot(gx, gy, gz);
@@ -1393,7 +1413,8 @@ export class Combat {
     this.bullets.push({
       x: ox, y: oy, z: oz,
       vx: (gx / gl) * gun.speed + p.vx, vy: (gy / gl) * gun.speed + p.vy, vz: (gz / gl) * gun.speed + p.vz,
-      life: 4, owner: Owner.Player, damage: gun.damage, splash: gun.splash, pen: gun.pen ?? 12,
+      life: gun.blast ? 7 : 4, owner: Owner.Player, damage: gun.damage, splash: gun.splash, pen: gun.pen ?? 12,
+      shell: gun.blast ? true : undefined, blast: gun.blast, rapid: gun.blast ? true : undefined,
       tracer: this.gunAmmo % gun.tracerEvery === 0, nearMissed: true,
     });
     if (this.recordShots) {
@@ -1412,7 +1433,11 @@ export class Combat {
     let rx = -b.dz, rz = b.dx;
     const rl = Math.hypot(rx, rz) || 1;
     rx /= rl; rz /= rl;
-    const ox = b.x + rx * mz[0] + b.dx * mz[2], oy = b.y + mz[1], oz = b.z + rz * mz[0] + b.dz * mz[2];
+    let ox = b.x + rx * mz[0] + b.dx * mz[2], oy = b.y + mz[1], oz = b.z + rz * mz[0] + b.dz * mz[2];
+    if (gun.reach) {
+      const o = this.rotate(p, mz[0], mz[1], mz[2], this.v);
+      ox = p.x + o[0] + b.dx * gun.reach; oy = p.y + o[1] + b.dy * gun.reach; oz = p.z + o[2] + b.dz * gun.reach;
+    }
     // Radar-laid: a barrel close to the lead fires on the lead.
     let fx = b.dx, fy = b.dy, fz = b.dz;
     const ld = input.lead;
@@ -1426,7 +1451,8 @@ export class Combat {
     this.bullets.push({
       x: ox, y: oy, z: oz,
       vx: (gx / gl) * gun.speed + p.vx, vy: (gy / gl) * gun.speed + p.vy, vz: (gz / gl) * gun.speed + p.vz,
-      life: 5, owner: Owner.Player, damage: gun.damage, splash: gun.splash, pen: gun.pen ?? 12,
+      life: gun.blast ? 7 : 5, owner: Owner.Player, damage: gun.damage, splash: gun.splash, pen: gun.pen ?? 12,
+      shell: gun.blast ? true : undefined, blast: gun.blast, rapid: gun.blast ? true : undefined,
       tracer: this.gunAmmo % gun.tracerEvery === 0, nearMissed: true,
     });
     if (this.recordShots) {
@@ -1658,7 +1684,8 @@ export class Combat {
     // Another pilot's bomb: what it does comes from their game, with its blast.
     if (b.remote && b.bomb) return;
     const size = b.size ?? (b.bomb ? 3 : b.blast ?? Math.min(1.4, 0.35 + b.splash * 0.09));
-    this.events.push({ type: 'explosion', x, y, z, size });
+    if (b.rapid) this.flash(x, y, z, size);
+    else this.events.push({ type: 'explosion', x, y, z, size });
     if (b.remote) return;
     if (b.bomb && b.owner === Owner.Player && !b.bomblet) {
       // Nearest target before the blast takes any of it away, for a miss distance.
@@ -1679,6 +1706,28 @@ export class Combat {
     }
     this.blastAll(b, x, y, z);
   }
+
+  /**
+   * The bursts of an automatic gun with explosive rounds. A hundred a second would each dig a
+   * crater, throw up smoke and go out to every other player, so those close together in place and
+   * time show as one, a little bigger the more there were. What each round does to what it hit
+   * is untouched.
+   */
+  private flash(x: number, y: number, z: number, size: number): void {
+    const F = this.flashes;
+    let n = 0;
+    for (const f of F) if (this.time - f.at < FLASH.hold) F[n++] = f;
+    F.length = n;
+    if (n >= FLASH.most || F.some((f) => Math.hypot(f.x - x, f.y - y, f.z - z) < FLASH.reach)) {
+      this.flashDebt = Math.min(20, this.flashDebt + 1);
+      return;
+    }
+    F.push({ x, y, z, at: this.time });
+    this.events.push({ type: 'explosion', x, y, z, size: size * (1 + this.flashDebt * 0.015) });
+    this.flashDebt = 0;
+  }
+  private readonly flashes: { x: number; y: number; z: number; at: number }[] = [];
+  private flashDebt = 0;
 
   private blastAll(b: Bullet, x: number, y: number, z: number): void {
     this.blast(x, y, z, b.damage * (b.bomb ? 1 : 0.6), b.splash, true);
@@ -1794,14 +1843,30 @@ export class Combat {
       this.pilots.some((q) => q.alive && Math.hypot(q.x - hit[0], q.z - hit[2]) < BOMB_RUN);
   }
 
+  /** Missiles fired from launchers that never empty: which rail is next. */
+  private launches = 0;
+  /** An endless launcher: this rail has just fired and the next missile is on its way up. */
+  railEmpty(i: number): boolean {
+    const m = this.loadout.missile;
+    if (!m?.infinite || !this.launches) return false;
+    const n = m.rails.length;
+    return this.missileTimer > 0 && (this.launches - 1) % n === i;
+  }
+
   private fireMissile(p: PlayerState): void {
     const spec = this.loadout.missile!;
-    const rail = spec.rails[spec.rails.length - this.missilesLeft];
-    this.missilesLeft--;
+    const rail = spec.rails[spec.infinite ? this.launches++ % spec.rails.length : spec.rails.length - this.missilesLeft];
+    if (!spec.infinite) this.missilesLeft--;
     this.missileTimer = spec.reload;
     let o = this.rotate(p, rail[0], rail[1], rail[2], this.v);
     let f = this.rotate(p, 0, 0, -1, this.u);
-    const b = this.barrel;
+    const b = spec.elev === undefined ? this.barrel : null;
+    if (spec.elev !== undefined) {
+      const e = (spec.elev * Math.PI) / 180;
+      f = this.rotate(p, 0, Math.sin(e), -Math.cos(e), this.u);
+    }
+    // Raised launchers throw it clear; a turret's do too, along the barrel.
+    const kick = b || spec.elev !== undefined ? 40 : 0;
     if (b) {
       // On a turret: from the launcher, the way it points.
       o = [b.x - p.x + (rail[0] < 0 ? -0.5 : 0.5) * -b.dz, b.y - p.y, b.z - p.z + (rail[0] < 0 ? -0.5 : 0.5) * b.dx];
@@ -1817,9 +1882,9 @@ export class Combat {
     const x = p.x + o[0], y = p.y + o[1], z = p.z + o[2];
     this.missiles.push({
       enemy: false, x, y, z,
-      dx: f[0] / fl, dy: f[1] / fl, dz: f[2] / fl, speed: b ? 40 : 0,
-      vx: p.vx + (b ? (f[0] / fl) * 40 : 0), vy: p.vy - (b ? -(f[1] / fl) * 40 : 2.5), vz: p.vz + (b ? (f[2] / fl) * 40 : 0),
-      age: 0, delay: b ? 0.05 : 0.2, target, minDist: Infinity, alive: true, source: null, id: this.nextMissileId++,
+      dx: f[0] / fl, dy: f[1] / fl, dz: f[2] / fl, speed: kick,
+      vx: p.vx + (f[0] / fl) * kick, vy: p.vy + (kick ? (f[1] / fl) * kick : -2.5), vz: p.vz + (f[2] / fl) * kick,
+      age: 0, delay: kick ? 0.05 : 0.2, target, minDist: Infinity, alive: true, source: null, id: this.nextMissileId++,
     });
     this.events.push({ type: 'missileLaunch', enemy: false, x, y, z, at: target.kind === 'pilot' ? target.id : undefined });
     // The next missile has to settle its lock again.

@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { VEHICLES } from '../data/vehicles';
-import type { Environment } from '../sim/types';
+import { FORM_RULES, OSPREY_GROUND, type OspreyForm } from '../data/osprey';
+import { OspreyJoints } from '../sim/ospreyJoints';
+import { SurfaceKind, type Environment, type SurfaceHit } from '../sim/types';
 import type { Effects } from './effects';
 import type { Engine } from './engine';
 import { buildFleetType, copyFleetModel, disposeFleetCopy, type FleetModel, type FleetType } from './fleetModels';
+import { newMotion, poseOsprey, type OspreyParts } from './ospreyModel';
 import { Wreck } from './wreck';
 
 /** What the renderer needs to draw another pilot's aircraft this frame. */
@@ -29,6 +32,11 @@ export interface RemotePose {
   gunPitch: number;
   gearDown: boolean;
   afterburner: boolean;
+  /** The Osprey: the shape it is heading for, on its road wheels, resting on the ground, firing its guns. */
+  form: OspreyForm;
+  onWheels: boolean;
+  onGround: boolean;
+  firing: boolean;
 }
 
 const NAV_COLORS = [0xff2a1a, 0x1aff4a, 0xffffff];
@@ -56,7 +64,7 @@ const LAMP_PX = 1.7;
 export class RemoteAircraft {
   aircraftId: string;
   visible = false;
-  readonly pose: RemotePose = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false };
+  readonly pose: RemotePose = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true, turretYaw: 0, gunPitch: 0, gearDown: false, afterburner: false, form: 'heli', onWheels: false, onGround: false, firing: false };
   /** The full model, once it has been near enough to need one, and whether that is what shows. */
   model: FleetModel | null = null;
   full = false;
@@ -71,6 +79,12 @@ export class RemoteAircraft {
   private lastQ = new THREE.Quaternion();
   private dq = new THREE.Quaternion();
 
+  /** The Osprey's joints here: they work out every stage of a change from nothing but the shape it is heading for. */
+  private joints: OspreyJoints | null = null;
+  private motion = newMotion();
+  private roll = 0;
+  private under: SurfaceHit = { height: 0, nx: 0, ny: 1, nz: 0, kind: SurfaceKind.Terrain };
+
   constructor(private fleet: Fleet, private fx: Effects, private env: Environment, aircraftId: string) {
     // The id comes from the network: own keys only, so "toString" cannot reach the model builders.
     this.aircraftId = Object.hasOwn(VEHICLES, aircraftId) ? aircraftId : 'medium';
@@ -81,6 +95,7 @@ export class RemoteAircraft {
   setAircraft(id: string): void {
     if (id === this.aircraftId || !Object.hasOwn(VEHICLES, id)) return;
     this.drop();
+    this.joints = null;
     this.aircraftId = id;
   }
 
@@ -100,6 +115,11 @@ export class RemoteAircraft {
     m.root.visible = true;
     engine.toScene(p.x, p.y, p.z, m.root.position);
     m.root.quaternion.set(p.qx, p.qy, p.qz, p.qw);
+    if (m.osprey) {
+      this.shape(m.osprey.parts, dt, m.osprey.blur, m.osprey.flame);
+      this.lights(m, daylight, time);
+      return;
+    }
     if (type.kind !== 'heli') {
       if (m.turret) m.turret.rotation.y = -p.turretYaw;
       if (m.gun) m.gun.rotation.x = p.gunPitch;
@@ -118,12 +138,43 @@ export class RemoteAircraft {
     m.tailBlades!.visible = n < 0.9 && p.tailRotorOk;
     const spin = THREE.MathUtils.smoothstep(n, 0.15, 0.75);
     for (const tilt of m.bladeTilts) tilt.rotation.x = -m.droop * (1 - spin) + 0.04 * spin;
+    this.lights(m, daylight, time);
+  }
+
+  private lights(m: FleetModel, daylight: number, time: number): void {
+    const p = this.pose;
     const level = p.powered ? 0.7 + 1.6 * (1 - daylight) : 0.05;
     m.navLights.forEach((l, i) => l.color.setHex(NAV_COLORS[i]).multiplyScalar(level));
     m.beacon!.color.setHex(0xff2010).multiplyScalar(p.powered && time % 1.1 < 0.12 ? 4 : 0.05);
   }
 
+  /** The Osprey's parts for this frame. Seen again after a while out of sight, they start where they should be. */
+  private shape(parts: OspreyParts, dt: number, blur?: THREE.MeshBasicMaterial, flame?: THREE.MeshBasicMaterial): void {
+    const p = this.pose, speed = Math.hypot(p.vx, p.vy, p.vz);
+    let J = this.joints;
+    if (!J) {
+      J = this.joints = new OspreyJoints(p.form);
+      this.motion = newMotion(p.form === 'heli' || p.gearDown ? 1 : 0);
+    }
+    if (dt > 0) {
+      this.env.surface(p.x, p.z, p.y, this.under);
+      J.update(dt, p.form, { speed, low: p.y - this.under.height < 11, onWheels: p.onWheels });
+    }
+    // Forward speed: the velocity along the nose.
+    const fx = -2 * (p.qx * p.qz + p.qw * p.qy), fz = 2 * (p.qx * p.qx + p.qy * p.qy) - 1;
+    this.roll += ((p.vx * fx + p.vz * fz) / OSPREY_GROUND.running.radius) * dt;
+    const jet = p.form === 'jet';
+    poseOsprey(parts, this.motion, {
+      joints: J, dt, gear: p.onWheels ? 0 : p.form === 'heli' || p.gearDown ? 1 : 0,
+      aimYaw: p.onWheels ? p.turretYaw : 0, aimPitch: p.onWheels ? p.gunPitch : 0, firing: p.firing && !p.destroyed,
+      burn: !p.powered ? 0 : jet && p.afterburner ? 1 : 0.5,
+      lift: p.onGround || p.onWheels ? 0 : 1 - THREE.MathUtils.smoothstep(speed, FORM_RULES.liftFade[0], FORM_RULES.liftFade[1]),
+      rotorOk: p.rotorOk, pitch: 0, yaw: 0, spin: new Array<number>(6).fill(this.roll), steer: 0,
+    }, blur, flame);
+  }
+
   hideFull(): void {
+    if (!this.pose.destroyed) this.joints = null;
     this.full = false;
     if (this.model) this.model.root.visible = false;
   }
@@ -135,7 +186,8 @@ export class RemoteAircraft {
     this.q.set(p.qx, p.qy, p.qz, p.qw);
     if (!this.wreck) {
       const src = type.source;
-      if (type.kind !== 'heli') {
+      if (src.osprey) this.shape(src.osprey.parts, 0);
+      else if (type.kind !== 'heli') {
         if (src.turret) src.turret.rotation.y = -p.turretYaw;
         if (src.gun) src.gun.rotation.x = p.gunPitch;
         if (src.gear) src.gear.visible = p.gearDown;
@@ -228,7 +280,7 @@ export class Fleet {
     hull.deleteAttribute('uv');
     hull.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(hull.attributes.position.count * 3).fill(0.08), 3));
     this.box = this.far.addGeometry(hull);
-    this.discs = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }), ROOM);
+    this.discs = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }), ROOM * 2);
     this.lamps = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial(), ROOM * 4);
     this.lamps.setColorAt(0, this.col.set(1, 1, 1));
     for (const i of [this.discs, this.lamps]) {
@@ -310,13 +362,13 @@ export class Fleet {
         this.s.set(b.width * 0.6, b.height * 0.6, b.length * 0.8);
       }
       this.m.compose(this.p, this.q, this.s);
-      this.far.setGeometryIdAt(id, type ? this.geoIds.get(type.id)! : this.box);
+      this.far.setGeometryIdAt(id, type ? this.geoIds.get(`${type.id}:${p.form}`) ?? this.geoIds.get(type.id)! : this.box);
       this.far.setMatrixAt(id, this.m);
       this.far.setColorAt(id, this.col.setScalar(p.destroyed ? 0.16 : 1));
       this.far.setVisibleAt(id, true);
       if (!type) continue;
-      if (type.rotorR && p.rotorOk && p.rotorN > 0.3) {
-        this.m2.compose(type.hub, this.none, this.s.setScalar(type.rotorR * Math.min(1, p.rotorN)));
+      if (type.rotorR && p.rotorOk && p.rotorN > 0.3 && !p.onWheels && p.form !== 'jet') for (const hub of type.hubs) {
+        this.m2.compose(hub, this.none, this.s.setScalar(type.rotorR * Math.min(1, p.rotorN)));
         this.discs.setMatrixAt(d++, this.m2.premultiply(this.m));
       }
       if (type.kind !== 'heli' || !p.powered || p.destroyed) continue;
@@ -357,6 +409,7 @@ export class Fleet {
     this.samples.push(sample);
     const g = this.far.addGeometry(type.far);
     this.geoIds.set(id, g);
+    for (const [form, geo] of Object.entries(type.farForms ?? {})) this.geoIds.set(`${id}:${form}`, this.far.addGeometry(geo));
     void this.engine.prepare(sample.root).then(() => this.types.set(id, type));
   }
 
