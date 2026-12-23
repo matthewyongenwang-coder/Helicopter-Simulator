@@ -1908,6 +1908,10 @@ kbd {
 }
 
 /* A squad to fetch: the orange of its smoke. */
+.marker.squad.foe .soldier path {
+  fill: #ff6a5e;
+}
+
 .marker.rescue {
   margin-top: -13px;
   color: #ffd9ae;
@@ -2029,6 +2033,13 @@ kbd {
 }
 .hud-topstack:has(.troop-card.on):has(.supply-card.on, .target-card.on):has(.pill) ~ .toast {
   top: max(22%, 236px);
+}
+/* In a match all of that starts lower, under the score. */
+#ui:has(.match-hud) .toast {
+  margin-top: 56px;
+}
+#ui:has(.mh-obj:not(:empty)) .toast {
+  margin-top: 84px;
 }
 .toast.on {
   opacity: 1;

@@ -1,8 +1,7 @@
 # Infantry, stage 1: AI squads and troop transport
 
-Status: **steps 1 to 4 are built** (soldiers that stand, walk, shoot, get shot, ride in helicopters
-and the Bradley, go down ropes, take compounds and need rescuing). Steps 5 and 6 are next. Squad
-markers and seat counts in the Hangar came forward from step 6.
+Status: **all six steps are built.** Soldiers stand, walk, shoot, get shot, ride in helicopters and the
+Bradley, go down ropes, take compounds, need rescuing, and hold zones in online matches.
 
 ## The goal
 
@@ -130,7 +129,7 @@ without getting stuck, on 20 different seeds.
 Result: both walks pass on all 20 seeds (`tests/game/squadNav.test.ts`, `tests/game/squadGate.test.ts`).
 Eight squads take 0.11 ms a frame on average. All soldiers are one draw call, plus one for each
 shadow pass. In singleplayer one squad waits by the home pad and another patrols round it.
-Matches have none yet: they are not synced until step 5.
+Matches got theirs in step 5.
 
 ### 2. Shooting, both ways (done)
 
@@ -175,7 +174,6 @@ browser test; a unit test lifts a full Mule off with its engine.
 - Squads getting out form up 9 to 22 m from the door, on open ground clear of other squads.
 - Home is made up to two squads again when the player starts afresh or is over 1 km away, with at most six friendly squads out at once. Otherwise there would soon be nobody left to carry.
 - The Bradley starts at a motor pool, so squads wait there too.
-- Matches do not have this until step 5: no squads, no prompt.
 
 ### 4. Singleplayer missions (done)
 
@@ -198,32 +196,35 @@ the browser, with the flights between places skipped over and the compound blown
 - The ropes are let go if the helicopter drifts faster than 6 m/s or climbs over 40 m.
 - A soldier shot on a rope falls from there.
 
-### 5. Multiplayer
+### 5. Multiplayer (done)
 
+- `src/game/squadMatch.ts`: which squad is where, for everyone in the match. The player running the match decides; everyone else follows its list and moves their own copies.
 - `src/net/protocol.ts`: three events, each checked in `isEvent`.
 
   | Event | Sent by | Contents |
   |---|---|---|
-  | `sq` | Host, twice a second and on change | 8 numbers per squad: id, team, x, z, heading, state, alive mask, carrier |
-  | `sqb` | A pilot asking to load or unload | Squad id, on or off |
+  | `sq` | Host, once a second and at once on a change | 8 numbers per squad: id, team, state, x, z, heading, alive mask, carrier |
+  | `sqb` | A pilot whose squad gets in, is aboard, gets out or is lost | Squad id, which of those, alive mask, x, z, heading |
   | `sqh` | The shooter | Squad id, mask of soldiers hit |
 
-- `src/game/match.ts`: `hostUpdate` takes an optional list of squads. In a zone, each squad of three or more counts as one player.
-- The host checks each boarding request against the pilot's position, speed and on-ground flag. If two pilots ask, the first one gets the squad.
+- `Match.hostUpdate` is unchanged: the host adds each squad of three or more to its list of players.
+- The host checks each request against where that pilot is, how fast they are and who has the squad already. If two pilots ask, the first one gets it and the other is told.
 - If a carrier leaves the match, the squad returns to base. If the carrier's tab is only hidden, it keeps the squad.
-- Squads cannot be dropped inside an enemy spawn area.
-- A round restart resets every squad.
-
-Eight squads take 64 numbers, well under the relay's 2,048-character limit.
+- Squads cannot be dropped in the enemy base.
+- A new round resets every squad.
+- Put down within 350 m of a zone, a squad walks into it by itself.
+- Squad against squad is decided by the host alone. Shots by players are decided by the shooter, like all other hits.
 
 Done when: two browser tabs on a local relay agree on squads, boarding, casualties and zone
 ownership, including after the host closes its tab.
 
-### 6. Polish and documentation
+Result: `tests/e2e/matchsquads.mjs` does exactly that. `tests/game/squadMatch.test.ts` plays up to three
+games against each other over a line with a delay. Eight squads cost the host under 1 KB/s.
 
-- Minimap markers for squads, in team colours, and on-screen ones for the enemy's (the nearest friendly squad is marked since step 3). Enemy squads show only within 600 m and in line of sight.
-- Sounds: boarding, and short radio calls ("Squad aboard"). A chime stands in for now.
-- Update `README.md`, `docs/ARCHITECTURE.md`, `docs/EXPANSION.md`, `PROGRESS.md`, the controls overlay and the menu text.
+### 6. Polish and documentation (done)
+
+- Squads are on the minimap in their side's colour. Enemy ones show there, and are marked on screen, only within 600 m and in line of sight, and for 2 s after (`src/game/spotting.ts`).
+- Boots on the cabin floor as each soldier gets in or out, and short radio calls (`src/audio/radio.ts`). The words are spoken by the browser's own voice, so they sound different on each computer. With no voice there is only the click of the radio key.
 
 ## Checks
 

@@ -20,6 +20,14 @@ export const SQUAD = {
   drawRange: 900,
 } as const;
 
+/** Marking enemy squads for the player. Distances in metres, times in seconds. */
+export const SPOT = {
+  /** Seen from this far with nothing in between; looked for this often, and marked for this long after losing sight. */
+  range: 600,
+  look: 0.4,
+  keep: 2,
+} as const;
+
 /** What squads shoot with, and how they fight. Distances in metres, times in seconds. */
 export const FIRE = {
   /** How often a squad looks round for something to shoot at. */
@@ -207,4 +215,33 @@ export const NAV = {
   snap: 90,
   /** Tiles kept in memory (each about 25 KB). */
   maxTiles: 220,
+} as const;
+
+/** Squads in online matches (Domination and King of the Hill). Distances in metres, times in seconds. */
+export const MATCH_SQUADS = {
+  /** Squads on each side: two by the helipads, the rest at the motor pool. */
+  perTeam: 4,
+  atPads: 2,
+  /** How far from the pad (or the middle of the motor pool's apron) they stand. */
+  padOut: 22,
+  poolOut: 36,
+  /** A squad that was wiped out starts again from its base after this long. */
+  back: 45,
+  /** Put down within this of a zone, a squad goes there by itself once it has stood for `settle`. */
+  march: 350,
+  settle: 1.5,
+  /** It takes at least this many soldiers for a squad to count as a player in a zone. */
+  holds: 3,
+  /** A pilot's own game is believed for this long before what the player running the match says wins. */
+  trust: 2,
+  /** Nobody takes longer than this to board. */
+  boarding: 45,
+  /** What the player running the match allows a request: where a pilot is drawn trails where they are. */
+  slackReach: 25,
+  slackSpeed: 4,
+  dropReach: 90,
+  dropSpeed: 12,
+  /** The squads go out to everyone this often, and at once on a change (no closer together than `burst`). */
+  every: 1,
+  burst: 0.1,
 } as const;

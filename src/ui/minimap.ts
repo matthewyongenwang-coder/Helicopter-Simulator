@@ -111,6 +111,8 @@ export class Minimap {
   compounds: { x: number; z: number; dead: boolean; hot: boolean; held: boolean }[] = [];
   /** A stranded squad to fetch. */
   rescue: { x: number; z: number } | null = null;
+  /** Squads on the ground, in their side's colour. */
+  squads: { x: number; z: number; color: string }[] = [];
   /** Supply points to mark. */
   supplies: { x: number; z: number }[] = [];
   /** Runways to draw (every airfield, whatever is being flown or driven). */
@@ -301,6 +303,20 @@ export class Minimap {
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.fillText(o.label, px, py + 0.5);
+    }
+
+    // Squads: a head over shoulders, small enough for several at one compound.
+    for (const k of this.squads) {
+      const px = mx(k.x), py = my(k.z);
+      if (px < -5 || py < -5 || px > S + 5 || py > S + 5) continue;
+      c.fillStyle = k.color;
+      c.strokeStyle = 'rgba(0,0,0,0.8)';
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.arc(px, py - 2.6, 1.9, 0, Math.PI * 2);
+      c.roundRect(px - 3.2, py - 0.2, 6.4, 4.2, [2.4, 2.4, 0.6, 0.6]);
+      c.stroke();
+      c.fill();
     }
 
     // Other pilots: blue arrows (team colours in a match), pinned to the edge when out of range.

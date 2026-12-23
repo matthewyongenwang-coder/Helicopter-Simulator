@@ -26,6 +26,9 @@ import { Match, TEAM_COLORS, type Team } from './game/match';
 import { MatchHud } from './ui/matchHud';
 import { MatchView } from './render/matchView';
 import { OUT_OF_BOUNDS } from './game/game';
+import { SquadMatch } from './game/squadMatch';
+import { present } from './game/squads';
+import { radioCall } from './audio/radio';
 import { PilotTags } from './ui/pilotTags';
 import { DOOR_DELAY, DOOR_TRAVEL } from './render/hangar';
 import { Jet } from './sim/jet';
@@ -75,9 +78,7 @@ const game = new Game({
 });
 // A match on the battlefield: its mode from the room code.
 if (match && game.world.arena) {
-  game.match = new Match(match.mode, game.world.arena);
-  // Start again now the match exists: at this team's base, the way this vehicle starts there.
-  game.deploy(game.aircraft, game.findSpawn());
+  game.startMatch(new Match(match.mode, game.world.arena));
 }
 const seedText = seedToString(seed);
 /** This match's room code. */
@@ -292,6 +293,7 @@ function openTitle(): void {
 menu = new Menu(menuRoot, {
   seed,
   session,
+  squads: !match || SquadMatch.in(match),
   matchName: match ? `${GAME_MODES[match.mode].name} · ${roomCode}` : undefined,
   mainMenu,
   settings,
@@ -405,6 +407,9 @@ let rifleTimer = 0;
 let tickTimer = 0;
 let mapTimer = 0;
 
+/** Soldiers through the door so far, for the sound of each. */
+let boots = 0;
+
 /** Sounds for this frame's shooting and blasts. */
 function combatAudio(dt: number): void {
   const h = game.sim.body, c = game.combat;
@@ -471,13 +476,16 @@ function combatAudio(dt: number): void {
     }
   }
   for (const e of game.transportEvents) {
-    if (e.type === 'boarded') audio.chime([660, 880], 0.08, 0.05);
-    else if (e.type === 'landed') audio.chime([880, 660], 0.08, 0.05);
-    else if (e.type === 'captured' || e.type === 'delivered') audio.chime([660, 880, 1320], 0.1, 0.05);
-    else if (e.type === 'stranded') audio.chime([990, 990, 740], 0.09, 0.05);
+    const call = radioCall(e);
+    if (call) audio.radio(call);
+    if (e.type === 'captured' || e.type === 'delivered') audio.chime([660, 880, 1320], 0.1, 0.05);
     else if (e.type === 'healed') audio.chime([990], 0.08, 0.04);
     else if (e.type === 'refused') audio.tone(260, 0.05, 0.1, 'square');
   }
+  // Boots on the floor and on the way out, one soldier at a time.
+  const going = game.transport.status.moving, through = going ? going.done : 0;
+  if (through > boots) audio.boots(going!.rope);
+  boots = through;
   for (const e of game.buildingEvents) {
     if ((e.type !== 'collapsed' && e.type !== 'sheared') || e.quiet) continue;
     const b = e.b, y = b.base;
@@ -578,6 +586,7 @@ const fireMap = new FireMap(overlays, {
     m.pilots = hud.minimap.pilots;
     m.objectives = hud.minimap.objectives;
     m.rescue = hud.minimap.rescue;
+    m.squads = hud.minimap.squads;
   },
   onOpenChange: (open) => {
     if (open) releaseMouse();
@@ -666,6 +675,7 @@ game.onFrame = (dt) => {
       supplyEvents: game.supplyEvents,
       troops: game.transport.status,
       troopEvents: game.transportEvents,
+      foes: game.spotting.seen,
       rescue: game.rescues.status.call,
       taking: game.holds.near(h.pos.x, h.pos.z, 1500),
       held: game.holds.count,
@@ -719,6 +729,10 @@ game.onFrame = (dt) => {
       hud.minimap.compounds = [...game.combat.compounds.values()].map((c) => ({ x: c.site.x, z: c.site.z, dead: c.destroyed, hot: c.engaged, held: c.held }));
       const call = game.rescues.status.call;
       hud.minimap.rescue = call && !call.aboard ? { x: call.x, z: call.z } : null;
+      hud.minimap.squads = [
+        ...game.squads.squads.filter((q) => q.team === game.combat.side && !q.stranded && present(q)),
+        ...game.spotting.seen.map((o) => o.q),
+      ].map((q) => ({ x: q.x, z: q.z, color: TEAM_COLORS[q.team === 0 ? 0 : 1] }));
       hud.minimap.supplies = game.supply.sites;
       hud.minimap.runways = game.world.airfieldsNear(h.pos.x, h.pos.z, 40000);
       hud.minimap.pilots = mp ? [...mp.peers.values()].filter((p) => p.shown).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: game.match ? TEAM_COLORS[p.team] : undefined })) : [];

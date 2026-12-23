@@ -13,7 +13,7 @@
 | 7 | Multiplayer (Cloudflare relay) and a bug and security sweep | **Done** |
 | 8 | Graphics, damage, sound, interface and performance overhaul | **Done** |
 | 9 | Matches for up to 32 players | **Done** |
-| 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Steps 1 to 4 of 6 done: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, and need rescuing |
+| 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Stage 1 done: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, need rescuing, and hold zones in matches |
 
 ## Milestone 1
 

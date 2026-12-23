@@ -1,14 +1,15 @@
 import type { PerkEffects } from '../data/perks';
-import { NAV, ROPE, SQUAD, TRANSPORT, type TroopDoor } from '../data/squads';
+import { NAV, ROPE, SQUAD, TRANSPORT } from '../data/squads';
 import type { VehicleSpec } from '../data/vehicles';
 import type { Body } from '../sim/body';
+import { beside, cabinOf, doorOf, hangRopes, moveRopes, sideOf, type Ride } from './cabin';
 import { count } from './squadFight';
 import type { Cabin, Rope, Squad, SquadSim } from './squads';
 
 type Way = 'in' | 'out';
 
 /** Why the crew cannot do it. */
-export type Refusal = 'seats' | 'full' | 'land' | 'stop' | 'hover' | 'high' | 'heavy' | 'none' | 'ground' | 'way';
+export type Refusal = 'seats' | 'full' | 'land' | 'stop' | 'hover' | 'high' | 'heavy' | 'none' | 'ground' | 'way' | 'enemy' | 'taken';
 
 export type TransportEvent =
   | { type: 'boarded' | 'landed'; men: number }
@@ -22,6 +23,8 @@ export type TransportEvent =
   | { type: 'attacking' | 'cutOff'; name: string }
   /** One moves into the yard of a fallen compound; takes it; or a compound taken has nobody left in it (Holds). */
   | { type: 'securing' | 'captured' | 'abandoned'; name: string }
+  /** In a match: the squad just put down heads for this zone by itself (SquadMatch). */
+  | { type: 'marching'; name: string }
   /** A squad somewhere needs fetching, has been picked up, has reached a supply point, or is gone (Rescues). */
   | { type: 'stranded' | 'rescued' | 'delivered' | 'strandedLost'; men: number; dist: number }
   | { type: 'refused'; why: Refusal; over: number };
@@ -69,8 +72,39 @@ export class Transport {
   private last: Way | null = null;
   private heldFor = -1;
   private heal = 0;
+  /** In a match, squads are shared: one is either all aboard or all on the ground, never split in two. */
+  whole = false;
+  /** Squads may not be put down here (the other team's base, in a match). */
+  closed: ((x: number, z: number) => boolean) | null = null;
+  /** The player's vehicle as its doors and ropes need it; one object, kept up to date. */
+  private ride: Ride | null = null;
 
-  constructor(private sim: SquadSim, private team: 0 | 1 = 0) {}
+  constructor(private sim: SquadSim, public team: 0 | 1 = 0) {}
+
+  /** The squad getting in now (or on its way over), or null. */
+  get taking(): Squad | null {
+    return this.busy?.way === 'in' ? this.busy.q : null;
+  }
+
+  /** The squad getting out now, and whether it is going down ropes. */
+  get leaving(): { q: Squad; rope: boolean } | null {
+    return this.busy?.way === 'out' ? { q: this.busy.q, rope: !!this.busy.ropes } : null;
+  }
+
+  /** In a match: the squad turned out to be someone else's to carry. It is off this vehicle, wherever it was in getting in or out. */
+  forget(q: Squad): void {
+    const k = this.aboard.indexOf(q);
+    if (k >= 0) this.aboard.splice(k, 1);
+    if (this.busy?.q !== q) return;
+    if (this.busy.ropes) for (const r of this.busy.ropes) r.free = true;
+    if (this.busy.coming >= 0) this.sim.halt(q.id);
+    this.busy = null;
+  }
+
+  /** Something to tell the player, from whoever runs the squads. */
+  tell(e: TransportEvent): void {
+    this.events.push(e);
+  }
 
   /** A fresh vehicle: nobody aboard. `on` is false where there are no squads to carry (matches, so far). */
   serve(spec: VehicleSpec, on = true): void {
@@ -101,7 +135,7 @@ export class Transport {
   /** `served`: it stands at a supply point with the crew at work, who see to the wounded aboard as well. */
   update(dt: number, v: Body, held: boolean, perk?: PerkEffects, served = false): void {
     const S = this.status, seats = S.seats;
-    this.moveRopes(dt, v);
+    moveRopes(this.ropes, this.at(v), this, dt);
     if (v.destroyed) {
       this.loseAll(v);
       return;
@@ -228,7 +262,7 @@ export class Transport {
   // ---- In -----------------------------------------------------------------------------------
 
   private fetch(v: Body, q: Squad): void {
-    const cabin = this.cabin(v, sideOf(v, q.x, q.z));
+    const cabin = this.cabin(v, sideOf(this.at(v), q.x, q.z));
     this.last = 'in';
     this.busy = { q, way: 'in', cabin, of: count(q.alive), coming: -1 };
     if (this.sim.nav.clear(q.x, q.z, ...this.doorstep(v, q))) this.sim.board(q, cabin);
@@ -241,8 +275,19 @@ export class Transport {
 
   /** Open ground beside the vehicle, on the squad's side (or behind the ramp). */
   private doorstep(v: Body, q: Squad): [number, number] {
-    const d = this.door, w = this.spec!.body.width / 2;
-    return local(v, d.ramp ? 0 : sideOf(v, q.x, q.z) * (w + 3), d.ramp ? d.z + 2.5 : d.z);
+    const d = this.door, w = this.spec!.body.width / 2, r = this.at(v);
+    return beside(r, d.ramp ? 0 : sideOf(r, q.x, q.z) * (w + 3), d.ramp ? d.z + 2.5 : d.z);
+  }
+
+  /** The vehicle's place now, for its doors and ropes. */
+  private at(v: Body): Ride {
+    const r = this.ride ?? (this.ride = { x: 0, y: 0, z: 0, heading: 0, spec: this.spec! });
+    r.x = v.pos.x;
+    r.y = v.pos.y;
+    r.z = v.pos.z;
+    r.heading = v.att.heading;
+    r.spec = this.spec!;
+    return r;
   }
 
   private carryOn(dt: number, v: Body, still: boolean): void {
@@ -256,7 +301,8 @@ export class Transport {
       const rest = this.sim.cutLoose(q);
       this.release(B.ropes);
       this.busy = null;
-      if (rest) this.aboard.unshift(rest);
+      // In a match those left behind are out of it until the squad starts again from its base.
+      if (rest && (!this.whole || rest === q)) this.aboard.unshift(rest);
       this.events.push(rest ? { type: 'cut', left: count(rest.alive) } : { type: 'landed', men: count(q.alive) });
       return;
     }
@@ -297,6 +343,10 @@ export class Transport {
   // ---- Out ----------------------------------------------------------------------------------
 
   private letOut(v: Body): void {
+    if (this.closed?.(v.pos.x, v.pos.z)) {
+      this.events.push({ type: 'refused', why: 'enemy', over: 0 });
+      return;
+    }
     const at = this.clearing(v);
     if (!at) {
       this.events.push({ type: 'refused', why: 'ground', over: 0 });
@@ -310,11 +360,11 @@ export class Transport {
 
   /** Down ropes from the hover: one on each side, or both out of the back; only one where there is no room to stand under the other. */
   private letDown(v: Body, high: number): void {
-    const h = v.att.heading, top = v.pos.y + ROPE.top;
-    const made = [1, -1].map((s): Rope => {
-      const [x, z] = this.hook(v, s), face = this.door.ramp ? h : h - (s * Math.PI) / 2;
-      return { x, y: top, z, fx: x, fy: this.sim.stand(x, z), fz: z, side: s, out: 0, open: this.footing(x, z), face, free: false, v: 0 };
-    }).filter((r) => r.open);
+    if (this.closed?.(v.pos.x, v.pos.z)) {
+      this.events.push({ type: 'refused', why: 'enemy', over: 0 });
+      return;
+    }
+    const h = v.att.heading, made = hangRopes(this.at(v), this);
     for (const ropes of made.length > 1 ? [made, [made[0]], [made[1]]] : [made]) {
       const at = ropes.length ? this.under(v, ropes, high) : null;
       if (!at) continue;
@@ -327,14 +377,13 @@ export class Transport {
     this.events.push({ type: 'refused', why: 'ground', over: 0 });
   }
 
-  /** Where the rope on one side hangs from. */
-  private hook(v: Body, side: number): [number, number] {
-    const d = this.door;
-    return d.ramp ? local(v, side * ROPE.ramp, d.z + ROPE.out) : local(v, side * (this.spec!.body.width / 2 + ROPE.out), d.z);
+  /** The height a soldier stands at here. */
+  stand(x: number, z: number): number {
+    return this.sim.stand(x, z);
   }
 
   /** Soldiers can stand here. */
-  private footing(x: number, z: number): boolean {
+  footing(x: number, z: number): boolean {
     const y = this.sim.stand(x, z), nav = this.sim.nav;
     return y > NAV.waterLine && nav.open(Math.floor(x / NAV.cell), Math.floor(z / NAV.cell)) === 1 && !nav.solid(x, z, y, 0.5);
   }
@@ -344,7 +393,7 @@ export class Transport {
     for (const r of ROPE.form) {
       if (high < ROPE.low && r < this.spec!.body.width / 2 + SQUAD.holdRadius) continue;
       for (let k = 0; k < (r ? 8 : 1); k++) {
-        const a = (k * Math.PI) / 4, [x, z] = local(v, Math.cos(a) * r, this.door.z + Math.sin(a) * r);
+        const a = (k * Math.PI) / 4, [x, z] = beside(this.at(v), Math.cos(a) * r, this.door.z + Math.sin(a) * r);
         if (this.taken(x, z) || !this.footing(x, z)) continue;
         if (ropes.every((o) => Math.abs(this.sim.stand(x, z) - o.fy) <= 1 + r * 0.45 && this.sim.nav.clear(o.fx, o.fz, x, z))) return { x, z };
       }
@@ -354,25 +403,6 @@ export class Transport {
 
   private release(ropes: Rope[]): void {
     for (const r of ropes) r.free = true;
-  }
-
-  /** The ropes hang from the doors, their feet trailing a little behind; let go, they fall. */
-  private moveRopes(dt: number, v: Body): void {
-    for (let i = this.ropes.length - 1; i >= 0; i--) {
-      const r = this.ropes[i];
-      if (r.free) {
-        r.v += 9.81 * dt;
-        r.y -= r.v * dt;
-        if (r.y <= r.fy + 0.2) this.ropes.splice(i, 1);
-        continue;
-      }
-      const [x, z] = this.hook(v, r.side);
-      const lag = Math.min(1, dt * 2.5);
-      Object.assign(r, { x, z, y: v.pos.y + ROPE.top, fx: r.fx + (x - r.fx) * lag, fz: r.fz + (z - r.fz) * lag });
-      r.fy = this.sim.stand(r.fx, r.fz);
-      r.out = Math.min(1, r.out + (ROPE.fall * dt) / Math.max(1, r.y - r.fy));
-      r.open = this.footing(r.fx, r.fz);
-    }
   }
 
   /** Another squad stands there. */
@@ -388,8 +418,8 @@ export class Transport {
       for (const a of [0, 0.5, -0.5, 1, -1]) {
         for (const side of d.ramp ? [1] : [1, -1]) {
           const out = Math.cos(a) * r, along = Math.sin(a) * r;
-          const from = d.ramp ? local(v, 0, d.z + 1) : local(v, side * (w + 1), d.z);
-          const [x, z] = d.ramp ? local(v, along, d.z + out) : local(v, side * (w + out), d.z + along);
+          const from = d.ramp ? beside(this.at(v), 0, d.z + 1) : beside(this.at(v), side * (w + 1), d.z);
+          const [x, z] = d.ramp ? beside(this.at(v), along, d.z + out) : beside(this.at(v), side * (w + out), d.z + along);
           if (Math.abs(this.sim.stand(x, z) - this.sim.stand(v.pos.x, v.pos.z)) > r * 0.45) continue;
           if (this.taken(x, z)) continue;
           if (nav.clear(from[0], from[1], x, z)) return { x, z, side };
@@ -401,28 +431,13 @@ export class Transport {
 
   // ---- The vehicle --------------------------------------------------------------------------
 
-  private get door(): TroopDoor {
-    return this.spec!.door ?? { z: 0 };
+  private get door() {
+    return doorOf(this.spec!);
   }
 
   /** The way in and out as it stands now. `side`: which side they get out on, 1 right or −1 left. */
   private cabin(v: Body, side: number): Cabin {
-    const d = this.door, w = this.spec!.body.width / 2;
-    const point = (x: number, z: number, door: boolean) => {
-      const p = local(v, x, z);
-      return { x: p[0], z: p[1], door };
-    };
-    return {
-      toward: (px, pz) => {
-        const [x, z] = toLocal(v, px, pz), s = x < 0 ? -1 : 1, off = Math.abs(x);
-        if (d.ramp) {
-          if (z > d.z - 0.3) return point(0, d.z, true);
-          return off < w + 1 ? point(s * (w + 1.6), z, false) : point(s * (w + 1.6), d.z + 0.8, false);
-        }
-        return off < w + 0.4 ? point(s * (w + 1.2), z, false) : point(s * (w + 0.6), d.z, true);
-      },
-      exit: () => (d.ramp ? point(0, d.z + 0.4, true) : point(side * (w + 0.7), d.z, true)),
-    };
+    return cabinOf(() => this.at(v), side);
   }
 
   private loseAll(v: Body): void {
@@ -444,16 +459,3 @@ export class Transport {
     Object.assign(this.status, { aboard: [], moving: null, press: null, hold: null, rope: false, why: null, near: null });
   }
 }
-
-/** A point beside the vehicle: metres to its right, and behind its centre. */
-function local(v: Body, x: number, z: number): [number, number] {
-  const c = Math.cos(v.att.heading), s = Math.sin(v.att.heading);
-  return [v.pos.x + x * c - z * s, v.pos.z + x * s + z * c];
-}
-
-function toLocal(v: Body, wx: number, wz: number): [number, number] {
-  const c = Math.cos(v.att.heading), s = Math.sin(v.att.heading), dx = wx - v.pos.x, dz = wz - v.pos.z;
-  return [dx * c + dz * s, -dx * s + dz * c];
-}
-
-const sideOf = (v: Body, x: number, z: number): number => (toLocal(v, x, z)[0] < 0 ? -1 : 1);

@@ -31,6 +31,8 @@ export interface CombatHudFrame {
   /** Squads aboard and what the crew could do here, and what happened to them this frame. */
   troops: TransportStatus;
   troopEvents: TransportEvent[];
+  /** Enemy squads in view, nearest first. */
+  foes: readonly { q: { x: number; y: number; z: number }; dist: number }[];
   /** A squad waiting to be fetched, or on its way home aboard. */
   rescue: RescueCall | null;
   /** The compound close by that a squad is taking, and how many are held. */
@@ -59,12 +61,16 @@ const REFUSED: Record<Refusal, (over: number) => string> = {
   none: () => `No squad within ${TRANSPORT.reach} m`,
   ground: () => 'No open ground here for soldiers',
   way: () => 'They cannot get to you here',
+  enemy: () => 'Not in the enemy base',
+  taken: () => 'Another pilot has that squad',
 };
 
 const people = (n: number) => `${n} soldier${n === 1 ? '' : 's'}`;
 
 const SVG = 'http://www.w3.org/2000/svg';
 const MARKERS = 8;
+/** Enemy squads marked at once, nearest first. */
+const FOES = 5;
 /** Inbound missiles marked at once, nearest first. */
 const MISSILE_MARKS = 4;
 /** Bombs in the air marked at once. */
@@ -123,6 +129,7 @@ export class CombatHud {
   private lastSupply = '';
   private squadMark = el('div', { class: 'marker squad', 'aria-hidden': 'true' }, soldier());
   private squadLabel = el('span', { class: 'num' });
+  private foeMarks: { root: HTMLElement; label: HTMLElement }[] = [];
   private rescueMark = el('div', { class: 'marker rescue', 'aria-hidden': 'true' }, el('b', {}, soldier()));
   private rescueLabel = el('span', { class: 'num' });
   private troopCard = el('div', { class: 'troop-card hud-panel', 'aria-live': 'polite' });
@@ -198,6 +205,13 @@ export class CombatHud {
     this.supplyCard.append(this.supplyName, this.supplyMeta, el('div', { class: 'bar' }, this.supplyBar));
     this.card.style.display = this.supplyCard.style.display = 'none';
     this.squadMark.append(this.squadLabel);
+    for (let i = 0; i < FOES; i++) {
+      const label = el('span', { class: 'num' });
+      const m = el('div', { class: 'marker squad foe', 'aria-hidden': 'true' }, soldier(), label);
+      m.style.display = 'none';
+      this.foeMarks.push({ root: m, label });
+      root.append(m);
+    }
     this.rescueMark.append(this.rescueLabel);
     this.rescueMark.style.display = 'none';
     for (let i = 0; i < SQUAD.size; i++) this.troopRow.append(soldier());
@@ -271,6 +285,7 @@ export class CombatHud {
       else if (e.type === 'attacking') this.say(`Squad attacking ${e.name}`, 'ok');
       else if (e.type === 'cutOff') this.say(`Squad cannot reach ${e.name} on foot`, 'warn');
       else if (e.type === 'cut') this.say(`Ropes let go · ${people(e.left)} still aboard`, 'warn');
+      else if (e.type === 'marching') this.say(`Squad heading for ${e.name}`, 'ok');
       else if (e.type === 'securing') this.say(`Squad moving in to hold ${e.name}`, 'ok');
       else if (e.type === 'captured') this.say(`${e.name} captured · it stays down while a squad holds it`, 'ok');
       else if (e.type === 'abandoned') this.say(`Nobody left holding ${e.name} · the enemy will be back`, 'warn');
@@ -319,6 +334,14 @@ export class CombatHud {
     this.updateSupply(f);
     this.updateTroops(f);
     this.updateRescue(f);
+    this.foeMarks.forEach((m, i) => {
+      const e = f.alive ? f.foes[i] : undefined, p = e && f.project(e.q.x, e.q.y + 3.2, e.q.z);
+      const on = !!p && p.front && p.x > 0 && p.x < window.innerWidth && p.y > 0 && p.y < window.innerHeight;
+      m.root.style.display = on ? '' : 'none';
+      if (!on) return;
+      m.root.style.transform = `translate(${p.x}px, ${p.y}px)`;
+      m.label.textContent = km(e!.dist);
+    });
   }
 
   /** Where the stranded squad is: always on screen, at the edge when it is out of view, until you are beside it. */

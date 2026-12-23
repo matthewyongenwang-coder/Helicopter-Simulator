@@ -17,7 +17,7 @@ export class RopeView {
   private m = new THREE.Matrix4();
   private down = new THREE.Vector3(0, -1, 0);
 
-  constructor(private engine: Engine, private ropes: readonly Rope[]) {
+  constructor(private engine: Engine, private lists: () => readonly (readonly Rope[])[]) {
     const g = new THREE.CylinderGeometry(THICK, THICK, 1, 6, 1).translate(0, -0.5, 0);
     this.mesh = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ color: 0x6f6a45, roughness: 1 }), MOST);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -28,11 +28,11 @@ export class RopeView {
   }
 
   update(): void {
-    const n = Math.min(MOST, this.ropes.length);
+    const ropes = this.lists().flat(), n = Math.min(MOST, ropes.length);
     this.mesh.visible = n > 0;
     if (!n) return;
     for (let i = 0; i < n; i++) {
-      const r = this.ropes[i];
+      const r = ropes[i];
       this.engine.toScene(r.x, r.y, r.z, this.a);
       this.engine.toScene(r.fx, r.fy, r.fz, this.b).sub(this.a);
       const len = Math.max(0.05, this.b.length());
