@@ -12,7 +12,8 @@ export type Refusal = 'seats' | 'full' | 'land' | 'stop' | 'hover' | 'high' | 'h
 
 export type TransportEvent =
   | { type: 'boarded' | 'landed'; men: number }
-  | { type: 'healed'; men: number }
+  /** One more soldier aboard is back on their feet; `crew`: at a supply point, not by the medic. */
+  | { type: 'healed'; men: number; crew: boolean }
   | { type: 'broken'; way: Way }
   /** The ropes were let go with this many still in the cabin. */
   | { type: 'cut'; left: number }
@@ -159,7 +160,7 @@ export class Transport {
       if (this.heal >= every && this.margin(v) >= SQUAD.soldierMass) {
         this.heal = 0;
         this.sim.revive(hurt);
-        this.events.push({ type: 'healed', men: count(hurt.alive) });
+        this.events.push({ type: 'healed', men: count(hurt.alive), crew: served });
       }
     } else this.heal = 0;
 

@@ -1,8 +1,8 @@
 # Infantry, stage 1: AI squads and troop transport
 
-Status: **steps 1 to 3 are built** (soldiers that stand, walk, shoot, get shot, and ride in
-helicopters and the Bradley). Steps 4 to 6 are not started, except that garrisons came forward from
-step 4, and squad markers and seat counts in the Hangar from step 6.
+Status: **steps 1 to 4 are built** (soldiers that stand, walk, shoot, get shot, ride in helicopters
+and the Bradley, go down ropes, take compounds and need rescuing). Steps 5 and 6 are next. Squad
+markers and seat counts in the Hangar came forward from step 6.
 
 ## The goal
 
@@ -63,6 +63,8 @@ These all go in `src/data/squads.ts` and will be tuned by playing.
 |---|---|
 | Walk, run | 1.8, 4 m/s |
 | Boarding or getting out | One soldier through the door every 0.42 s, after running over: 3 to 8 s. Vehicle stopped (under 1.2 m/s) |
+| Down ropes | From a hover below 30 m, under 3 m/s; 6.5 m/s down, one soldier every 0.6 s |
+| Taking a compound | 15 s alone in the yard |
 | Rifle range, against squads and aircraft | 400 m |
 | Rifle damage to aircraft | 0.004 per hit (a compound machine gun does 0.011) |
 | Launcher, against ground vehicles and compounds | 200 m range, one shot every 12 s, unguided |
@@ -157,7 +159,7 @@ second made too many fights run past 90 s, so it is now 0.055.
 - `src/data/aircraft.ts` and `src/data/vehicles.ts`: a `squads` seat count.
 - `src/data/perks.ts`: the Medevac kit change.
 - `src/ui/combatHud.ts`: a prompt ("Press I to board"), a squad count, and the reason for any refusal.
-- Squads can only get out on open ground or a ground-level helipad, not on roofs or water.
+- Squads can only get out on open ground or a ground-level helipad, not on roofs or water. (Ropes came later, in step 4.)
 - If the vehicle is destroyed, the squad aboard is lost.
 
 Done when: you can fly a squad from the home pad, drop it, pick it up and bring it back, in the
@@ -175,16 +177,26 @@ browser test; a unit test lifts a full Mule off with its engine.
 - The Bradley starts at a motor pool, so squads wait there too.
 - Matches do not have this until step 5: no squads, no prompt.
 
-### 4. Singleplayer missions
+### 4. Singleplayer missions (done)
 
 - Attacking is done: `src/game/assault.ts`. A squad put down within 600 m of a compound goes for the guns, then the buildings, until it falls, then for what is left of the garrison. If there is no way on foot it says so and stays. `tests/game/assault.test.ts` and `tests/e2e/assault.mjs` cover it.
 - Garrisons at compounds are done (step 2), and so are the guns: machine guns and anti-aircraft guns shoot at a squad when it is nearer to them than the player, or when they cannot see the player. Missiles never do.
 - Over 16 real compounds, one squad put down in the middle with no help wins 6, and two win 14.
-- Capture and hold: `Combat.respawnDue` skips a compound while its squad is alive.
-- Rescues: one at a time, 3 to 6 km away, on level ground and at least 1.2 km from any compound.
-- Squads delivered to a supply point return to full strength.
+- Capture and hold: `src/game/holds.ts`. `Combat.respawnDue` skips a compound while a squad is in its yard.
+- Rescues: `src/game/rescue.ts`. One at a time, 3 to 6 km away, on level ground and at least 1.2 km from any compound.
+- Squads delivered to a supply point return to full strength, one soldier every 1.5 s.
+- Ropes, asked for after the checkpoint: from a hover below 30 m, under 3 m/s, with nobody landing.
 
 Done when: a full capture and a full rescue work from takeoff to finish.
+
+Result: `tests/game/assault.test.ts` runs a capture from the first shot to the flag, and
+`tests/game/rescue.test.ts` a rescue from the call to the supply point. `tests/e2e/rappel.mjs` does both in
+the browser, with the flights between places skipped over and the compound blown up directly.
+
+- Two ropes, one on each side or both off the ramp. With a wall under one side, everyone takes the other.
+- One soldier starts every 0.6 s and slides at 6.5 m/s: a squad is down from 20 m in about 8 s.
+- The ropes are let go if the helicopter drifts faster than 6 m/s or climbs over 40 m.
+- A soldier shot on a rope falls from there.
 
 ### 5. Multiplayer
 
@@ -232,6 +244,6 @@ Both steps need the owner's go-ahead at the time.
 
 - Playable soldiers, first-person view and building interiors (stages 2 and 3).
 - Drones. War Thunder's testers named them as a major balance problem.
-- Fast-roping, parachutes and door gunners.
+- Parachutes and door gunners. (Fast-roping was on this list until step 4.)
 - Classes, gun customisation, money and unlocks.
 - Squads that call for their own rides, or drive vehicles.

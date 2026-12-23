@@ -156,7 +156,7 @@ the attitude of the aircraft; all motion comes from where the thrust points.
 | Left click / **F** | Fire the gun (hold) |
 | Right click / **G** | Fire a missile (hold to ripple-fire) |
 | **K** | Release flares |
-| **I** | Pick up or drop off a squad (on the ground, singleplayer) |
+| **I** | Pick up a squad (on the ground); drop it off (on the ground, or down ropes from a low hover) |
 | **R** | Respawn at the last helipad you landed on |
 | **Esc** / **P** | Menu (with Resume) |
 | **`** | Debug read-out |
@@ -228,9 +228,9 @@ below 40 % and the whole compound goes up, then burns for minutes under a column
 A missile's blast also shakes the whole compound, so two or three well-placed missiles bring
 one down. Put the reticle on a compound (or lock a missile onto it) and a card at the top of
 the screen names it and shows its strength, marked **Raiding** while it stands and
-**Secured** once it falls. Two minutes after it falls the enemy moves back in: once you are
+**Destroyed** once it falls. Two minutes after it falls the enemy moves back in: once you are
 more than 1.2 km away the compound is rebuilt at full strength, and a **reoccupied** notice
-tells you it is hostile again.
+tells you it is hostile again. A friendly squad in its yard stops that: see below.
 
 In singleplayer, squads of six soldiers guard the compounds: one at each, and a second outside
 the walls at large ones. They fire rifles at aircraft within 400 m and rockets at ground
@@ -241,7 +241,10 @@ them, and walls and buildings give them cover. Friendly squads (blue bands) figh
 You can carry the friendly ones. Two squads wait where you start, by the home pad or the Bradley's
 motor pool. The Mule, Nightjar, Petrel and Bradley take one squad and the Atlas takes four. Stop
 within 30 m of a squad and press **I**: they run over and climb in. Set down on open ground, press
-**I** again, and they get out and form up. Six soldiers weigh 600 kg, and a helicopter that would be
+**I** again, and they get out and form up. A helicopter does not have to land for that: hold a
+steady hover below 30 m (**X** does it for you) and press **I**, and they slide down two ropes. Stay
+put until they are all out. Fly off early and the ropes are let go: whoever is on them gets down, and
+whoever is still inside stays aboard. Picking them up still takes a landing. Six soldiers weigh 600 kg, and a helicopter that would be
 too heavy refuses them and says by how much. If you crash, whoever is aboard is lost. If you take
 off early, the squad stays behind. In the Atlas, when both are possible, tap **I** for what the
 prompt says and hold it for the other.
@@ -253,6 +256,16 @@ machine guns and anti-aircraft guns fire back at squads within 220 m, or at you 
 them. One squad alone wins about one time in three. Send two, or shoot up the guns yourself first;
 large compounds have two garrison squads.
 Pick them up again with **I** at any time.
+
+Once a compound is down and nobody is left to defend it, a squad nearby walks into the yard. After 15 s
+alone there the compound is **captured**: their blue flag goes up, it turns blue on the minimap, and the
+enemy cannot come back for as long as anyone in that squad is alive and there. Squads holding compounds
+do not count toward the six you can have out, up to ten in all.
+
+Now and then, while you fly a helicopter with seats, a squad is **stranded** 3 to 6 km away with only
+three to five soldiers left. An orange marker shows the way and orange smoke marks the spot. Land by
+them, press **I**, and take them to any supply point. Any friendly squad at a supply point, aboard or on
+the ground beside it, gets its lost soldiers back one by one.
 
 **Supply points** (a green cross on a painted apron, crates and a blinking green beacon;
 green tiles on the minimap, and a green marker on screen for the nearest) stand in open
@@ -424,7 +437,7 @@ covers what was verified, the design decisions and the known issues.
   building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
   into the city and through compound gates on 20 seeds, and shooting: hits, blasts, cover,
   friendly fire, squad against squad, compound garrisons, and squads riding in
-  vehicles and attacking compounds.
+  vehicles, going down ropes, attacking and holding compounds, and being rescued.
 - `node tests/e2e/squads.mjs` walks squads about in a real browser and checks what they cost.
 - `node tests/e2e/firefight.mjs` has squads fight each other and a garrison fire at a hovering
   helicopter, checks what it costs, and saves screenshots.
@@ -432,6 +445,8 @@ covers what was verified, the design decisions and the known issues.
   the Atlas and the Bradley. Add `utility`, `heavy` or `ifv` for just one.
 - `node tests/e2e/assault.mjs` lets a squad out in the middle of a compound and another outside it,
   and checks that they attack by themselves. Add `inside` or `outside` for just one.
+- `node tests/e2e/rappel.mjs` sends squads down ropes, takes a fallen compound and rescues a stranded
+  squad. Add `ropes`, `atlas`, `capture` or `rescue` for just one.
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is
   engaged, dodges a SAM with flares, destroys the compound with guns and missiles, and
   saves screenshots of the explosion to `tests/e2e/out/`.

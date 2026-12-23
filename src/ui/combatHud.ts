@@ -267,7 +267,7 @@ export class CombatHud {
     for (const e of f.troopEvents) {
       if (e.type === 'boarded') this.say(`Squad aboard · ${people(e.men)}`, 'ok');
       else if (e.type === 'landed') this.say(`Squad on the ground · ${people(e.men)}`, 'ok');
-      else if (e.type === 'healed') this.say(`Medic · ${e.men} of ${SQUAD.size} back on their feet`, 'ok');
+      else if (e.type === 'healed') this.say(`${e.crew ? 'Ground crew' : 'Medic'} · ${e.men} of ${SQUAD.size} back on their feet`, 'ok');
       else if (e.type === 'attacking') this.say(`Squad attacking ${e.name}`, 'ok');
       else if (e.type === 'cutOff') this.say(`Squad cannot reach ${e.name} on foot`, 'warn');
       else if (e.type === 'cut') this.say(`Ropes let go · ${people(e.left)} still aboard`, 'warn');
