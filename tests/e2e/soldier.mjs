@@ -1,9 +1,9 @@
 // Playing on foot, end to end in singleplayer: the menu, first person and over the shoulder, all three
 // weapons, walking, kneeling, reloading, getting out of a helicopter and back in, a vehicle from a pad,
-// and going down. Saves screenshots of each step.
+// and the menus. Fighting other players is in footmatch.mjs. Saves screenshots of each step.
 //
 //   node tests/e2e/soldier.mjs            everything
-//   node tests/e2e/soldier.mjs look       one part (look, fight, seats or menu)
+//   node tests/e2e/soldier.mjs look       one part (look, seats or menu)
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,13 +36,6 @@ try {
     await wait(() => window.__game?.ready && window.__game.mode === 'fly', 90000);
     await sleep(1200);
   };
-  /** Turn the eyes: radians clockwise from north, and up. */
-  const face = (yaw, pitch = 0) => get(([y, p]) => {
-    const r = window.__game.rig;
-    r.lookBy(0, 0);
-    r.faceTo?.(y, p);
-  }, [yaw, pitch]);
-
   if (!only || only === 'look') {
     await start('rifleman');
     const at = await get(() => { const g = window.__game, b = g.sim.body; return { kind: b.kind, foot: !!g.foot.body, hands: g.combat.hands?.arm.id, mode: g.rig.mode, ground: b.tel.onGround, dress: document.getElementById('ui').className }; });
