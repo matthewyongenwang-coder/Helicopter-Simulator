@@ -118,7 +118,6 @@ export class ControlsOverlay {
       if (e.target === this.scrim) this.close();
     });
     root.append(this.scrim);
-    this.render();
   }
 
   toggle(): void {
@@ -139,6 +138,8 @@ export class ControlsOverlay {
     this.stopListening();
     this.isOpen = false;
     this.scrim.classList.remove('open');
+    // Its marks look like the ones on the screen: none are left lying about once it is closed.
+    this.body.replaceChildren();
     this.host.onOpenChange(false);
   }
 
