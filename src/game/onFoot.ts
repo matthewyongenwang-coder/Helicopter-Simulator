@@ -426,6 +426,8 @@ export class OnFoot {
     const g = this.g;
     g.sim.actions.releaseAll();
     this.start(g.sim, false);
+    // Left from the pilot's seat, it would stand there without the parts that hid the view.
+    g.showWhole(g.model);
     this.parked.push({ data: g.aircraft, sim: g.sim, model: g.model, arms: g.combat.stow(), aboard: [...g.transport.aboard], age: 0 });
     while (this.parked.length > SEATS.most) this.scrap(this.parked[0]);
   }

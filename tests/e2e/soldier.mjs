@@ -233,6 +233,37 @@ try {
     await page.keyboard.press('Enter');
     await sleep(600);
     check(await get(() => !!window.__game.foot.body && window.__game.foot.parked[0]?.data.id === 'humvee'), 'gets out where they stopped');
+    // Left from the pilot's seat or a gunner's sight, a vehicle still stands there whole.
+    const whole = () => get(() => {
+      const p = window.__game.foot.parked[0], m = p?.model;
+      return { id: p?.data.id, cut: m ? [m.root, m.exterior, m.shell, ...(m.hideInside ?? [])].filter((o) => !o.visible).length : -1, cockpit: m?.cockpit.visible };
+    });
+    const look = (from) => get((d) => { const g = window.__game, b = g.foot.parked[0].sim.body.pos; g.debugCam = d ? { x: b.x + d, y: b.y + d * 0.35, z: b.z - d, tx: b.x, ty: b.y, tz: b.z } : null; }, from);
+    await start('rifleman');
+    await get(() => { const g = window.__game, s = g.supply.all.find((s) => s.serves === 'heli'), b = g.sim.body; b.pos.set(s.x + 14, s.y + 1.2, s.z); b.vel.set(0, 0, 0); });
+    await wait(() => window.__game.foot.offer?.kind === 'depot', 20000);
+    await page.keyboard.press('Enter');
+    await wait(() => !window.__game.foot.body && window.__game.sim.body.tel.onGround);
+    await sleep(600);
+    await page.keyboard.press('Enter');
+    await sleep(500);
+    const asked = await whole();
+    check(asked.cut === 0 && !asked.cockpit, 'a vehicle asked for at a pad stands there whole once left', JSON.stringify(asked));
+    await look(13);
+    await sleep(400);
+    await snap('13-asked');
+    await look(0);
+    for (const [id, presses] of (process.env.EVERY ? process.env.EVERY.split(',').flatMap((v) => [[v, 1], [v, 2]]) : [['mbt', 1], ['mbt', 2], ['ac130', 2]])) {
+      await start(id);
+      await wait(() => window.__game.sim.body.tel.onGround);
+      for (let i = 0; i < presses; i++) await page.keyboard.press('KeyC');
+      await sleep(300);
+      const view = await get(() => (window.__game.rig.sensor ? 'sensor' : window.__game.rig.inside ? 'inside' : window.__game.rig.mode === 'cockpit' ? 'sight' : 'outside'));
+      await page.keyboard.press('Enter');
+      await sleep(300);
+      const w = await whole();
+      check(w.id === id && w.cut === 0 && !w.cockpit, `${id}: whole when left from the ${view} view`, JSON.stringify(w));
+    }
   }
 
   if (!only || only === 'inside') {
