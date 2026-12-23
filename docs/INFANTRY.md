@@ -246,6 +246,25 @@ games against each other over a line with a delay. Eight squads cost the host un
 Result: `tests/e2e/soldier.mjs` plays alone and `tests/e2e/footmatch.mjs` with two players: they see each other, one shoots
 the other, takes a zone, rides, goes down a rope, and goes down with the helicopter.
 
+## Stage 3: interiors, classes and more guns (done)
+
+- **Interiors.** `src/world/interiors.ts` works out the inside of a building from its size and seed: rooms, stairs, furniture, windows.
+  Nothing is sent, because every game works out the same one.
+- Only the buildings within 70 m of someone on foot are open, 16 at most (`src/game/interiors.ts`). The rest stay solid boxes, which is why it costs little.
+- Some stay shut: those on a steep slope, very small ones, and ruins. Squads of soldiers do not go in.
+- **Classes.** Five soldiers in `src/data/soldiers.ts`, each with its own guns, grenades and speed. Their weapons are in `src/data/arms.ts`.
+- **Medic and engineer** (`src/game/aid.ts`). Whoever is hurt works out their own healing from who stands near. That also needs no message.
+- **Grenades** (`src/game/grenades.ts`). The thrower's game decides what the blast hits. Everyone else's draws the same flight.
+
+  | Event | Sent by | Contents |
+  |---|---|---|
+  | `gr` | Whoever throws | Where from, how fast, the fuse, and frag or smoke |
+
+- Smoke blocks the sight of squads, compound guns and missile locks. It lasts about 25 s.
+
+Result: `soldier.mjs classes` fires every gun, `soldier.mjs inside` walks into a city building and a house and up the stairs,
+and `footmatch.mjs` has a medic heal another player.
+
 ## Checks
 
 - **New tests:** `squads.test.ts`, `squadNav.test.ts`, `transport.test.ts` and `squadMatch.test.ts` in `tests/game/`, plus new cases in `tests/net/net.test.ts`.
@@ -263,8 +282,7 @@ Both steps need the owner's go-ahead at the time.
 
 ## Left out on purpose
 
-- Building interiors (stage 3).
 - Drones. War Thunder's testers named them as a major balance problem.
 - Parachutes and door gunners. (Fast-roping was on this list until step 4.)
-- Classes, gun customisation, money and unlocks.
+- Gun customisation, money and unlocks.
 - Squads that call for their own rides, or drive vehicles.

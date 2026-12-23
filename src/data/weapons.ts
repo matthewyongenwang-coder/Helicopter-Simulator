@@ -198,6 +198,8 @@ export interface Loadout {
   mounts?: Record<'heli' | 'jet' | 'ground', { gun?: Partial<GunSpec>; missile?: Partial<MissileSpec> }>;
   /** A soldier's weapons, in the order the number keys pick them. */
   arms?: HandArm[];
+  /** Hand grenades: how many burst, and how many make smoke. */
+  grenades?: [frag: number, smoke: number];
   /** A gunship's side-firing guns (the trigger fires the selected one). */
   battery?: BatteryGun[];
   gun?: GunSpec;
@@ -510,7 +512,12 @@ export const MATCH_RULES = {
   spawnCraterLife: 20,
 };
 
-LOADOUTS.rifleman = { arms: [ARMS.carbine, ARMS.at4, ARMS.stinger], flares: 0, salvo: 0, dispensers: [] };
+const onFoot = (arms: HandArm[], grenades: [number, number]): Loadout => ({ arms, grenades, flares: 0, salvo: 0, dispensers: [] });
+LOADOUTS.rifleman = onFoot([ARMS.carbine, ARMS.at4, ARMS.stinger], [2, 1]);
+LOADOUTS.medic = onFoot([ARMS.smg, ARMS.pistol], [1, 3]);
+LOADOUTS.engineer = onFoot([ARMS.shotgun, ARMS.at4, ARMS.pistol], [2, 1]);
+LOADOUTS.marksman = onFoot([ARMS.marksman, ARMS.pistol], [1, 1]);
+LOADOUTS.gunner = onFoot([ARMS.machinegun, ARMS.pistol], [2, 1]);
 
 /** The loadout as it is in a match (see MATCH_RULES); the open world's is unchanged. */
 export function matchLoadout(id: string, l: Loadout): Loadout {

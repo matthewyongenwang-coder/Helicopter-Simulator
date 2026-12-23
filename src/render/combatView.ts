@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { GRENADES, isTube } from '../data/arms';
 import { COMPOUNDS } from '../data/weapons';
 import { Owner, type Combat, type CombatEvent, type CompoundState, type PartState } from '../game/combat';
 import { TEAM_COLORS } from '../game/match';
 import { PartKind } from '../world/compounds';
+import { grenadeGeometry } from './armModels';
 import type { Effects } from './effects';
 import type { Engine } from './engine';
 import { bombGeometryOf, merge, missileGeometry, paint } from './ordnance';
@@ -365,6 +367,8 @@ export class CombatView {
   private rnd = Math.random;
 
   constructor(private engine: Engine, private fx: Effects, private combat: Combat, private ground: (x: number, z: number) => number) {
+    this.frags = this.grenadeMesh(false);
+    this.cans = this.grenadeMesh(true);
     const ig = new Uint32Array(MAX_TRACERS * 6);
     for (let i = 0; i < MAX_TRACERS; i++) ig.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
     this.tracerGeo.setIndex(new THREE.BufferAttribute(ig, 1));
@@ -427,6 +431,7 @@ export class CombatView {
     this.drawMissiles(dt);
     this.drawBombs();
     this.drawFlares(dt);
+    this.drawGrenades(dt);
     this.runTimeline(dt);
     this.updateDebris(dt);
     this.updateFires(dt);
@@ -437,6 +442,53 @@ export class CombatView {
     const lp = this.light.position;
     this.fx.setBlast(lp.x, lp.y, lp.z, Math.min(3, this.light.intensity / 2200));
     this.screenFlash *= Math.exp(-dt * 3.2);
+  }
+
+  /** Grenades in the air and on the ground, and the clouds smoke grenades keep up. */
+  private drawGrenades(dt: number): void {
+    const G = this.combat.grenades, r = this.rnd, C = GRENADES.cloud;
+    this.frags.count = this.cans.count = 0;
+    for (const g of G.list) {
+      const m = g.smoke ? this.cans : this.frags;
+      if (m.count >= 30) continue;
+      this.engine.toScene(g.x, g.y, g.z, this.gPos);
+      m.setMatrixAt(m.count++, this.gMat.compose(this.gPos, this.gTurn.setFromEuler(this.gEuler.set(g.spin, Math.atan2(g.vx, g.vz), g.still ? Math.PI / 2 : g.spin * 0.6)), this.gOne));
+      // A smoke grenade trails a wisp before it opens.
+      if (g.smoke && dt > 0 && r() < 0.35) this.fx.smoke(g.x, g.y, g.z, (r() - 0.5) * 0.4, 0.4, (r() - 0.5) * 0.4, 0.8, 0.08, 0.5, 0.8, 0.8, 0.78, 0.35, 1, 0.2);
+    }
+    for (const m of [this.frags, this.cans]) {
+      m.visible = m.count > 0;
+      if (m.visible) m.instanceMatrix.needsUpdate = true;
+    }
+    if (dt <= 0) return;
+    for (const c of G.clouds) {
+      const k = Math.min(1, c.age / C.grow), out = C.life - c.age;
+      if (out < 4 || Math.hypot(c.x - this.cam.x, c.z - this.cam.z) > 1800) continue;
+      // Thick at the can, then rolling out along the ground and up.
+      let n = dt * (k < 1 ? 34 : 17);
+      for (; n > 0; n--) {
+        if (n < 1 && r() > n) break;
+        const a = r() * Math.PI * 2, d = Math.sqrt(r()) * C.radius * 0.72 * k, tone = 0.72 + 0.2 * r();
+        this.fx.smoke(c.x + Math.cos(a) * d, c.y + 0.3 + r() * C.height * 0.62 * k, c.z + Math.sin(a) * d, Math.cos(a) * 1.3 * (1.4 - k), 0.35 + r() * 0.3, Math.sin(a) * 1.3 * (1.4 - k), 4 + r() * 1.6, 0.8 + 1.5 * k, 3.6 + r() * 1.6, tone, tone * 0.995, tone * 0.98, 0.72, 0.9, 0.04);
+      }
+    }
+  }
+  private readonly frags: THREE.InstancedMesh;
+  private readonly cans: THREE.InstancedMesh;
+  private readonly gPos = new THREE.Vector3();
+  private readonly gOne = new THREE.Vector3(1, 1, 1);
+  private readonly gMat = new THREE.Matrix4();
+  private readonly gTurn = new THREE.Quaternion();
+  private readonly gEuler = new THREE.Euler();
+
+  private grenadeMesh(smoke: boolean): THREE.InstancedMesh {
+    const m = new THREE.InstancedMesh(grenadeGeometry(smoke), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }), 30);
+    m.count = 0;
+    m.visible = false;
+    m.frustumCulled = false;
+    m.castShadow = true;
+    this.engine.scene.add(m);
+    return m;
   }
 
   // ---- Compounds ---------------------------------------------------------------------
@@ -793,9 +845,9 @@ export class CombatView {
       }
       case 'handFire': {
         const look = e.arm.look, { dx, dy, dz } = e;
-        if (look === 'rifle') {
+        if (!isTube(look)) {
           // In first person the weapon has its own flash; this is the one others see, and the light it throws.
-          if (!this.firstPerson) this.muzzleFlash(e.x, e.y, e.z, dx, dy, dz, 0.34);
+          if (!this.firstPerson) this.muzzleFlash(e.x, e.y, e.z, dx, dy, dz, look === 'shotgun' ? 0.6 : look === 'pistol' || look === 'smg' ? 0.24 : 0.34);
           if (r() < 0.4) fx.smoke(e.x + dx * 0.4, e.y + dy * 0.4, e.z + dz * 0.4, dx * 2, dy * 2 + 0.3, dz * 2, 0.6, 0.12, 0.7, 0.8, 0.79, 0.76, 0.14, 1.6, 0.3);
           break;
         }

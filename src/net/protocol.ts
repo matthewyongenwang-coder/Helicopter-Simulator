@@ -145,6 +145,8 @@ export type GameEvent =
   /** Climbed into player `to`'s vehicle, or out of it. */
   | { k: 'rd'; to: number; on: boolean }
   | { k: 'kill'; by: number }
+  /** A grenade left the sender's hand, `t` seconds from going off: a frag (0) or smoke (1). */
+  | { k: 'gr'; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; s: 0 | 1 }
   | { k: 'flare'; x: number; y: number; z: number }
   | WeatherSnap
   /** Rounds the sender's gun fired since the last one, SHOT_STRIDE numbers each. */
@@ -296,7 +298,7 @@ export function isPose(m: unknown): m is PoseMsg {
  * or players on different versions would see each other in the wrong vehicle.
  */
 export const VEHICLE_CODES = [
-  'scout', 'utility', 'medium', 'heavy', 'attack', 'rescue', 'gunship', 'f16', 'f22', 'f35', 'b52', 'ac130', 'mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee', 'osprey', 'rifleman',
+  'scout', 'utility', 'medium', 'heavy', 'attack', 'rescue', 'gunship', 'f16', 'f22', 'f35', 'b52', 'ac130', 'mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee', 'osprey', 'rifleman', 'medic', 'engineer', 'marksman', 'gunner',
 ] as const;
 
 /**
@@ -409,6 +411,7 @@ export function isEvent(m: unknown): m is EventMsg {
         && [e.b, e.hd, e.t, e.wd, e.ws].every(Number.isFinite) && e.b >= 0 && e.b <= 1 && e.ws >= 0 && e.ws < 80
         && isNums(e.fr, WX_MIX, 1) && e.fr.length === WX_MIX && isNums(e.to, WX_MIX, 1) && e.to.length === WX_MIX
         && (e.set === undefined || typeof e.set === 'boolean');
+    case 'gr': return [e.x, e.y, e.z, e.vx, e.vy, e.vz].every(Number.isFinite) && Number.isFinite(e.t) && e.t >= 0 && e.t < 20 && (e.s === 0 || e.s === 1);
     case 'rd': return isId(e.to) && typeof e.on === 'boolean';
     case 'shot': return isNums(e.b, SHOT_STRIDE, MAX_SHOTS) && e.b.length > 0;
     case 'msl': return isNums(e.m, MSL_STRIDE, MAX_TRACKS);

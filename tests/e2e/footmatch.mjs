@@ -113,6 +113,34 @@ try {
   await a.snap('3-down');
   await b.snap('4-killed');
 
+  // Alpha throws a grenade and smoke: Bravo's game shows both. Then Bravo comes back as a medic on Alpha's side.
+  await b.run(async (s) => {
+    const { VEHICLES } = await import('/src/data/vehicles.ts');
+    window.__net().setTeam(0);
+    window.__game.deploy(VEHICLES.medic, window.__game.findSpawn());
+    window.__threw = [];
+    const G = window.__game.combat.grenades, t = G.throw.bind(G);
+    G.throw = (g) => { window.__threw.push([g.smoke, g.remote]); t(g); };
+  });
+  await a.run(() => { const g = window.__game; g.rig.aimPitch = 0.1; g.sim.body.health = 0.3; });
+  await a.page.keyboard.press('KeyK');
+  await a.page.waitForTimeout(1500);
+  await a.page.keyboard.press('KeyG');
+  await b.wait(() => window.__threw.length === 2, 8000);
+  check(await b.run(() => window.__threw.every((t) => t[1]) && window.__threw[0][0] && !window.__threw[1][0]), 'Bravo sees the smoke and the grenade Alpha threw');
+  await b.wait(() => window.__game.combat.grenades.clouds.length === 1, 8000);
+  const clouds = await Promise.all([a, b].map((p) => p.run(() => { const c = window.__game.combat.grenades.clouds[0]; return [c.x, c.z]; })));
+  check(Math.hypot(clouds[0][0] - clouds[1][0], clouds[0][1] - clouds[1][1]) < 2, 'the smoke is in the same place for both', JSON.stringify(clouds.flat().map(Math.round)));
+  await a.run(() => { const g = window.__game; g.combat.perk = { ...g.combat.perk, fieldRepairTo: 0 }; g.sim.body.health = 0.3; });
+  await a.page.waitForTimeout(1500);
+  check(await a.run(() => window.__game.sim.body.health < 0.31), 'hurt, and nobody near to help');
+  await put(b, { x: site.x + 2.5, z: site.z + 1 }, -Math.PI / 2);
+  await a.wait(() => /Bravo is patching you up/.test(window.__game.aid.text ?? ''), 12000);
+  await a.page.waitForTimeout(400);
+  await a.snap('4-medic');
+  await a.wait(() => window.__game.sim.body.health > 0.99, 12000);
+  check(true, 'Bravo the medic heals Alpha by standing near');
+
   // Bravo comes back on Alpha's side with a helicopter and lands beside Alpha.
   await b.run(async (s) => {
     const { VEHICLES } = await import('/src/data/vehicles.ts');

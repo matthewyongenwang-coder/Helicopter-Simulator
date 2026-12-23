@@ -1,6 +1,6 @@
 import { isAdminPassword } from '../data/admin';
 import { canTransform, isAdminVehicle, isFoot, isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type HeliData, type VehicleKind } from '../data/vehicles';
-import { ON_FOOT } from '../data/arms';
+import { isTube, ON_FOOT } from '../data/arms';
 import { OSPREY_GROUND, OSPREY_JET } from '../data/osprey';
 import { bombCount, LOADOUTS } from '../data/weapons';
 import { perksOf } from '../data/perks';
@@ -637,7 +637,8 @@ export class Menu {
           ]
           : isFoot(d)
             ? [
-              ['Carries', 'All three weapons at once'],
+              ['Grenades', l?.grenades ? `${l.grenades[0]} frag, ${l.grenades[1]} smoke` : 'None'],
+              ['Speed', `${fmt(d.move.sprint * 3.6)} km/h at a sprint`],
               ['Vehicles', 'Get in and out of any that stands still'],
             ]
             : [];
@@ -664,7 +665,7 @@ export class Menu {
         l?.arms
           ? el('div', { class: 'arms' },
             tile('health', 'Health', `${hp}`, 'HP'),
-            ...l.arms.map((a) => tile(a.look === 'rifle' ? 'gun' : 'missile', a.short, String(a.mag + a.spare), a.look === 'rifle' ? `rounds, ${a.mag} a magazine` : a.missile ? 'locks on to aircraft' : 'against armour')),
+            ...l.arms.map((a) => tile(isTube(a.look) ? 'missile' : 'gun', a.short, String(a.mag + a.spare), !isTube(a.look) ? `rounds, ${a.mag} a magazine` : a.missile ? 'locks on to aircraft' : 'against armour')),
           )
           : bomber
           ? el('div', { class: 'arms' },

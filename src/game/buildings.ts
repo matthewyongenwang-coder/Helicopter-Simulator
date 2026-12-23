@@ -74,7 +74,7 @@ interface Dealt {
 /** `remote`: another player did it. `quiet`: it happened earlier, or out of sight, so it is simply there: no dust, no noise. */
 export type BuildingEvent =
   /** `by` and `n`: whose strike on the building it is and which of theirs, the same in every player's game. */
-  | { type: 'damaged'; b: Building; x: number; y: number; z: number; nx: number; ny: number; nz: number; amount: number; blast: boolean; by: string; n: number; quiet?: boolean }
+  | { type: 'damaged'; b: Building; x: number; y: number; z: number; nx: number; ny: number; nz: number; amount: number; blast: boolean; by: string; n: number; quiet?: boolean; inner?: boolean }
   | { type: 'sheared'; b: Building; from: number; quiet?: boolean }
   | { type: 'collapsed'; b: Building; remote?: boolean; quiet?: boolean };
 
@@ -183,6 +183,11 @@ export class BuildingDamage {
     const b = this.building(hit.cell, hit.o, data, x0, z0);
     if (b.down) return;
     const dmg = amount * (amount >= HEAVY_ROUND ? 1 : SMALL_ARMS);
+    if (hit.inner) {
+      // Something in one of its rooms: marked here, and no harm to the building.
+      this.events.push({ type: 'damaged', b, x: hit.x, y: hit.y, z: hit.z, nx: hit.nx, ny: hit.ny, nz: hit.nz, amount: Math.min(dmg, 30), blast: false, by: this.me, n: 0, inner: true });
+      return;
+    }
     this.strike({ type: 'damaged', b, x: hit.x, y: hit.y, z: hit.z, nx: hit.nx, ny: hit.ny, nz: hit.nz, amount: dmg, blast: false });
   }
 

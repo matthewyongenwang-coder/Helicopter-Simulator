@@ -2,7 +2,7 @@
 
 A browser combined-arms game: helicopters, jets and ground vehicles in a seeded world.
 Singleplayer is an endless open world with enemy outposts; multiplayer is a bounded
-battlefield for two teams with four game modes. Fight on foot, or in one of nineteen vehicles (seven helicopters,
+battlefield for two teams with four game modes. Fight on foot as one of five kinds of soldier, or in one of nineteen vehicles (seven helicopters,
 the F-16, F-22 and F-35, the B-52 and AC-130, a main battle tank, an IFV, an anti-aircraft
 gun truck, a SAM truck, a rocket launcher, a turreted humvee, and an Osprey for admins that
 turns from helicopter to jet to ground vehicle), each on its own 6-DOF model at a fixed 120 Hz. Everything
@@ -98,8 +98,17 @@ through does nothing. Tanks are thickest at the front.
 ## On foot
 
 Pick **Infantry** in the Hangar to start as a soldier, or press **Enter** to climb out of a helicopter
-or ground vehicle that has stopped on the ground. You carry a rifle, an anti-tank launcher (it drops
-with distance: the sight shows the range) and a shoulder-fired missile that needs a lock on an aircraft.
+or ground vehicle that has stopped on the ground (as the soldier you last played).
+
+| Soldier | Carries | Good at |
+|---|---|---|
+| **Rifleman** | Rifle, anti-tank launcher, anti-air missile | A bit of everything |
+| **Medic** | Submachine gun, pistol, three smoke grenades | Heals team mates within 7 m, and in singleplayer gets a squad's fallen soldiers back up |
+| **Engineer** | Shotgun, anti-tank launcher, pistol | Repairs friendly vehicles that stand within 7 m |
+| **Marksman** | Scoped rifle, pistol | Two hits kill, or one to the head |
+| **Machine gunner** | Belt-fed machine gun, pistol | A hundred rounds without a reload; steadiest on one knee |
+
+The launcher's rocket drops with distance (the sight shows the range). The missile needs a lock on an aircraft.
 
 | Key | Action |
 |---|---|
@@ -110,10 +119,14 @@ with distance: the sight shows the range) and a shoulder-fired missile that need
 | Left click | Fire |
 | Right click | Aim through the sights |
 | **1** **2** **3** or **T** | Choose a weapon |
+| **G** | Throw a grenade: it goes off after about 3 s, so mind the bounce |
+| **K** | Throw smoke: nobody, soldiers and guns included, sees through it for about 25 s |
 | **R** | Reload |
 | **C** | Over the shoulder, or through your own eyes |
 | **Enter** | Get in or out of a vehicle |
 
+- Many buildings can be entered. Walk in at the door: there are rooms, furniture, windows to shoot from, and
+  stairs to the upper floors. If the building comes down with you inside, so do you.
 - In singleplayer your vehicle stays where you left it, and you can get back in.
 - In a match, **Enter** beside a team mate's stopped helicopter or ground vehicle gets you a ride. Get out
   when it stops on the ground, or go down a rope from a hover below 30 m. If it is shot down, so are you.
@@ -483,8 +496,9 @@ covers what was verified, the design decisions and the known issues.
   and checks that they attack by themselves. Add `inside` or `outside` for just one.
 - `node tests/e2e/rappel.mjs` sends squads down ropes, takes a fallen compound and rescues a stranded
   squad. Add `ropes`, `atlas`, `capture` or `rescue` for just one.
-- `node tests/e2e/soldier.mjs` plays as a soldier: walking, shooting, getting in and out, and the menus.
-- `node tests/e2e/footmatch.mjs` has two players on foot in one match, through a local relay.
+- `node tests/e2e/soldier.mjs` plays as a soldier: walking, shooting, every class's guns, grenades and smoke,
+  getting in and out, inside buildings, and the menus. Add `look`, `classes`, `seats`, `inside` or `menu` for just one.
+- `node tests/e2e/footmatch.mjs` has two players on foot in one match, healing and smoke included, through a local relay.
 - `node tests/e2e/matchsquads.mjs` has two players share the squads of one Domination match, through a
   relay running locally (`RELAY=ws://localhost:8787`).
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is

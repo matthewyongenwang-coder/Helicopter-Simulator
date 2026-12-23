@@ -10,7 +10,7 @@ import { buildHeliModel, loft, type HeliModel } from './heliModel';
 import { bombGeometry, merge, paint as tint } from './ordnance';
 import { buildOspreyModel, restOsprey, type OspreyMotion, type OspreyParts } from './ospreyModel';
 import { CrewStation, GunshipDeck, JetCockpit, jetTub, type CrewGeo } from './vehicleInteriors';
-import { soldierGeometry } from './squadView';
+import { arm, soldierGeometry } from './squadView';
 import { weather } from './weathering';
 import { buildB52Model } from './b52Model';
 
@@ -1607,8 +1607,9 @@ export function buildGroundModel(d: GroundData): VehicleModel {
 }
 
 /** Someone on foot, for the menu: in the world, players' soldiers are drawn with the squads. */
-function buildSoldierModel(): VehicleModel {
+function buildSoldierModel(id: string): VehicleModel {
   const root = new THREE.Group(), exterior = new THREE.Group(), geo = soldierGeometry();
+  arm(geo, LOADOUTS[id]?.arms?.[0].look ?? 'rifle');
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 });
   // The team's bands, in khaki.
   const col = geo.attributes.color, badge = geo.attributes.badge;
@@ -1630,7 +1631,7 @@ function buildSoldierModel(): VehicleModel {
 
 /** Model for any vehicle. */
 export function buildVehicleModel(spec: VehicleSpec): VehicleModel {
-  if (isFoot(spec)) return buildSoldierModel();
+  if (isFoot(spec)) return buildSoldierModel(spec.id);
   // One model for all its shapes, whichever of them is asked for.
   if (spec.id === OSPREY_ID) {
     const o = buildOspreyModel(OSPREY_HELI);

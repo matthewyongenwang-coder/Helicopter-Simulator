@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PROPS } from '../data/world';
 import { TREE_STRIDE, type ForestCell } from '../world/forest';
+import { FACADE, HOUSE } from '../world/interiors';
 import { BOAT_STRIDE, BOX_STRIDE, HOUSE_STRIDE, PAD_STRIDE, POLE_STRIDE, SLAB_STRIDE, type StructureCell } from '../world/structures';
 import type { JobHandle, WorkerPool } from '../world/workerPool';
 import type { Engine } from './engine';
@@ -100,6 +101,11 @@ export interface PropCallbacks {
   isFelled?(key: string): boolean;
 }
 
+/** Whether a building's windows and doors stand open (and for how many storeys): see world/interiors.ts, whose sizes these are. */
+const OPEN_GLSL = /* glsl */ `varying float vOpen;
+bool bWithin(vec2 p, vec2 lo, vec2 hi) { return all(greaterThan(p, lo)) && all(lessThan(p, hi)); }
+`;
+const num = (x: number) => x.toFixed(4);
 const HASH_GLSL = /* glsl */ `
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -186,17 +192,18 @@ export class PropSystem {
     this.mBuilding.onBeforeCompile = (sh) => {
       sh.uniforms.uNight = night;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec2 aStyle;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;')
+        .replace('#include <common>', '#include <common>\nattribute vec2 aStyle;\nattribute float aOpen;\nvarying float vOpen;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;')
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
           vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
           vLocal = position * vSize;
           vFaceN = normal;
-          vStyle = aStyle;`,
+          vStyle = aStyle;
+          vOpen = aOpen;`,
         );
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;\n${HASH_GLSL}
+        .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;\n${OPEN_GLSL}${HASH_GLSL}
 // An anti-aliased 0..1 window between lo and hi along x, softened by w.
 float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo + w, x) - smoothstep(hi - w, hi + w, x); }`)
         .replace(
@@ -256,6 +263,24 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
               amt = mix(amt, mix(shop, 0.6, smoothstep(0.12, 0.4, sw)), ground);
               id = mix(id, vec2(floor(uv.x / 4.2), -7.0) + vFaceN.xz * 31.0, ground);
 
+              // The way in: a doorway in the shop front just right of the middle.
+              float bHalf = (abs(vFaceN.x) > 0.5 ? vSize.z : vSize.x) * 0.5;
+              float way = (1.0 - crown) * step(${num(FACADE.doorHalf)}, bHalf);
+              float shut = way * step(${num(FACADE.doorLo)}, uv.x) * step(uv.x, ${num(FACADE.doorHi)}) * step(y, ${num(FACADE.doorTop)});
+              if (vOpen > 0.5) {
+                if (shut > 0.5) discard;
+                float k = floor(uv.x / ${num(FACADE.shop)});
+                vec2 a = vec2((k + ${num(FACADE.shopLo)}) * ${num(FACADE.shop)}, ${num(FACADE.sill)});
+                vec2 b = vec2((k + ${num(FACADE.shopHi)}) * ${num(FACADE.shop)}, tower > 0.5 ? ${num(FACADE.lobbyTop)} : ${num(FACADE.shopTop)});
+                if (a.x > -bHalf + 0.3 && b.x < bHalf - 0.3) {
+                  if (bWithin(vec2(uv.x, y), a + 0.05, b - 0.05)) discard;
+                  // The sill is walled up to where people can crouch behind it, and the frame is left.
+                  if (y < b.y) amt = 0.0;
+                }
+                float c = (g.x - f.x + 0.5) * pitch, r = ww * pitch;
+                if (y > ${num(FACADE.floor)} && y < vOpen * ${num(FACADE.floor)} && c - r > -bHalf + 0.3 && c + r < bHalf - 0.3 && abs(uv.x - c) < r - 0.05 && f.y > ${num(FACADE.winLo)} + 0.014 && f.y < ${num(FACADE.winHi)} - 0.014) discard;
+              }
+
               // A parapet coping along the top, where there are no windows.
               float cap = smoothstep(vSize.y - 1.5, vSize.y - 1.3, vLocal.y) * (1.0 - glassy * 0.6);
               amt *= 1.0 - cap;
@@ -292,6 +317,14 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
                 solid *= 1.0 - 0.14 * fine * step(f.y, 0.035);
               }
               col = mix(solid, glass, amt);
+              // Shut: two leaves of dark metal with a pale frame.
+              if (shut > 0.5) {
+                vec2 q = vec2((uv.x - ${num(FACADE.doorLo)}) / ${num(FACADE.doorHi - FACADE.doorLo)}, y / ${num(FACADE.doorTop)});
+                float rimD = 1.0 - step(0.05, q.x) * step(q.x, 0.95) * step(q.y, 0.96);
+                float leaf = step(abs(q.x - 0.5), 0.012) + step(abs(abs(q.x - 0.5) - 0.07), 0.012) * step(0.4, q.y) * step(q.y, 0.55);
+                col = mix(mix(vec3(0.2, 0.23, 0.25) * (0.8 + 0.5 * hb), vec3(0.08), min(1.0, leaf)), vec3(0.6, 0.59, 0.56), rimD);
+                amt = 0.0;
+              }
               col *= mix(0.62, 1.0, smoothstep(0.0, 4.0, y));
 
               bRough = mix(mix(0.9, 0.3, glassy), mix(0.14, 0.04 + 0.1 * ph, glassy), amt);
@@ -315,12 +348,41 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     this.mHouse.onBeforeCompile = (sh) => {
       sh.uniforms.uNight = night;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec3 aWall;\nattribute vec3 aRoof;\nattribute float part;\nvarying vec3 vHouse;\nvarying float vPart;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHouse = mix(aWall, aRoof, part);\nvPart = part;');
+        .replace('#include <common>', '#include <common>\nattribute vec3 aWall;\nattribute vec3 aRoof;\nattribute float part;\nattribute float aOpen;\nvarying float vOpen;\nvarying vec3 vHouse;\nvarying float vPart;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHouse = mix(aWall, aRoof, part);\nvPart = part;\nvOpen = aOpen;\nvSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));\nvLocal = position * vSize;\nvFaceN = normal;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying vec3 vHouse;\nvarying float vPart;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = vHouse;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.74, 0.42) * 0.05 * uNight * (1.0 - vPart);');
+        .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vHouse;\nvarying float vPart;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\n${OPEN_GLSL}${HASH_GLSL}`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float hLit = 0.0;
+          diffuseColor.rgb = vHouse;
+          if (vPart < 0.5) {
+            bool front = abs(vFaceN.z) > 0.5;
+            float u = front ? vLocal.x : vLocal.z, y = vLocal.y - 0.4, H = vSize.y - 0.4;
+            float half_ = (front ? vSize.x : vSize.z) * 0.5;
+            float px = max(fwidth(u), fwidth(y));
+            float near = 1.0 - smoothstep(0.15, 0.5, px);
+            float k = floor(abs(u) / ${num(HOUSE.pitch)}), c = (k + 0.5) * ${num(HOUSE.pitch)};
+            float l = floor(y / ${num(HOUSE.storey)}), v = y - l * ${num(HOUSE.storey)};
+            // One window to every bay on each storey, and a door in the middle of the front and the back.
+            if (y > 0.0 && l < (H > ${num(HOUSE.twoFrom)} ? 2.0 : 1.0) && c + ${num(HOUSE.half)} < half_ - ${num(HOUSE.edge)}) {
+              vec2 p = vec2(abs(abs(u) - c), abs(v - ${num((HOUSE.sill + HOUSE.top) / 2)})), r = vec2(${num(HOUSE.half)}, ${num((HOUSE.top - HOUSE.sill) / 2)});
+              if (p.x < r.x && p.y < r.y) {
+                bool rim = p.x > r.x - 0.06 || p.y > r.y - 0.06;
+                if (vOpen > l + 0.5 && !rim) discard;
+                float id = hash12(vec2(k + l * 7.0 + (u > 0.0 ? 3.0 : 0.0) + vFaceN.x * 11.0 + vFaceN.z * 17.0, vSize.x * 3.1 + vSize.z));
+                hLit = (1.0 - float(rim)) * step(1.0 - 0.45 * uNight, id) * uNight;
+                diffuseColor.rgb = mix(vHouse * 0.8, rim || p.x < 0.025 ? vec3(0.62, 0.6, 0.55) : vec3(0.035, 0.045, 0.055), near);
+              } else if (p.x < r.x + 0.1 && v < ${num(HOUSE.sill)} && v > ${num(HOUSE.sill)} - 0.1) diffuseColor.rgb = mix(vHouse, vec3(0.5, 0.48, 0.44), near);
+            }
+            if (front && y > 0.0 && abs(u) < ${num(HOUSE.doorHalf)} && y < ${num(HOUSE.doorTop)}) {
+              bool rim = abs(u) > ${num(HOUSE.doorHalf)} - 0.07 || y > ${num(HOUSE.doorTop)} - 0.07;
+              if (vOpen > 0.5 && !rim) discard;
+              diffuseColor.rgb = mix(vHouse * 0.85, rim ? vec3(0.6, 0.58, 0.53) : vec3(0.13, 0.07, 0.035) * (0.8 + 0.4 * step(0.05, abs(fract(u * 3.3) - 0.5))), near);
+            }
+            // Damp and dirt toward the ground.
+            diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(-0.1, 0.9, y));
+          }`)
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.74, 0.42) * (0.03 * uNight * (1.0 - vPart) + 0.5 * hLit);');
     };
 
     // Roads and streets: asphalt with painted lines.
@@ -602,6 +664,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         style[i * 2 + 1] = b[o + 8];
       }
       geo.setAttribute('aStyle', new THREE.InstancedBufferAttribute(style, 2));
+      geo.setAttribute('aOpen', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
       mesh.castShadow = mesh.receiveShadow = true;
       this.addPart(rec, mesh, Infinity);
       this.stats.buildings += n;
@@ -619,6 +682,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         WALLS[h[o + 7] % WALLS.length].toArray(wall, i * 3);
         ROOFS[h[o + 8] % ROOFS.length].toArray(roof, i * 3);
       }
+      geo.setAttribute('aOpen', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
       geo.setAttribute('aWall', new THREE.InstancedBufferAttribute(wall, 3));
       geo.setAttribute('aRoof', new THREE.InstancedBufferAttribute(roof, 3));
       mesh.castShadow = mesh.receiveShadow = true;
@@ -905,6 +969,21 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
 
   private standing(cell: string, x: number, z: number): Tracked[] | undefined {
     return this.structures.get(cell)?.buildings?.get(spot(x, z));
+  }
+
+  /** Open a building's doors and windows on this many storeys (0 shuts them): its inside is drawn by InteriorView. */
+  openBuilding(cell: string, x: number, z: number, storeys: number): void {
+    // The body, not the crown on top of it.
+    const t = this.standing(cell, x, z)?.reduce((a, b) => (b.m.elements[13] < a.m.elements[13] ? b : a));
+    const at = t?.mesh.geometry.getAttribute('aOpen') as THREE.InstancedBufferAttribute | undefined;
+    if (!t || !at) return;
+    at.setX(t.i, storeys);
+    at.needsUpdate = true;
+  }
+
+  /** How far into the night it is, for other things that light up. */
+  get nightUniform(): { value: number } {
+    return this.night;
   }
 
   /** A building came down: stop drawing it (its rubble is drawn elsewhere). `x`, `z` are cell-relative. */
