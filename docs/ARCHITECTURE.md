@@ -146,6 +146,9 @@ One seed drives everything. All generation is a deterministic function of positi
   `Combat` knows soldiers only through its `Troops` interface, and `blast()` reaches them once for
   every kind of explosion.
 - `Garrisons` puts enemy squads at compounds near the player, in singleplayer only.
+- `Assault` (`src/game/assault.ts`) sends friendly squads near a compound from one target to the next,
+  in singleplayer only. It only gives orders to a squad with nothing else to do. The shooting is
+  `SquadFight`'s: rifles wear a part down at a set rate, a rocket does its harm where it lands.
 - `Transport` (`src/game/transport.ts`) decides who may get in or out, where, and what they weigh
   (`Body.cargo`). It hands `SquadSim` a `Cabin`, which knows the doors, and the soldiers do the rest.
   A squad aboard is taken out of `SquadSim` and put back when it gets out. While a squad is half in,

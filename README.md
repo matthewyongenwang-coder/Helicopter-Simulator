@@ -246,6 +246,12 @@ too heavy refuses them and says by how much. If you crash, whoever is aboard is 
 off early, the squad stays behind. In the Atlas, when both are possible, tap **I** for what the
 prompt says and hold it for the other.
 
+Squads attack by themselves. Let one out within 600 m of a compound's walls and it jogs in, stops to
+fight whoever it meets, shoots up the guns first and then rockets the buildings until the compound
+falls. A message tells you when it sets off, or that there is no way there on foot. One squad can take
+a small compound; bring two or more, or your own guns, to a large one, which has two garrison squads.
+Pick them up again with **I** at any time.
+
 **Supply points** (a green cross on a painted apron, crates and a blinking green beacon;
 green tiles on the minimap, and a green marker on screen for the nearest) stand in open
 fields every few kilometres, well out of reach of the compounds. The helipad you start from
@@ -415,12 +421,15 @@ covers what was verified, the design decisions and the known issues.
   changes of shape and its password, crater digging,
   building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
   into the city and through compound gates on 20 seeds, and shooting: hits, blasts, cover,
-  friendly fire, squad against squad, compound garrisons, and squads riding in vehicles.
+  friendly fire, squad against squad, compound garrisons, and squads riding in
+  vehicles and attacking compounds.
 - `node tests/e2e/squads.mjs` walks squads about in a real browser and checks what they cost.
 - `node tests/e2e/firefight.mjs` has squads fight each other and a garrison fire at a hovering
   helicopter, checks what it costs, and saves screenshots.
 - `node tests/e2e/transport.mjs` picks a squad up, sets it down and brings it home in the Mule,
   the Atlas and the Bradley. Add `utility`, `heavy` or `ifv` for just one.
+- `node tests/e2e/assault.mjs` lets a squad out in the middle of a compound and another outside it,
+  and checks that they attack by themselves. Add `inside` or `outside` for just one.
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is
   engaged, dodges a SAM with flares, destroys the compound with guns and missiles, and
   saves screenshots of the explosion to `tests/e2e/out/`.

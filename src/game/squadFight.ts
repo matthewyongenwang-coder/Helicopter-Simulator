@@ -1,5 +1,6 @@
-import { FIRE, SQUAD } from '../data/squads';
-import { Owner, type Combat, type PlayerState, type Struck, type Troops } from './combat';
+import { ASSAULT, FIRE, SQUAD } from '../data/squads';
+import { PartKind } from '../world/compounds';
+import { Owner, type Combat, type CompoundState, type PartState, type PlayerState, type Struck, type Troops } from './combat';
 import { kneels, present, type Squad, type SquadSim } from './squads';
 
 /**
@@ -24,6 +25,8 @@ interface Fighter {
   look: number;
   /** The squad being fought, or null (the player, or nobody). */
   foe: Squad | null;
+  /** The gun or building of a compound being shot at, or null. */
+  part: { c: CompoundState; q: PartState } | null;
   /** The player's ground vehicle is within the launcher's reach and in view. */
   vehicle: boolean;
   /** Until the launcher is ready again. */
@@ -46,7 +49,7 @@ export class SquadFight implements Troops {
     let f = this.fighters.get(q.id);
     if (!f) {
       f = {
-        look: this.rand() * FIRE.look, foe: null, vehicle: false, rocket: FIRE.launcher.aim, harm: 0, next: this.toll(), reach: SQUAD.size * SQUAD.spacing,
+        look: this.rand() * FIRE.look, foe: null, part: null, vehicle: false, rocket: FIRE.launcher.aim, harm: 0, next: this.toll(), reach: SQUAD.size * SQUAD.spacing,
         guns: q.soldiers.map(() => ({ cool: 0.3 + this.rand() * 1.2, burst: 0, shot: 0, bx: 0, by: 0, bz: 0 })),
       };
       this.fighters.set(q.id, f);
@@ -73,7 +76,7 @@ export class SquadFight implements Troops {
       f.reach = r;
       if (q.ride) {
         // Climbing in or out, nobody shoots; look round straight after.
-        q.target = f.foe = null;
+        q.target = f.foe = f.part = null;
         f.vehicle = false;
         f.look = 0;
         continue;
@@ -88,7 +91,11 @@ export class SquadFight implements Troops {
         t.x = at.x;
         t.y = at.y + (f.foe ? 1 : 0);
         t.z = at.z;
-        if (f.foe) {
+        if (f.part) {
+          Object.assign(t, aimAt(f.part.q));
+          this.batter(q, f, f.part, dt);
+          this.rifles(q, f, dt, t.x, t.y, t.z, null, p);
+        } else if (f.foe) {
           this.wear(q, f, f.foe, dt);
           this.rifles(q, f, dt, t.x, t.y, t.z, null, p);
         } else {
@@ -97,14 +104,16 @@ export class SquadFight implements Troops {
         }
       }
       f.rocket -= dt;
-      if (!f.vehicle || !p.alive) f.rocket = Math.max(f.rocket, FIRE.launcher.aim);
-      else if (f.rocket <= 0) this.rocket(q, f, p);
+      if (f.part) {
+        if (f.rocket <= 0) this.rocket(q, f, aimAt(f.part.q), null, f.part.q);
+      } else if (!f.vehicle || !p.alive) f.rocket = Math.max(f.rocket, FIRE.launcher.aim);
+      else if (f.rocket <= 0) this.rocket(q, f, p, p);
     }
   }
 
-  /** What to shoot at: the player if they are an enemy, or the nearest enemy squad, whichever is closer and in view. */
+  /** What to shoot at: the player if they are an enemy, or the nearest enemy squad, whichever is closer and in view. The player's own squads take on compounds when there is neither. */
   private choose(q: Squad, f: Fighter, p: PlayerState): void {
-    f.foe = null;
+    f.foe = f.part = null;
     f.vehicle = false;
     // On the run nobody stops to shoot.
     if (q.run && q.state === 'move') {
@@ -121,8 +130,8 @@ export class SquadFight implements Troops {
         ground = f.vehicle = !!p.ground;
       }
     }
-    // One walking somewhere only stops for a squad that is close.
-    const reach = Math.min(best, q.state === 'move' ? FIRE.squad.halt : FIRE.rifle.range);
+    // One walking somewhere, or with a compound to attack, only stops for a squad that is close.
+    const reach = Math.min(best, q.state === 'move' || q.eager ? FIRE.squad.halt : FIRE.rifle.range);
     let foe: Squad | null = null, fd = reach;
     for (const o of this.sim.squads) {
       if (o.team === q.team || !present(o)) continue;
@@ -136,7 +145,8 @@ export class SquadFight implements Troops {
       f.foe = foe;
       ground = true;
     }
-    if (!foe && best === Infinity) q.target = null;
+    if (!foe && q.team === this.combat.side && (f.part = this.partInView(ex, ey, ez))) q.target = { ...aimAt(f.part.q), ground: true };
+    else if (!foe && best === Infinity) q.target = null;
     else {
       const t = q.target ?? (q.target = { x: 0, y: 0, z: 0, ground });
       t.ground = ground;
@@ -144,6 +154,35 @@ export class SquadFight implements Troops {
       t.x = at.x;
       t.y = at.y;
       t.z = at.z;
+    }
+  }
+
+  /** The nearest part of a compound worth shooting at from here: the guns first, then the rest. */
+  private partInView(x: number, y: number, z: number): Fighter['part'] {
+    const near: { c: CompoundState; q: PartState; d: number }[] = [];
+    for (const c of this.combat.active) {
+      if (c.destroyed || Math.hypot(c.site.x - x, c.site.z - z) > c.site.half * 1.5 + ASSAULT.engage) continue;
+      for (const q of c.parts) {
+        const d = Math.hypot(q.cx - x, q.cz - z);
+        if (!q.dead && d < ASSAULT.engage) near.push({ c, q, d: q.type.weapon ? d : d + ASSAULT.engage });
+      }
+    }
+    near.sort((a, b) => a.d - b.d);
+    for (const n of near) {
+      const a = aimAt(n.q);
+      if (this.combat.sight(x, y, z, a.x, a.y, a.z, n.q)) return { c: n.c, q: n.q };
+    }
+    return null;
+  }
+
+  /** Rifles on a gun or a building: crews and thin metal soon give way, walls hardly at all. */
+  private batter(q: Squad, f: Fighter, at: NonNullable<Fighter['part']>, dt: number): void {
+    const k = at.q.def.kind, solid = k === PartKind.Command || k === PartKind.Barracks;
+    this.combat.damagePart(at.c, at.q, count(present(q)) * ASSAULT.rifle * (solid ? ASSAULT.solid : 1) * dt, false);
+    if (at.q.dead) {
+      f.part = null;
+      f.look = 0;
+      q.target = null;
     }
   }
 
@@ -157,7 +196,7 @@ export class SquadFight implements Troops {
     }
     const d = Math.hypot(foe.x - q.x, foe.z - q.z), S = FIRE.squad;
     const near = Math.max(0, Math.min(1, (FIRE.rifle.range - d) / (FIRE.rifle.range - S.near)));
-    f.harm += count(present(q)) * S.kills * near * (foe.state === 'hold' ? S.dugIn : 1) * dt;
+    f.harm += count(present(q)) * q.skill * S.kills * near * (foe.state === 'hold' ? S.dugIn : 1) * dt;
     if (f.harm < f.next) return;
     f.harm -= f.next;
     f.next = this.toll();
@@ -198,15 +237,15 @@ export class SquadFight implements Troops {
     }
   }
 
-  private rocket(q: Squad, f: Fighter, p: PlayerState): void {
+  private rocket(q: Squad, f: Fighter, to: { x: number; y: number; z: number }, at: PlayerState | null, part?: PartState): void {
     // Whoever is left picks the launcher up. They must be standing still and facing the right way.
     for (let k = 0; k < q.soldiers.length; k++) {
       const m = q.soldiers[k];
       if (!(present(q) & (1 << k)) || m.speed > 0.3) continue;
       const L = FIRE.launcher, y = m.y + (kneels(q, k) ? FIRE.kneelEye : FIRE.eye);
       // The way must be clear for this soldier too, not only from the middle of the squad.
-      if (!this.combat.sight(m.x, y, m.z, p.x, p.y, p.z)) continue;
-      this.shoot(q, k, p.x, p.y, p.z, L.speed, L.spread, null, p, true);
+      if (!this.combat.sight(m.x, y, m.z, to.x, to.y, to.z, part)) continue;
+      this.shoot(q, k, to.x, to.y, to.z, L.speed, L.spread, null, at, true);
       f.rocket = L.reload * (0.9 + 0.2 * this.rand());
       return;
     }
@@ -240,7 +279,7 @@ export class SquadFight implements Troops {
     const R = FIRE.rifle, L = FIRE.launcher;
     c.bullets.push({
       x: ox, y: oy, z: oz, vx: dx * speed, vy: dy * speed, vz: dz * speed,
-      life: rocket ? L.life : (R.range * 1.4) / speed, owner: rocket ? Owner.Rocket : Owner.Rifle, damage: rocket ? L.damage : R.damage, splash: 0,
+      life: rocket ? L.life : (R.range * 1.4) / speed, owner: rocket ? Owner.Rocket : Owner.Rifle, damage: !rocket ? R.damage : at ? L.damage : ASSAULT.rocket, splash: 0,
       pen: rocket ? L.pen : R.pen, tracer: rocket || this.rounds++ % R.tracerEvery === 0, nearMissed: !at, shell: rocket || undefined, show: !at || undefined,
       team: q.team,
     });
@@ -322,6 +361,11 @@ export class SquadFight implements Troops {
   private gauss(): number {
     return (this.rand() + this.rand() + this.rand() - 1.5) * 1.15;
   }
+}
+
+/** Where to shoot at a part of a compound: its gun, or the upper half of its walls. */
+export function aimAt(q: PartState): { x: number; y: number; z: number } {
+  return { x: q.cx, y: q.type.weapon ? q.my : q.cy + q.type.hy * 0.4, z: q.cz };
 }
 
 /** Soldiers in an alive mask. */

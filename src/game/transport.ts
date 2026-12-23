@@ -15,6 +15,8 @@ export type TransportEvent =
   | { type: 'healed'; men: number }
   | { type: 'broken'; way: Way }
   | { type: 'lost'; men: number }
+  /** A squad on the ground sets off for a compound (Assault), or finds no way there on foot. */
+  | { type: 'attacking' | 'cutOff'; name: string }
   | { type: 'refused'; why: Refusal; over: number };
 
 /** What the crew chief would say, for the HUD. */
@@ -88,7 +90,11 @@ export class Transport {
     }
     const near = seats ? this.nearest(v) : null;
     // Coming down: have the ground there ready before anyone steps on to it.
-    if (seats && v.tel.radarAlt < 80) this.sim.nav.tileAt(v.pos.x, v.pos.z);
+    if (seats && v.tel.radarAlt < 80) {
+      this.sim.nav.tileAt(v.pos.x, v.pos.z);
+      // All round it too: they may form up across the edge of a tile.
+      for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) this.sim.nav.tileAt(v.pos.x + dx * TRANSPORT.reach, v.pos.z + dz * TRANSPORT.reach);
+    }
     const landed = v.tel.onGround && this.level(v);
     const slow = v.vel.len();
     this.settled = landed && slow < TRANSPORT.maxSpeed ? this.settled + dt : 0;

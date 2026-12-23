@@ -50,6 +50,7 @@ import { SquadNav } from './squadNav';
 import { SquadSim } from './squads';
 import { SquadFight } from './squadFight';
 import { Garrisons } from './garrisons';
+import { Assault } from './assault';
 import { SquadView } from '../render/squadView';
 
 export interface GameOptions {
@@ -149,6 +150,8 @@ export class Game {
   /** Their part in the shooting, and the enemy's squads at the compounds (singleplayer). */
   readonly squadFight: SquadFight;
   readonly garrisons: Garrisons;
+  /** Friendly squads near a compound attack it (singleplayer). */
+  readonly assault: Assault;
   /** Buildings cut through or brought down this frame, for the audio. */
   buildingEvents: BuildingEvent[] = [];
   /** Combat events from this frame, for the HUD and audio. */
@@ -320,6 +323,7 @@ export class Game {
     this.squadFight = new SquadFight(this.squads, this.combat);
     this.combat.troops = this.squadFight;
     this.garrisons = new Garrisons(this.squads, this.combat);
+    this.assault = new Assault(this.squads, this.combat);
     this.transport = new Transport(this.squads);
     this.supply = new Resupply(this.world);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
@@ -813,7 +817,8 @@ export class Game {
     if (this.ready) this.placeHomeSquads(live ? dt : 0);
     if (this.ready && !this.match && !this.online) this.garrisons.update(live ? dt : 0, this.renderPos.x, this.renderPos.z);
     if (live) this.transport.update(dt, h, this.sim.actions.isHeld('troops'), this.combat.perk);
-    this.transportEvents = this.transport.takeEvents();
+    if (live && this.ready && !this.match && !this.online) this.assault.update(dt);
+    this.transportEvents = this.transport.takeEvents().concat(this.assault.takeEvents());
     this.squads.update(live ? dt : 0);
     this.squadView.update(live ? dt : 0, w);
     this.terrain.update(w.x, w.y, w.z);

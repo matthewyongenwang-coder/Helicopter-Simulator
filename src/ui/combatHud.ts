@@ -136,7 +136,7 @@ export class CombatHud {
   private hideTimers = new WeakMap<HTMLElement, number>();
   private toastTimer = 0;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, warnings: HTMLElement) {
     const s = svg('svg', { viewBox: '-30 -30 60 60', width: 60, height: 60 });
     s.append(
       svg('circle', { class: 'ring', r: 13, 'stroke-dasharray': '16.4 4', transform: 'rotate(-58)' }),
@@ -191,7 +191,7 @@ export class CombatHud {
     for (let i = 0; i < SQUAD.size; i++) this.troopRow.append(soldier());
     this.troopCard.style.display = 'none';
     this.troopCard.append(el('div', { class: 'head' }, this.troopKey, this.troopName, this.troopRow), this.troopMeta);
-    this.top.append(this.troopCard, this.card, this.supplyCard);
+    this.top.append(this.troopCard, this.card, this.supplyCard, warnings);
     root.append(this.flash, this.vignette, this.reticle, this.lockBox, this.supplyMark, this.squadMark, this.top, this.panel, this.toast);
   }
 
@@ -256,6 +256,8 @@ export class CombatHud {
       if (e.type === 'boarded') this.say(`Squad aboard · ${people(e.men)}`, 'ok');
       else if (e.type === 'landed') this.say(`Squad on the ground · ${people(e.men)}`, 'ok');
       else if (e.type === 'healed') this.say(`Medic · ${e.men} of ${SQUAD.size} back on their feet`, 'ok');
+      else if (e.type === 'attacking') this.say(`Squad attacking ${e.name}`, 'ok');
+      else if (e.type === 'cutOff') this.say(`Squad cannot reach ${e.name} on foot`, 'warn');
       else if (e.type === 'lost') this.say(`${people(e.men)} lost aboard`, 'warn');
       else if (e.type === 'broken') this.say(e.way === 'in' ? 'Left without the squad' : 'The last of them jumped out', e.way === 'in' ? 'warn' : 'info');
       else if (e.type === 'refused') this.say(REFUSED[e.why](e.over), 'warn');

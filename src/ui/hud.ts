@@ -147,7 +147,8 @@ export class Hud {
   private lastIcon = '';
   private hint = el('div', { class: 'hud-hint hud-panel' });
   private mapCap = el('div', { class: 'cap' });
-  private pills = el('div', { class: 'pills', 'aria-live': 'polite' });
+  /** Warnings. CombatHud puts them in its stack at the top, under any cards there. */
+  readonly pills = el('div', { class: 'pills', 'aria-live': 'polite' });
   private banner: HTMLElement;
   private bannerReason = el('p', {});
   private forms = new FormStrip();
@@ -194,7 +195,6 @@ export class Hud {
       this.sky,
       this.info,
       el('div', { class: 'hud-top hud-panel' }, tapeC),
-      this.pills,
       el('div', { class: 'hud-flight hud-panel' }, flightC),
       el('div', { class: 'hud-engine hud-panel' }, gC),
       el('div', { class: 'hud-map hud-panel' }, this.minimap.canvas, this.mapCap),

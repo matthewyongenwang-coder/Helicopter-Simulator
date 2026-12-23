@@ -1289,10 +1289,6 @@ kbd {
 
 /* Warnings are the caution panel's lamps: a dark lens in a frame, lit from behind. */
 .pills {
-  position: absolute;
-  top: 78px;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1675,7 +1671,7 @@ kbd {
   opacity: 0.8;
 }
 
-/* Compound and supply cards share a stack under the compass, so they never overlap. */
+/* Squad, compound and supply cards and the warnings share a stack under the compass, so they never overlap. */
 .hud-topstack {
   position: absolute;
   top: 66px;
@@ -1992,6 +1988,13 @@ kbd {
 /* Two cards at the top: the message goes under them. */
 .hud-topstack:has(.troop-card.on):has(.supply-card.on, .target-card.on) ~ .toast {
   top: max(22%, 196px);
+}
+/* And under a warning, which comes after the cards. */
+.hud-topstack:has(.troop-card.on, .supply-card.on, .target-card.on):has(.pill) ~ .toast {
+  top: max(22%, 176px);
+}
+.hud-topstack:has(.troop-card.on):has(.supply-card.on, .target-card.on):has(.pill) ~ .toast {
+  top: max(22%, 236px);
 }
 .toast.on {
   opacity: 1;
