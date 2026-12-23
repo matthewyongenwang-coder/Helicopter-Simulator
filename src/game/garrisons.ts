@@ -45,7 +45,9 @@ export class Garrisons {
     for (const [id, g] of this.held) {
       const c = this.combat.compounds.get(id);
       if (!g.out || !c || Math.hypot(c.site.x - x, c.site.z - z) < GARRISON.far) continue;
-      g.left = g.out.map((n) => {
+      g.left = g.out.map((n, i) => {
+        // Never sent out: already lost, or nowhere for them to stand.
+        if (n < 0) return g.left[i];
         const q = this.sim.get(n);
         if (!q) return 0;
         const left = q.soldiers.filter((_, k) => q.alive & (1 << k)).length;

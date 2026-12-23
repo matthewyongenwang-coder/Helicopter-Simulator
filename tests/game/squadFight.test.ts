@@ -295,6 +295,22 @@ describe('garrisons', () => {
     expect(sim.squads.some((q) => Math.hypot(q.x - site.x, q.z - site.z) < 150)).toBe(false);
   });
 
+  it('a squad with nowhere to stand keeps its strength for later', () => {
+    const { sim, p, step } = setup();
+    const real = sim.nav.open.bind(sim.nav);
+    sim.nav.open = (i, j) => (real(i, j) < 0 ? -1 : 0);
+    step();
+    expect(sim.squads).toHaveLength(0);
+    p.x += 60000;
+    step();
+    sim.nav.open = real;
+    p.x = site.x;
+    step();
+    const here = sim.squads.filter((q) => Math.hypot(q.x - site.x, q.z - site.z) < site.half * 2 + 40);
+    expect(here.length).toBeGreaterThanOrEqual(site.half >= GARRISON.largeHalf ? 2 : 1);
+    expect(here.every((q) => count(q.alive) === SQUAD.size)).toBe(true);
+  });
+
   it('the compound wall shelters a soldier behind it from level fire, not from above', () => {
     const { sim, combat, p, step } = setup();
     p.x += 6000;
@@ -304,10 +320,13 @@ describe('garrisons', () => {
     const [x, z] = at(-(site.half - 3)), [ox, oz] = at(-(site.half + 57));
     p.x = site.x + 900;
     combat.active = [combat.compounds.get(site.id) ?? combat.active[0]];
-    const shoot = (h: number) => {
+    // `h` metres above them, or level: from outside the wall, or `inside` it with the wall behind the muzzle.
+    const shoot = (h: number, inside = false) => {
       const q = sim.add(1, x, z, 0), m = q.soldiers[0];
       m.x = x; m.z = z; m.y = world.height(x, z);
-      const fx = h ? x : ox, fy = m.y + 1 + h, fz = h ? z + 1 : oz;
+      const [ix, iz] = at(-(site.half - 3));
+      if (inside) [m.x, m.z] = at(-(site.half - 12));
+      const fx = inside ? ix : h ? x : ox, fy = m.y + 1 + h, fz = inside ? iz : h ? z + 1 : oz;
       const dx = m.x - fx, dy = m.y + 1 - fy, dz = m.z - fz, d = Math.hypot(dx, dy, dz);
       combat.bullets.push({ x: fx, y: fy, z: fz, vx: (dx / d) * 900, vy: (dy / d) * 900, vz: (dz / d) * 900, life: 2, owner: Owner.Player, damage: 7, splash: 0, tracer: false, nearMissed: true });
       for (let k = 0; k < 12; k++) combat.update(1 / 60, p, IDLE, false);
@@ -318,5 +337,6 @@ describe('garrisons', () => {
     expect(combat.active[0].site.id).toBe(site.id);
     expect(shoot(0)).toBe(false);
     expect(shoot(60)).toBe(true);
+    expect(shoot(0, true)).toBe(true);
   });
 });

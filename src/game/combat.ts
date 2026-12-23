@@ -218,6 +218,8 @@ export interface Bullet {
   splash: number;
   tracer: boolean;
   nearMissed: boolean;
+  /** How far it has come from the muzzle, m. */
+  flown?: number;
   /** Fired by another pilot: drawn and stopped by what it hits, but their game decides the damage. */
   remote?: boolean;
   /** Squads shooting at each other: drawn, but it hurts nobody (they wear each other down at a set rate). */
@@ -2150,6 +2152,7 @@ export class Combat {
       b.y += b.vy * dt;
       b.z += b.vz * dt;
       b.life -= dt;
+      b.flown = (b.flown ?? 0) + Math.hypot(b.x - ax, b.y - ay, b.z - az);
       let gone = false;
       if (b.cluster && b.vy < 0) {
         const s = this.surface(b.x, b.z);
@@ -2271,8 +2274,9 @@ export class Combat {
     const s = this.troops?.struck(ax, ay, az, b.x, b.y, b.z, this.side);
     if (!s) return null;
     const x = ax + (b.x - ax) * s.t, y = ay + (b.y - ay) * s.t, z = az + (b.z - az) * s.t;
-    // Rounds go through these walls (as they always have, to reach what is inside), so look back along the last stretch.
-    const v = Math.hypot(b.vx, b.vy, b.vz) || 1, L = 80;
+    // Rounds go through these walls (as they always have, to reach what is inside), so look back along the last
+    // stretch, but no further than the muzzle: a wall behind the shooter shelters nobody.
+    const v = Math.hypot(b.vx, b.vy, b.vz) || 1, L = Math.min(80, (b.flown ?? 80) - Math.hypot(b.x - x, b.y - y, b.z - z));
     return this.walled(x - (b.vx / v) * L, y - (b.vy / v) * L, z - (b.vz / v) * L, x, y, z, false) ? null : s;
   }
 
