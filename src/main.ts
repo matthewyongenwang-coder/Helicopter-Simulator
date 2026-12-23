@@ -470,6 +470,12 @@ function combatAudio(dt: number): void {
       default: break;
     }
   }
+  for (const e of game.transportEvents) {
+    if (e.type === 'boarded') audio.chime([660, 880], 0.08, 0.05);
+    else if (e.type === 'landed') audio.chime([880, 660], 0.08, 0.05);
+    else if (e.type === 'healed') audio.chime([990], 0.08, 0.04);
+    else if (e.type === 'refused') audio.tone(260, 0.05, 0.1, 'square');
+  }
   for (const e of game.buildingEvents) {
     if ((e.type !== 'collapsed' && e.type !== 'sheared') || e.quiet) continue;
     const b = e.b, y = b.base;
@@ -655,6 +661,8 @@ game.onFrame = (dt) => {
       keys: keyLabels(),
       supply: game.supply.status,
       supplyEvents: game.supplyEvents,
+      troops: game.transport.status,
+      troopEvents: game.transportEvents,
       kind: game.kind,
     }, dt);
     {

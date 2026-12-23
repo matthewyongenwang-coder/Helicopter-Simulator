@@ -7,7 +7,7 @@ const GROUPS: [string, Action[]][] = [
   ['Systems', ['engineToggle', 'autohoverToggle', 'flyByWireToggle', 'formHeli', 'formJet', 'formGround', 'wheelBrake', 'gearToggle', 'airbrake', 'landingLight', 'nightVision']],
   ['Weapons', ['fireGun', 'fireMissile', 'flares', 'dropBomb', 'switchAmmo']],
   ['View', ['cameraNext', 'freeLook', 'zoom', 'toggleMap']],
-  ['Game', ['toggleControls', 'respawn', 'pause']],
+  ['Game', ['troops', 'toggleControls', 'respawn', 'pause']],
 ];
 
 export interface ControlsHost {

@@ -1,6 +1,6 @@
 import { FIRE, SQUAD } from '../data/squads';
 import { Owner, type Combat, type PlayerState, type Struck, type Troops } from './combat';
-import { kneels, type Squad, type SquadSim } from './squads';
+import { kneels, present, type Squad, type SquadSim } from './squads';
 
 /**
  * Squads in the shooting war. They pick something to shoot at, their rifles and the
@@ -69,8 +69,15 @@ export class SquadFight implements Troops {
       if (!q.alive) continue;
       const f = this.of(q);
       let r = 0;
-      for (let k = 0; k < q.soldiers.length; k++) if (q.alive & (1 << k)) r = Math.max(r, Math.hypot(q.soldiers[k].x - q.x, q.soldiers[k].z - q.z));
+      for (let k = 0; k < q.soldiers.length; k++) if (present(q) & (1 << k)) r = Math.max(r, Math.hypot(q.soldiers[k].x - q.x, q.soldiers[k].z - q.z));
       f.reach = r;
+      if (q.ride) {
+        // Climbing in or out, nobody shoots; look round straight after.
+        q.target = f.foe = null;
+        f.vehicle = false;
+        f.look = 0;
+        continue;
+      }
       if ((f.look -= dt) <= 0) {
         f.look = FIRE.look * (0.8 + 0.4 * this.rand());
         this.choose(q, f, p);
@@ -118,7 +125,7 @@ export class SquadFight implements Troops {
     const reach = Math.min(best, q.state === 'move' ? FIRE.squad.halt : FIRE.rifle.range);
     let foe: Squad | null = null, fd = reach;
     for (const o of this.sim.squads) {
-      if (o.team === q.team || !o.alive) continue;
+      if (o.team === q.team || !present(o)) continue;
       const d = Math.hypot(o.x - ex, o.y - q.y, o.z - ez);
       if (d < fd && this.combat.sight(ex, ey, ez, o.x, o.y + FIRE.kneelEye, o.z)) {
         fd = d;
@@ -150,13 +157,13 @@ export class SquadFight implements Troops {
     }
     const d = Math.hypot(foe.x - q.x, foe.z - q.z), S = FIRE.squad;
     const near = Math.max(0, Math.min(1, (FIRE.rifle.range - d) / (FIRE.rifle.range - S.near)));
-    f.harm += count(q.alive) * S.kills * near * (foe.state === 'hold' ? S.dugIn : 1) * dt;
+    f.harm += count(present(q)) * S.kills * near * (foe.state === 'hold' ? S.dugIn : 1) * dt;
     if (f.harm < f.next) return;
     f.harm -= f.next;
     f.next = this.toll();
-    let n = Math.floor(this.rand() * count(foe.alive));
+    let n = Math.floor(this.rand() * count(present(foe)));
     for (let k = 0; k < foe.soldiers.length; k++) {
-      if (!(foe.alive & (1 << k)) || n-- > 0) continue;
+      if (!(present(foe) & (1 << k)) || n-- > 0) continue;
       this.down(foe, k, q.x, q.z, 0, false);
       break;
     }
@@ -167,7 +174,7 @@ export class SquadFight implements Troops {
     const R = FIRE.rifle;
     if (!at && Math.hypot(q.x - me.x, q.z - me.z) > FIRE.showRange) return;
     for (let k = 0; k < q.soldiers.length; k++) {
-      if (!(q.alive & (1 << k))) continue;
+      if (!(present(q) & (1 << k))) continue;
       const g = f.guns[k], m = q.soldiers[k];
       g.cool -= dt;
       if (g.burst <= 0) {
@@ -195,7 +202,7 @@ export class SquadFight implements Troops {
     // Whoever is left picks the launcher up. They must be standing still and facing the right way.
     for (let k = 0; k < q.soldiers.length; k++) {
       const m = q.soldiers[k];
-      if (!(q.alive & (1 << k)) || m.speed > 0.3) continue;
+      if (!(present(q) & (1 << k)) || m.speed > 0.3) continue;
       const L = FIRE.launcher, y = m.y + (kneels(q, k) ? FIRE.kneelEye : FIRE.eye);
       // The way must be clear for this soldier too, not only from the middle of the squad.
       if (!this.combat.sight(m.x, y, m.z, p.x, p.y, p.z)) continue;
@@ -256,7 +263,7 @@ export class SquadFight implements Troops {
       const u = ll > 0 ? Math.max(0, Math.min(1, ((q.x - ax) * dx + (q.z - az) * dz) / ll)) : 0;
       if (Math.hypot(ax + dx * u - q.x, az + dz * u - q.z) > r) continue;
       for (let k = 0; k < q.soldiers.length; k++) {
-        if (!(q.alive & (1 << k))) continue;
+        if (!(present(q) & (1 << k))) continue;
         const m = q.soldiers[k];
         const t = upright(ax - m.x, ay - m.y, az - m.z, dx, dy, dz, FIRE.body, kneels(q, k) ? FIRE.kneelHeight : FIRE.height);
         if (t < (best?.t ?? Infinity)) best = { t, squad: q.id, k };
@@ -278,7 +285,7 @@ export class SquadFight implements Troops {
       if (q.team === this.combat.side || !q.alive) continue;
       if (Math.hypot(q.x - x, q.z - z) > this.of(q).reach + far + 1) continue;
       for (let k = 0; k < q.soldiers.length; k++) {
-        if (!(q.alive & (1 << k))) continue;
+        if (!(present(q) & (1 << k))) continue;
         const m = q.soldiers[k];
         const h = kneels(q, k) ? FIRE.kneelHeight : FIRE.height;
         const cy = Math.max(m.y, Math.min(m.y + h, y));
@@ -298,7 +305,7 @@ export class SquadFight implements Troops {
       if (q.team === this.combat.side || !q.alive || Math.hypot(q.x - x, q.z - z) > this.of(q).reach + reach) continue;
       for (let k = 0; k < q.soldiers.length; k++) {
         const m = q.soldiers[k];
-        if (q.alive & (1 << k)) best = Math.min(best, Math.hypot(m.x - x, m.y - y, m.z - z));
+        if (present(q) & (1 << k)) best = Math.min(best, Math.hypot(m.x - x, m.y - y, m.z - z));
       }
     }
     return best < reach ? best : Infinity;

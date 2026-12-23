@@ -90,6 +90,7 @@ elevation rates, and a small circle shows where the gun actually points.
 | Right click / **G** | Coaxial machine gun (tank), TOW (IFV: flies down your sight line) |
 | **T** | Switch shell (tank: armour-piercing / high explosive; costs a reload) |
 | **C** | Gunner's sight; **O** zooms it |
+| **I** | Pick up or drop off a squad (IFV) |
 
 Armour is real: rounds carry a penetration figure, and a hit on armour it cannot get
 through does nothing. Tanks are thickest at the front.
@@ -155,6 +156,7 @@ the attitude of the aircraft; all motion comes from where the thrust points.
 | Left click / **F** | Fire the gun (hold) |
 | Right click / **G** | Fire a missile (hold to ripple-fire) |
 | **K** | Release flares |
+| **I** | Pick up or drop off a squad (on the ground, singleplayer) |
 | **R** | Respawn at the last helipad you landed on |
 | **Esc** / **P** | Menu (with Resume) |
 | **`** | Debug read-out |
@@ -236,6 +238,14 @@ vehicles within 200 m. Guns, bombs and missiles all hurt them, but missiles cann
 them, and walls and buildings give them cover. Friendly squads (blue bands) fight enemy squads
 (red bands) on sight, and your own fire never hurts them.
 
+You can carry the friendly ones. Two squads wait where you start, by the home pad or the Bradley's
+motor pool. The Mule, Nightjar, Petrel and Bradley take one squad and the Atlas takes four. Stop
+within 30 m of a squad and press **I**: they run over and climb in. Set down on open ground, press
+**I** again, and they get out and form up. Six soldiers weigh 600 kg, and a helicopter that would be
+too heavy refuses them and says by how much. If you crash, whoever is aboard is lost. If you take
+off early, the squad stays behind. In the Atlas, when both are possible, tap **I** for what the
+prompt says and hold it for the other.
+
 **Supply points** (a green cross on a painted apron, crates and a blinking green beacon;
 green tiles on the minimap, and a green marker on screen for the nearest) stand in open
 fields every few kilometres, well out of reach of the compounds. The helipad you start from
@@ -258,7 +268,7 @@ compounds and to other players alike.
 | Atlas | **Redundant systems**: hits are 70 % less likely to take out the tail rotor. **Blast-hardened**: missile warheads and flak bursts do 25 % less damage. |
 | Shrike | **Armoured tub**: missile warheads and flak bursts do 30 % less damage. **Fast seeker**: missiles lock 40 % faster. |
 | Mantis | **Long-range sight**: missiles lock from 25 % farther away. **Ripple control**: fires missiles 25 % faster. |
-| Petrel | **Medevac kit**: repairs itself up to 75 % health after 6 s without a hit. **Rescue priority**: supply points turn you around twice as fast. |
+| Petrel | **Medevac kit**: repairs itself up to 75 % health after 6 s without a hit, and in flight a squad aboard gets a lost soldier back every 10 s. **Rescue priority**: supply points turn you around twice as fast. |
 | F-16C | **Dogfighter**: missiles lock 35 % faster. **Quick turn**: arming pads turn you around 50 % faster. |
 | F-22A | **Stealth airframe**: missiles aimed at you lock from only 70 % of their range and take 25 % longer to lock. **Advanced countermeasures**: flares are 25 % more likely to pull a missile off. |
 | F-35A | **Sensor fusion**: missiles lock 25 % faster and from 20 % farther away. **Reduced signature**: missiles aimed at you lock from only 80 % of their range. |
@@ -405,10 +415,12 @@ covers what was verified, the design decisions and the known issues.
   changes of shape and its password, crater digging,
   building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
   into the city and through compound gates on 20 seeds, and shooting: hits, blasts, cover,
-  friendly fire, squad against squad, and compound garrisons.
+  friendly fire, squad against squad, compound garrisons, and squads riding in vehicles.
 - `node tests/e2e/squads.mjs` walks squads about in a real browser and checks what they cost.
 - `node tests/e2e/firefight.mjs` has squads fight each other and a garrison fire at a hovering
   helicopter, checks what it costs, and saves screenshots.
+- `node tests/e2e/transport.mjs` picks a squad up, sets it down and brings it home in the Mule,
+  the Atlas and the Bradley. Add `utility`, `heavy` or `ifv` for just one.
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is
   engaged, dodges a SAM with flares, destroys the compound with guns and missiles, and
   saves screenshots of the explosion to `tests/e2e/out/`.

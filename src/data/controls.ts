@@ -32,7 +32,8 @@ export type GameAction =
   | 'flares'
   | 'dropBomb'
   | 'switchAmmo'
-  | 'zoom';
+  | 'zoom'
+  | 'troops';
 
 export type Action = FlightAction | GameAction;
 
@@ -69,6 +70,7 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   dropBomb: ['KeyY'],
   switchAmmo: ['KeyT'],
   zoom: ['KeyO'],
+  troops: ['KeyI'],
 };
 
 export const ACTION_LABELS: Record<Action, string> = {
@@ -103,6 +105,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   dropBomb: 'Drop bomb (jets)',
   switchAmmo: 'Switch shell (tanks), gun (gunship) or bomb type (bombers)',
   zoom: 'Gunner sight zoom',
+  troops: 'Soldiers get in / get out',
 };
 
 /** Actions that fire once per key press instead of being held. */
@@ -124,4 +127,5 @@ export const TOGGLE_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'pause',
   'fireMissile',
   'flares',
+  'troops',
 ]);

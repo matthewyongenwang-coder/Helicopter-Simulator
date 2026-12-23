@@ -1,7 +1,8 @@
 # Infantry, stage 1: AI squads and troop transport
 
-Status: **steps 1 and 2 are built** (soldiers that stand, walk, shoot and get shot). Steps 3 to 6
-are not started, except that garrisons came forward from step 4.
+Status: **steps 1 to 3 are built** (soldiers that stand, walk, shoot, get shot, and ride in
+helicopters and the Bradley). Steps 4 to 6 are not started, except that garrisons came forward from
+step 4, and squad markers and seat counts in the Hangar from step 6.
 
 ## The goal
 
@@ -61,7 +62,7 @@ These all go in `src/data/squads.ts` and will be tuned by playing.
 | Setting | Value |
 |---|---|
 | Walk, run | 1.8, 4 m/s |
-| Boarding or getting out | 4 s, vehicle stopped (under 1.2 m/s) |
+| Boarding or getting out | One soldier through the door every 0.42 s, after running over: 3 to 8 s. Vehicle stopped (under 1.2 m/s) |
 | Rifle range, against squads and aircraft | 400 m |
 | Rifle damage to aircraft | 0.004 per hit (a compound machine gun does 0.011) |
 | Launcher, against ground vehicles only | 200 m range, one shot every 12 s, unguided |
@@ -145,7 +146,7 @@ second made too many fights run past 90 s, so it is now 0.055.
 - Compound walls stop level fire at soldiers, but not fire from above.
 - Ten squads fighting take 0.17 ms a frame on average (`tests/e2e/firefight.mjs`).
 
-### 3. Pick up and drop off (checkpoint)
+### 3. Pick up and drop off (done, checkpoint)
 
 - `src/game/transport.ts`: the landing check, modelled on `Resupply`, plus boarding, seats and weight.
 - `src/data/controls.ts`: a `troops` action on **I**.
@@ -157,6 +158,18 @@ second made too many fights run past 90 s, so it is now 0.055.
 
 Done when: you can fly a squad from the home pad, drop it, pick it up and bring it back, in the
 Mule and Atlas, and drive one there and back in the Bradley.
+
+Result: `tests/e2e/transport.mjs` does exactly that with the **I** key, and
+`tests/game/transport.test.ts` covers the rules. The trips themselves are skipped over in the
+browser test; a unit test lifts a full Mule off with its engine.
+
+- Soldiers run to the side doors, or to the ramp of the Atlas and Bradley, and go round the hull, not through it. With something in between, the squad finds its own way round first.
+- They get in one at a time and each adds 100 kg. Lift off early and the squad stays behind, whole.
+- With room for more and a squad aboard, the Atlas has two choices on one landing: tap **I** for the one on the prompt, hold it for the other. It goes on as it began, so four taps load four squads.
+- Squads getting out form up 9 to 22 m from the door, on open ground clear of other squads.
+- Home is made up to two squads again when the player starts afresh or is over 1 km away, with at most six friendly squads out at once. Otherwise there would soon be nobody left to carry.
+- The Bradley starts at a motor pool, so squads wait there too.
+- Matches do not have this until step 5: no squads, no prompt.
 
 ### 4. Singleplayer missions
 
@@ -190,9 +203,8 @@ ownership, including after the host closes its tab.
 
 ### 6. Polish and documentation
 
-- Minimap and on-screen markers for squads, in team colours. Enemy squads show only within 600 m and in line of sight.
-- Sounds: rifle fire, boarding, and short radio calls ("Squad aboard").
-- The Hangar shows how many squads each vehicle carries.
+- Minimap markers for squads, in team colours, and on-screen ones for the enemy's (the nearest friendly squad is marked since step 3). Enemy squads show only within 600 m and in line of sight.
+- Sounds: boarding, and short radio calls ("Squad aboard"). A chime stands in for now.
 - Update `README.md`, `docs/ARCHITECTURE.md`, `docs/EXPANSION.md`, `PROGRESS.md`, the controls overlay and the menu text.
 
 ## Checks
