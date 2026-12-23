@@ -145,6 +145,11 @@ export const RESCUE = {
   /** Open and level ground round them: this wide, with no more than this between its highest and lowest point. */
   clearing: 22,
   relief: 3.5,
+  /** No tree or road (they carry power lines) this close: a big rotor can come in from any side. */
+  sky: 45,
+  /** Places tried at a time, and how many of them may have their trees looked at (that takes a millisecond or two). */
+  tries: 14,
+  looks: 2,
   /** Soldiers left in a stranded squad. */
   least: 3,
   most: 5,

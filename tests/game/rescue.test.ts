@@ -6,6 +6,8 @@ import { count } from '../../src/game/squadFight';
 import type { Squad } from '../../src/game/squads';
 import type { TransportEvent } from '../../src/game/transport';
 import { compoundsNear } from '../../src/world/compounds';
+import { PROPS } from '../../src/data/world';
+import { buildForestCell, TREE_STRIDE } from '../../src/world/forest';
 import { rng } from '../../src/world/rng';
 import { World } from '../../src/world/world';
 import { SEEDS, squadWorld } from './navHelp';
@@ -36,7 +38,7 @@ function scene(seed: number) {
 const kinds = (e: TransportEvent[]) => e.map((k) => k.type);
 
 describe('a stranded squad', () => {
-  it.each(SEEDS.slice(0, 8))('world %i: turns up in reach, in the open, away from trouble, with room to land', (seed) => {
+  it.each(SEEDS)('world %i: turns up in reach, in the open, away from trouble, with room to land', (seed) => {
     const s = scene(seed), q = s.call();
     expect(q).toBeTruthy();
     const d = Math.hypot(q.x, q.z);
@@ -50,6 +52,15 @@ describe('a stranded squad', () => {
       expect(s.nav.open(Math.floor(x / 4), Math.floor(z / 4))).toBe(1);
       expect(Math.abs(s.world.height(x, z) - q.y)).toBeLessThan(RESCUE.relief + 0.5);
     }
+    // Open to the sky as well: no tree of the real forest, and no power line along a road.
+    const F = PROPS.forestCell;
+    let nearest = Infinity;
+    for (let cx = Math.floor((q.x - 60) / F); cx <= Math.floor((q.x + 60) / F); cx++) for (let cz = Math.floor((q.z - 60) / F); cz <= Math.floor((q.z + 60) / F); cz++) {
+      const c = buildForestCell(s.world, cx, cz);
+      for (let o = 0; o < c.trees.length; o += TREE_STRIDE) nearest = Math.min(nearest, Math.hypot(c.x0 + c.trees[o] - q.x, c.z0 + c.trees[o + 2] - q.z));
+    }
+    expect(nearest).toBeGreaterThanOrEqual(RESCUE.sky);
+    expect(s.world.roadAt(q.x, q.z)?.d ?? Infinity).toBeGreaterThanOrEqual(RESCUE.sky);
     expect(s.said[0]).toMatchObject({ type: 'stranded', men: count(q.alive) });
   });
 

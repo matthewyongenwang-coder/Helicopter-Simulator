@@ -182,7 +182,7 @@ browser test; a unit test lifts a full Mule off with its engine.
 - Garrisons at compounds are done (step 2), and so are the guns: machine guns and anti-aircraft guns shoot at a squad when it is nearer to them than the player, or when they cannot see the player. Missiles never do.
 - Over 16 real compounds, one squad put down in the middle with no help wins 6, and two win 14.
 - Capture and hold: `src/game/holds.ts`. `Combat.respawnDue` skips a compound while a squad is in its yard.
-- Rescues: `src/game/rescue.ts`. One at a time, 3 to 6 km away, on level ground and at least 1.2 km from any compound.
+- Rescues: `src/game/rescue.ts`. One at a time, 3 to 6 km away, on level ground, with no tree or road within 45 m, and at least 1.2 km from any compound.
 - Squads delivered to a supply point return to full strength, one soldier every 1.5 s.
 - Ropes, asked for after the checkpoint: from a hover below 30 m, under 3 m/s, with nobody landing.
 

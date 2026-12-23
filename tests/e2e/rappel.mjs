@@ -194,6 +194,13 @@ try {
     await page.evaluate(([x, z]) => { const b = window.__game.sim.body; b.q.setFromHPR(Math.atan2(x - (x - 500), 0) , 0, 0); window.__hold = { x: x - 700, z, up: 90 }; }, [c.x, c.z]);
     await page.waitForTimeout(12000);
     await snap('smoke');
+    const trees = await page.evaluate(([x, z]) => {
+      const g = window.__game, t = { depth: 0, nx: 0, ny: 1, nz: 0 };
+      let hit = 0;
+      for (let r = 4; r <= 40; r += 4) for (let a = 0; a < 6.28; a += 3 / r) { const px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r; if (g.env.collide(px, g.env.ground(px, pz) + 6, pz, 1.8, t)) hit++; }
+      return hit;
+    }, [c.x, c.z]);
+    check(trees === 0, 'nothing stands in the way of a helicopter within 40 m', `${trees} touched`);
     await hold({ x: c.x - 14, z: c.z - 6, up: 12 });
     await page.waitForTimeout(3500);
     await release();
