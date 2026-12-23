@@ -1407,24 +1407,243 @@ kbd {
   justify-content: flex-end;
   margin-top: 14px;
 }
-.binds {
+/* The controls sheet: pages, what to do first, the keyboard, then every key. */
+.guide-sheet {
+  width: min(1140px, calc(100vw - 40px));
+  /* A page to read: nothing behind it may show through the words. */
+  background: rgba(20, 16, 11, 0.985);
+  height: min(820px, calc(100vh - 48px));
+  max-height: none;
+  box-sizing: border-box;
+}
+.guide-head {
+  display: flex;
+  align-items: center;
+  gap: 14px 28px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--stroke);
+}
+.guide-head h2 {
+  margin: 0;
+}
+.guide-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.guide-tabs button {
+  padding: 0.42rem 0.8rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 620;
+  color: var(--dim);
+  transition: background 140ms ease-out, color 140ms ease-out;
+}
+.guide-tabs button:hover {
+  color: var(--text);
+  background: var(--fill);
+}
+.guide-tabs button[aria-selected='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.guide-sheet .guide {
+  flex: 1;
+  padding: 16px 12px 8px 0;
+  margin: 0 -12px 0 0;
+}
+.first {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0 22px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.first li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.first li::before {
+  content: counter(step);
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--accent);
+}
+.first p {
+  margin: 0;
+}
+.first b {
+  font-weight: 650;
+  color: var(--text);
+}
+.first kbd {
+  margin: 0 1px;
+  white-space: nowrap;
+}
+.board {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.keyboard {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.krow {
+  display: flex;
+  gap: 4px;
+}
+.key {
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 42px;
+  padding: 5px 5px 4px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 240, 212, 0.08);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+.key b {
+  color: var(--faint);
+}
+.key.on b {
+  color: inherit;
+}
+.key.on {
+  background: var(--fill-strong);
+  border-color: var(--edge);
+}
+.key b,
+.pad b {
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.key i,
+.pad i {
+  font-style: normal;
+  font-size: 0.6875rem;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--dim);
+}
+.key.lit {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-ink);
+}
+.key.lit i {
+  color: inherit;
+}
+.pad {
+  width: 188px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pad .surface,
+.pad .buttons span {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 9px;
+  border: 1px solid var(--edge);
+  background: var(--fill-strong);
+  border-radius: 5px;
+}
+.pad .surface {
+  flex: 1;
+  border-radius: 9px 9px 5px 5px;
+}
+.pad .buttons {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 2px 22px;
+  gap: 4px;
 }
-.bind {
+.pad p {
+  margin: 4px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--dim);
+}
+.binds {
+  columns: 2;
+  column-gap: 34px;
+}
+.binds section {
+  break-inside: avoid;
+  padding-bottom: 18px;
+}
+.binds h3 {
+  margin: 0 0 4px;
+}
+.bind,
+.legend {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0.3rem 0;
+  gap: 16px;
+  padding: 0.42rem 0;
   font-size: 0.875rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.055);
 }
+.legend {
+  justify-content: flex-start;
+}
+.legend .marker.marker {
+  position: static;
+  flex: none;
+  width: 30px;
+  margin: 0;
+}
+.bind.lit .name {
+  color: var(--accent);
+}
+.what {
+  display: grid;
+  gap: 1px;
+}
+.what .name {
+  font-weight: 590;
+}
+.what .why {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--dim);
+}
+.bind .keys {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.bind .mouse {
+  margin-right: 3px;
+  font-size: 0.8125rem;
+  color: var(--dim);
+}
 .bind button {
-  min-width: 4.2em;
-  padding: 0.3rem 0.6rem;
-  border-radius: 8px;
+  min-width: 2.7em;
+  padding: 0.38rem 0.6rem;
+  border-radius: 6px;
   background: var(--fill);
   border: 1px solid var(--stroke);
   font: 600 0.75rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
@@ -1440,9 +1659,28 @@ kbd {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.group-title {
-  grid-column: 1 / -1;
-  margin-top: 10px;
+@media (max-width: 1180px) {
+  .pad {
+    width: 152px;
+  }
+  .key {
+    padding-inline: 4px;
+  }
+  .key i {
+    font-size: 0.625rem;
+  }
+}
+@media (max-width: 900px) {
+  .board {
+    display: none;
+  }
+  .first {
+    grid-template-columns: 1fr 1fr;
+    gap: 14px 22px;
+  }
+  .binds {
+    columns: 1;
+  }
 }
 
 .loading {

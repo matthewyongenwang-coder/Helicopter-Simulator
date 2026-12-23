@@ -285,8 +285,18 @@ try {
     await page.keyboard.press('KeyH');
     await page.waitForTimeout(500);
     await page.screenshot({ path: join(out, 'controls.png') });
-    const ov = await page.evaluate(() => ({ open: !!document.querySelector('.scrim.open .bind'), paused: window.__game.paused, rows: document.querySelectorAll('.bind').length }));
-    check(ov.open && ov.paused && ov.rows >= 18, 'H opens the controls overlay and pauses', JSON.stringify(ov));
+    const ov = await page.evaluate(() => ({ open: !!document.querySelector('.scrim.open .bind'), paused: window.__game.paused, rows: document.querySelectorAll('.bind button').length, tab: document.querySelector('.guide-tabs [aria-selected="true"]').textContent }));
+    check(ov.open && ov.paused && ov.rows >= 18 && ov.tab === 'Helicopter', 'H opens the controls for what you are flying, and pauses', JSON.stringify(ov));
+    // Every page, as someone from the title screen would read it.
+    const pages = await page.evaluate(() => ['start', 'foot', 'heli', 'jet', 'ground'].map((id) => {
+      window.__controls.show(id);
+      const cut = [...document.querySelectorAll('.key i, .pad i')].filter((n) => n.scrollWidth > n.parentElement.clientWidth - 6).map((n) => n.textContent);
+      return { id, steps: document.querySelectorAll('.first li').length, cut, blank: /no key|undefined|None/.test(document.querySelector('.guide').textContent) };
+    }));
+    check(pages.every((p) => p.steps === 4 && !p.cut.length && !p.blank), 'each page has its first steps and readable key names', JSON.stringify(pages.filter((p) => p.cut.length || p.blank)));
+    await page.evaluate(() => window.__controls.show('jet'));
+    await page.screenshot({ path: join(out, 'controls-jet.png') });
+    await page.evaluate(() => window.__controls.show('heli'));
     // Rebind collective up to K, check it works, then restore.
     await page.click('.bind button');
     await page.keyboard.press('KeyK');

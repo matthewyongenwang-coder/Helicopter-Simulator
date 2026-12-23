@@ -577,6 +577,8 @@ controls = new ControlsOverlay(overlays, {
     game.setBindings(b);
   },
   capture: (fn) => (game.input.capture = fn),
+  playing: () => (game.mode === 'fly' ? kindOf(game.aircraft) : null),
+  osprey: () => !!settings.admin,
   onOpenChange: (open) => {
     if (open) releaseMouse();
     else if (game.mode === 'fly') captureMouse();

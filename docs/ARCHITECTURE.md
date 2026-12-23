@@ -10,7 +10,7 @@ src/world/    World generation. Pure functions of (seed, x, z). Runs unchanged o
               the main thread (physics queries, minimap), in Web Workers (meshing)
               and in Node (tests).
 src/render/   Three.js: terrain streaming, props, water, sky, aircraft models, cameras.
-src/ui/       DOM/canvas overlay: spawn menu, HUD, minimap, controls overlay.
+src/ui/       DOM/canvas overlay: spawn menu, HUD, minimap, controls guide (words in src/data/guide.ts).
 src/audio/    Web Audio synthesis.
 src/net/      Multiplayer: wire format, relay client, pose smoothing. No DOM
               or Three.js; shared with the relay.
