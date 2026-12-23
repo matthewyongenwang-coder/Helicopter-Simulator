@@ -1,4 +1,4 @@
-import { SQUAD } from '../data/squads';
+import { FIRE, SQUAD } from '../data/squads';
 import type { PathJob, SquadNav } from './squadNav';
 
 /**
@@ -40,6 +40,36 @@ export interface Squad {
   goal: { x: number; z: number } | null;
   /** The last order could not be carried out in full: there is no way there. */
   blocked: boolean;
+  /**
+   * What the squad is shooting at (SquadFight keeps it up to date), or null. Soldiers turn to
+   * it, and a squad that was walking stops until it is gone. `ground`: another squad or a vehicle.
+   */
+  target: { x: number; y: number; z: number; ground: boolean } | null;
+}
+
+/** A soldier who has been hit, lying where they fell. */
+export interface Fallen {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  team: 0 | 1;
+  /** Seconds since they were hit. */
+  age: number;
+  /** Where the ground is under their head once they are down, relative to their feet. */
+  slope: number;
+  /** Falling on their back (1) or their face (−1); how far a blast throws them, m. */
+  way: 1 | -1;
+  dx: number;
+  dz: number;
+  phase: number;
+  look: number;
+}
+
+/** Standing guard, every other soldier takes a knee. */
+export function kneels(q: Squad, k: number): boolean {
+  const m = q.soldiers[k];
+  return q.state === 'hold' && !m.filed && m.speed < 0.05 && (k & 1) === 1;
 }
 
 interface Walk {
@@ -56,6 +86,11 @@ interface Walk {
   ring: number[];
   /** Points walked round in turn, and the pause at each. */
   beat: { points: { x: number; z: number }[]; next: number; wait: number; pause: number } | null;
+  /** Stopped to fight on the way somewhere, and how long it has been quiet since. */
+  paused: boolean;
+  calm: number;
+  /** The bearing the squad is drawn up in line across, or null for a ring. */
+  front: number | null;
 }
 
 const TAU = Math.PI * 2;
@@ -76,6 +111,7 @@ const turnBy = (from: number, to: number, most: number) => {
 
 export class SquadSim {
   readonly squads: Squad[] = [];
+  readonly fallen: Fallen[] = [];
   private walks = new Map<number, Walk>();
   private nextId = 1;
   private pt = { x: 0, z: 0, dx: 0, dz: -1 };
@@ -91,7 +127,7 @@ export class SquadSim {
   add(team: 0 | 1, x: number, z: number, heading: number): Squad {
     const y = this.ground(x, z);
     const q: Squad = {
-      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false,
+      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null,
       soldiers: Array.from({ length: SQUAD.size }, (_, k) => {
         const a = heading + (k / SQUAD.size) * TAU;
         const sx = x + Math.sin(a) * SQUAD.holdRadius, sz = z - Math.cos(a) * SQUAD.holdRadius;
@@ -99,7 +135,7 @@ export class SquadSim {
       }),
     };
     this.squads.push(q);
-    this.walks.set(q.id, { job: null, path: [], at: 0, trail: [x, z, 0], walked: 0, start: 0, ring: [], beat: null });
+    this.walks.set(q.id, { job: null, path: [], at: 0, trail: [x, z, 0], walked: 0, start: 0, ring: [], beat: null, paused: false, calm: 0, front: null });
     return q;
   }
 
@@ -113,6 +149,28 @@ export class SquadSim {
 
   clear(): void {
     for (const q of [...this.squads]) this.remove(q.id);
+    this.fallen.length = 0;
+  }
+
+  /**
+   * Soldier `k` is put out of action by something from (fromX, fromZ), which throws them `push`
+   * metres. A squad with nobody left is gone at the next update.
+   */
+  kill(q: Squad, k: number, fromX: number, fromZ: number, push = 0): boolean {
+    if (!(q.alive & (1 << k))) return false;
+    q.alive &= ~(1 << k);
+    const m = q.soldiers[k];
+    const ax = m.x - fromX, az = m.z - fromZ, d = Math.hypot(ax, az) || 1;
+    // Hit from the front they go over backward, from behind on to their face.
+    const way = ax * Math.sin(m.heading) - az * Math.cos(m.heading) <= 0 ? 1 : -1;
+    let dx = (ax / d) * push, dz = (az / d) * push;
+    if (push && !this.nav.clearStep(m.x, m.z, m.x + dx, m.z + dz, m.y)) dx = dz = 0;
+    const x = m.x + dx, z = m.z + dz, y = this.stand(x, z);
+    const hx = x - Math.sin(m.heading) * 1.7 * way, hz = z + Math.cos(m.heading) * 1.7 * way;
+    const slope = Math.max(-0.9, Math.min(0.9, this.stand(hx, hz) - y));
+    this.fallen.push({ x: m.x, y, z: m.z, heading: m.heading, team: q.team, age: 0, slope, way, dx, dz, phase: m.phase, look: ((q.id * 13 + k * 5) % 32) / 32 });
+    if (this.fallen.length > FIRE.maxBodies) this.fallen.shift();
+    return true;
   }
 
   /** Send a squad somewhere. It sets off once the way is found (a moment later). */
@@ -152,6 +210,9 @@ export class SquadSim {
     this.nav.update();
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.1);
+    for (const f of this.fallen) f.age += dt;
+    while (this.fallen.length && this.fallen[0].age > FIRE.bodyTime) this.fallen.shift();
+    for (let k = this.squads.length - 1; k >= 0; k--) if (!this.squads[k].alive) this.remove(this.squads[k].id);
     for (const q of this.squads) {
       const w = this.walks.get(q.id)!;
       this.advance(q, w, dt);
@@ -162,8 +223,36 @@ export class SquadSim {
   // ---- The squad ------------------------------------------------------------------------
 
   private advance(q: Squad, w: Walk, dt: number): void {
+    // Told to run, they run, whoever is shooting.
+    const running = q.run && (q.state === 'move' || !!w.job);
+    if (q.target && !running) {
+      // Stand and fight; the way they were going keeps until it is over.
+      if (q.state === 'move') {
+        q.state = 'hold';
+        w.paused = true;
+        w.ring.length = 0;
+      }
+      w.calm = 0;
+      // Against something on the ground they draw up in line across the way to it.
+      const face = q.target.ground ? headingOf(q.target.x - q.x, q.target.z - q.z) : null;
+      if (face !== null && (w.front === null || Math.abs(turnBy(0, face - w.front, Math.PI)) > 0.7)) {
+        w.front = face;
+        w.ring.length = 0;
+      }
+      return;
+    }
+    w.calm += dt;
+    if (!running && w.calm < FIRE.calm && (w.front !== null || w.paused)) return;
+    if (w.front !== null) {
+      w.front = null;
+      w.ring.length = 0;
+    }
+    if (w.paused && !w.job) {
+      w.paused = false;
+      this.setOff(q, w);
+    }
     const b = w.beat;
-    if (b && !w.job && q.state === 'hold' && b.points.length && (b.wait -= dt) <= 0) {
+    if (b && !w.job && !w.paused && q.state === 'hold' && b.points.length && (b.wait -= dt) <= 0) {
       const p = b.points[b.next];
       b.next = (b.next + 1) % b.points.length;
       b.wait = b.pause;
@@ -180,12 +269,8 @@ export class SquadSim {
         if (!j.partial && this.nav.clear(w.path[n - 2], w.path[n - 1], g.x, g.z)) w.path.push(g.x, g.z);
         w.at = -2;
         this.pick(q, w);
-        if (q.state === 'hold') {
-          w.start = w.walked;
-          w.trail.push(q.x, q.z, w.walked);
-        }
-        q.state = 'move';
-        w.ring.length = 0;
+        w.paused = false;
+        this.setOff(q, w);
       } else this.stop(q, w);
     }
     if (q.state !== 'move') return;
@@ -217,6 +302,16 @@ export class SquadSim {
     q.y = this.stand(q.x, q.z);
   }
 
+  /** Take the way in `path`: from standing, the soldiers fall into file as the squad draws away. */
+  private setOff(q: Squad, w: Walk): void {
+    if (q.state === 'hold') {
+      w.start = w.walked;
+      w.trail.push(q.x, q.z, w.walked);
+    }
+    q.state = 'move';
+    w.ring.length = 0;
+  }
+
   /** Choose the next point to walk to: the furthest along the way with nothing in between. */
   private pick(q: Squad, w: Walk): void {
     const last = w.path.length - 2, next = Math.min(last, w.at + 2);
@@ -232,6 +327,7 @@ export class SquadSim {
   private stop(q: Squad, w: Walk): void {
     q.state = 'hold';
     w.path = [];
+    w.paused = false;
     w.ring.length = 0;
   }
 
@@ -259,7 +355,7 @@ export class SquadSim {
         }
         if (m.filed) this.follow(w, m, w.walked - back, most, rank);
       } else if (m.filed) {
-        const o = rank * 3;
+        const o = k * 3;
         if (w.ring.length && this.nav.clearStep(m.x, m.z, w.ring[o], w.ring[o + 1], m.y)) m.filed = false;
         else this.follow(w, m, w.walked, most, rank);
       }
@@ -269,10 +365,11 @@ export class SquadSim {
         face = headingOf(this.pt.dx, this.pt.dz);
         oldest = Math.min(oldest, m.s);
       } else if (q.state === 'hold' && w.ring.length) {
-        const o = rank * 3;
+        // Places go by soldier, so a gap stays a gap when one is lost.
+        const o = k * 3;
         tx = w.ring[o];
         tz = w.ring[o + 1];
-        face = w.ring[o + 2];
+        face = q.target ? headingOf(q.target.x - m.x, q.target.z - m.z) : w.ring[o + 2];
       } else if (q.state === 'move') oldest = Math.min(oldest, w.start);
       const dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz);
       const go = Math.min(d, most);
@@ -327,13 +424,31 @@ export class SquadSim {
     }
   }
 
-  /** A ring round the squad's middle, drawn in where walls or water leave no room. */
+  /**
+   * A ring round the squad's middle, or a line across the way to an enemy on the ground, drawn
+   * in where walls or water leave no room.
+   */
   private layRing(q: Squad, w: Walk): void {
     const n = q.soldiers.length;
     for (let k = 0; k < n; k++) {
-      const a = q.heading + (k / n) * TAU;
       // Not quite even: people are not chess pieces.
       const wobble = 1 + 0.16 * Math.sin(q.id * 5.3 + k * 2.7);
+      if (w.front !== null) {
+        // Right and left of the middle by turns, the ends a little further back.
+        const side = (k & 1 ? -1 : 1) * ((k >> 1) + 0.5) * SQUAD.lineSpacing * wobble, back = 0.12 * Math.abs(side) + 0.9 * (wobble - 1) * 5;
+        const c = Math.cos(w.front), s = Math.sin(w.front);
+        let x = q.x, z = q.z;
+        for (const f of [1, 0.75, 0.5, 0.28]) {
+          const ax = q.x + (c * side - s * back) * f, az = q.z + (s * side + c * back) * f;
+          if (!this.nav.clearStep(q.x, q.z, ax, az, this.stand(q.x, q.z))) continue;
+          x = ax;
+          z = az;
+          break;
+        }
+        w.ring.push(x, z, w.front);
+        continue;
+      }
+      const a = q.heading + (k / n) * TAU;
       let r = 0;
       for (const f of [1, 0.75, 0.5, 0.28]) {
         const R = SQUAD.holdRadius * wobble * f;

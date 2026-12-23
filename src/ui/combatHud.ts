@@ -179,10 +179,15 @@ export class CombatHud {
         this.cardFor = e.compound;
         this.cardTimer = 4;
       }
+      else if (e.type === 'soldierDown') {
+        if (e.last && e.byPlayer) this.say('Enemy squad wiped out', 'ok');
+        else if (e.last && e.team === c.side) this.say('Friendly squad lost', 'warn');
+      }
       else if (e.type === 'bombSelect') this.say(`${e.name} · ${e.left} left`, 'info');
       else if (e.type === 'bombHit') {
         if (e.kills > 1) this.say(`Direct hit · ${e.kills} targets destroyed`, 'ok');
         else if (e.kills === 1) this.say(`Direct hit · ${e.killed} destroyed`, 'ok');
+        else if (e.troops) this.say(`Direct hit · ${e.troops} soldier${e.troops > 1 ? 's' : ''} down`, 'ok');
         else if (e.hit) this.say('Bomb hit · target damaged', 'ok');
         else if (e.miss !== null) this.say(`Bomb missed · ${e.miss} m off target`, 'warn');
         else this.say('Bomb down · nothing in the blast', 'info');

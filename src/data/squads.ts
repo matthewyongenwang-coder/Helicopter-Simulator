@@ -14,8 +14,52 @@ export const SQUAD = {
   stagger: 0.75,
   /** Standing, they spread out in a ring this wide, facing outward. */
   holdRadius: 4.2,
+  /** Facing an enemy on the ground they form a line, this far apart. */
+  lineSpacing: 3.4,
   /** Soldiers are drawn out to here. */
   drawRange: 900,
+} as const;
+
+/** What squads shoot with, and how they fight. Distances in metres, times in seconds. */
+export const FIRE = {
+  /** How often a squad looks round for something to shoot at. */
+  look: 0.45,
+  /** A squad that has stopped to fight waits this long after losing sight of its enemy before it walks on. */
+  calm: 2.5,
+  /** Eye and muzzle height, standing and on one knee. */
+  eye: 1.5,
+  kneelEye: 1.05,
+  /** What a round has to pass through to hit a soldier: an upright cylinder, a little wider than they are. */
+  body: 0.5,
+  height: 1.8,
+  kneelHeight: 1.35,
+  /** Rifles, against aircraft (and for show against squads). `damage` is a share of the airframe, before its fragility. */
+  rifle: { range: 400, speed: 880, rate: 9, burstMin: 3, burstMax: 5, pauseMin: 1, pauseMax: 2.6, damage: 0.004, spread: 0.018, bias: 0.022, biasPerSpeed: 0.00022, pen: 7, tracerEvery: 3 },
+  /** One soldier carries a launcher: unguided rockets, only at ground vehicles. `aim` is the wait before the first shot. */
+  launcher: { range: 200, speed: 165, reload: 12, aim: 2.2, damage: 0.45, spread: 0.014, pen: 300, life: 4, blast: 0.4 },
+  /**
+   * Squad against squad: soldiers put out of action per second by each soldier firing, in full
+   * out to `near`, falling to nothing at the rifle's range. A squad that stands its ground
+   * loses them at `dugIn` of that. Walking, a squad only stops for another one within `halt`.
+   */
+  squad: { kills: 0.055, near: 150, dugIn: 0.5, halt: 250 },
+  /** Rounds in a fight between squads are only drawn when the player is this close. */
+  showRange: 1500,
+  /** What the player's weapons need to put a soldier down: blast damage where they stand, inside this share of its radius. */
+  toughness: 2.5,
+  lethal: 0.75,
+  /** The dead lie where they fell for this long, at most this many at once. */
+  bodyTime: 40,
+  maxBodies: 40,
+} as const;
+
+/** Compounds' garrisons: squads that come and go with the player's distance. */
+export const GARRISON = {
+  /** Soldiers stand to when the player comes within `near`, and are put away beyond `far`. */
+  near: 2600,
+  far: 3400,
+  /** Compounds this big (half the wall's length) hold a second squad, which walks round the outside. */
+  largeHalf: 50,
 } as const;
 
 /** The path-finding grid. */

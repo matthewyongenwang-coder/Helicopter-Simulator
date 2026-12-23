@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { SQUAD } from '../data/squads';
-import type { Soldier, SquadSim } from '../game/squads';
+import { FIRE, SQUAD } from '../data/squads';
+import { kneels, type Soldier, type SquadSim } from '../game/squads';
 import { TEAM_COLORS } from '../game/match';
 import type { Engine } from './engine';
 import { merge, paint } from './ordnance';
@@ -33,6 +33,8 @@ const C = {
 };
 
 const HIP = 0.93, KNEE = 0.5;
+/** Seconds a soldier takes to go down. */
+const FALL = 0.55;
 
 /** One soldier, 1.8 m tall, facing −z, rifle across the chest. About 700 triangles. */
 function soldierGeometry(): THREE.BufferGeometry {
@@ -102,12 +104,14 @@ function soldierGeometry(): THREE.BufferGeometry {
 /**
  * The walk, worked out for each vertex. `gait` is the stride phase, how far the legs swing
  * (0 standing, about 0.5 walking, 1 running), how far down on one knee, and a number that
- * makes each soldier a little different.
+ * makes each soldier a little different. `act` is how far the rifle is up to the shoulder, how
+ * high it points, and how far gone the soldier is (1: down, and limp).
  */
 const MOVE = /* glsl */ `
 attribute float limb;
 attribute float badge;
 attribute vec4 gait;
+attribute vec3 act;
 uniform float uTime;
 void bend(inout vec3 p, inout vec3 n, float a, float y, float z) {
   float c = cos(a), s = sin(a);
@@ -121,7 +125,8 @@ void turn(inout vec3 p, inout vec3 n, float a) {
 }
 void soldier(inout vec3 p, inout vec3 n) {
   float ph = gait.x, k = gait.y, kneel = gait.z, id = gait.w;
-  float still = 1.0 - min(1.0, k * 3.0);
+  float limp = act.z, aim = act.x * (1.0 - limp);
+  float still = (1.0 - min(1.0, k * 3.0)) * (1.0 - max(limp, aim));
   if (limb > 0.5 && limb < 4.5) {
     bool right = limb > 3.5 || (limb > 1.5 && limb < 2.5);
     float a = ph + (right ? 3.14159 : 0.0);
@@ -130,11 +135,22 @@ void soldier(inout vec3 p, inout vec3 n) {
     float hip = k * 0.72 * sin(a) + k * 0.12;
     hip = mix(hip, right ? -0.12 : 1.42, kneel);
     fold = mix(fold, right ? 1.42 : 1.42, kneel);
+    // Down: one leg a little drawn up, the other straight.
+    hip = mix(hip, right ? 0.05 : 0.38 + 0.2 * id, limp);
+    fold = mix(fold, right ? 0.12 : 0.75, limp);
     if (limb > 2.5) bend(p, n, -fold, ${KNEE.toFixed(2)}, 0.0);
     bend(p, n, hip, ${HIP.toFixed(2)}, 0.0);
   } else {
     if (limb > 5.5) turn(p, n, still * 0.55 * sin(uTime * 0.37 + id * 9.0) * sin(uTime * 0.23 + id * 4.0));
     if (limb > 4.5 && limb < 5.5) bend(p, n, 0.05 * k * sin(ph * 2.0) - 0.06 * still * (0.5 + 0.5 * sin(uTime * 0.6 + id * 5.0)), 1.42, 0.0);
+    if (limb > 4.5 && limb < 5.5) {
+      // Rifle to the shoulder: the muzzle comes up level, then to the target. Limp, the arms drop.
+      bend(p, n, aim * (0.2 + act.y) - 0.5 * limp, 1.42, 0.0);
+      p.y += aim * 0.17 * smoothstep(0.02, 0.22, -p.z);
+    }
+    // Side on to the target, looking along the barrel.
+    if (limb < 5.5) turn(p, n, -0.62 * aim * smoothstep(0.95, 1.2, p.y));
+    else p.z -= aim * 0.03;
     // Shoulders swing against the hips; the whole upper body leans into a run.
     turn(p, n, 0.16 * k * sin(ph) * smoothstep(1.0, 1.4, p.y));
     bend(p, n, -(0.24 * k * k + 0.03 * k + 0.1 * kneel), ${HIP.toFixed(2)}, 0.0);
@@ -149,18 +165,23 @@ export class SquadView {
   readonly mesh: THREE.InstancedMesh;
   private gait: THREE.InstancedBufferAttribute;
   private badge: THREE.InstancedBufferAttribute;
+  private act: THREE.InstancedBufferAttribute;
   private room: number;
   /** How far down on one knee each soldier is (0–1), eased. */
   private knees = new WeakMap<Soldier, number>();
+  /** How far up each one's rifle is, eased the same way. */
+  private aims = new WeakMap<Soldier, number>();
   private geo = soldierGeometry();
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private p = new THREE.Vector3();
+  private tip = new THREE.Quaternion();
+  private side = new THREE.Vector3(1, 0, 0);
   private one = new THREE.Vector3(1, 1, 1);
   private up = new THREE.Vector3(0, 1, 0);
   private team = TEAM_COLORS.map((c) => new THREE.Color(c));
 
-  constructor(private engine: Engine, private sim: SquadSim, room = 16 * SQUAD.size) {
+  constructor(private engine: Engine, private sim: SquadSim, room = 16 * SQUAD.size + FIRE.maxBodies) {
     this.room = room;
     const time = engine.timeUniform;
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 });
@@ -182,7 +203,9 @@ export class SquadView {
     };
     this.gait = new THREE.InstancedBufferAttribute(new Float32Array(room * 4), 4).setUsage(THREE.DynamicDrawUsage);
     this.badge = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    this.act = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.geo.setAttribute('gait', this.gait);
+    this.geo.setAttribute('act', this.act);
     this.geo.setAttribute('teamColor', this.badge);
     this.mesh = new THREE.InstancedMesh(this.geo, mat, room);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -203,11 +226,16 @@ export class SquadView {
       for (let k = 0; k < s.soldiers.length && n < this.room; k++) {
         if (!(s.alive & (1 << k))) continue;
         const m = s.soldiers[k];
-        // Standing guard, every other soldier takes a knee.
-        const want = s.state === 'hold' && !m.filed && m.speed < 0.05 && k & 1 ? 1 : 0;
+        const want = kneels(s, k) ? 1 : 0;
         let kneel = this.knees.get(m) ?? want;
         kneel += (want - kneel) * (want ? ease : Math.min(1, dt * 8));
         this.knees.set(m, kneel);
+        const t = s.target, up = t && m.speed < 0.3 ? 1 : 0;
+        let aim = this.aims.get(m) ?? up;
+        aim += (up - aim) * Math.min(1, dt * 6);
+        this.aims.set(m, aim);
+        const pitch = t ? Math.max(-0.5, Math.min(1.2, Math.atan2(t.y - m.y - FIRE.eye, Math.hypot(t.x - m.x, t.z - m.z)))) : 0;
+        this.act.setXYZ(n, aim, pitch, 0);
         this.engine.toScene(m.x, m.y, m.z, this.p);
         this.q.setFromAxisAngle(this.up, -m.heading);
         this.mesh.setMatrixAt(n, this.m.compose(this.p, this.q, this.one));
@@ -218,10 +246,25 @@ export class SquadView {
         n++;
       }
     }
+    // Those who fell: over in a moment, still for a while, then gone into the ground.
+    for (const f of this.sim.fallen) {
+      if (n >= this.room) break;
+      if (Math.hypot(f.x - cam.x, f.y - cam.y, f.z - cam.z) > SQUAD.drawRange) continue;
+      const u = Math.min(1, f.age / FALL), go = u * u, slide = 1 - (1 - u) * (1 - u);
+      const sink = Math.max(0, f.age - (FIRE.bodyTime - 4)) * 0.12;
+      this.engine.toScene(f.x + f.dx * slide, f.y + 0.17 * go - sink, f.z + f.dz * slide, this.p);
+      this.q.setFromAxisAngle(this.up, -f.heading).multiply(this.tip.setFromAxisAngle(this.side, f.way * go * (Math.PI / 2 - Math.atan2(f.slope, 1.7))));
+      this.mesh.setMatrixAt(n, this.m.compose(this.p, this.q, this.one));
+      this.gait.setXYZW(n, f.phase, 0, 0, f.look);
+      this.act.setXYZ(n, 0, 0, u);
+      const c = this.team[f.team];
+      this.badge.setXYZ(n, c.r, c.g, c.b);
+      n++;
+    }
     this.mesh.count = n;
     this.mesh.visible = n > 0;
     if (!n) return;
-    for (const [a, w] of [[this.mesh.instanceMatrix, 16], [this.gait, 4], [this.badge, 3]] as const) {
+    for (const [a, w] of [[this.mesh.instanceMatrix, 16], [this.gait, 4], [this.badge, 3], [this.act, 3]] as const) {
       a.clearUpdateRanges();
       a.addUpdateRange(0, n * w);
       a.needsUpdate = true;

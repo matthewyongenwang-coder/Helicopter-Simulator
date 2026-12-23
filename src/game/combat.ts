@@ -5,6 +5,7 @@ import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
 import type { CraterField } from '../world/craters';
 import { newSolidHit, type SolidHit } from './colliders';
+import { FIRE } from '../data/squads';
 import { NO_PERKS, perkEffects, perkLoadout, type PerkEffects } from '../data/perks';
 
 /**
@@ -19,6 +20,8 @@ const G = 9.81;
 const BOMB_EJECT = 2;
 /** Share of the blast radius that does real damage: inside it the sight calls the target. */
 const BOMB_LETHAL = 0.6;
+/** The barrier round a compound: height above its footing, and half its thickness (m). */
+const WALL = { height: 2.4, half: 0.75 };
 /** A target this close to where the bombs would fall (m) makes it a bomb run. */
 const BOMB_RUN = 1500;
 /** Bomb models as other pilots' games are told them: a fired round's tracer field is BOMB_CODE + its index. */
@@ -47,6 +50,28 @@ export interface PlayerState {
   fragility: number;
   /** Armour (ground vehicles), mm: rounds that cannot get through do nothing. */
   armor?: number;
+  /** The armour a shot from (x, z) meets, where the face it strikes matters. */
+  armorFrom?: (x: number, z: number) => number;
+  /** A ground vehicle. */
+  ground?: boolean;
+}
+
+/** A soldier a round has met: how far along its step, whose squad, and which of them. */
+export interface Struck {
+  t: number;
+  squad: number;
+  k: number;
+}
+
+/** Soldiers, as combat needs them (SquadFight). */
+export interface Troops {
+  /** Let them shoot. */
+  update(dt: number, p: PlayerState): void;
+  struck(ax: number, ay: number, az: number, bx: number, by: number, bz: number, side: 0 | 1): Struck | null;
+  hit(s: Struck, fromX: number, fromZ: number): void;
+  blast(x: number, y: number, z: number, damage: number, radius: number): void;
+  /** Distance to the nearest hostile soldier within `reach`, or Infinity. */
+  nearest(x: number, y: number, z: number, reach: number): number;
 }
 
 export interface CombatInput {
@@ -166,7 +191,19 @@ export const enum Owner {
   Player = 0,
   Mg = 1,
   Aaa = 2,
+  /** A soldier's rifle, and the rockets one of them carries. */
+  Rifle = 3,
+  Rocket = 4,
 }
+
+/** What the player is told when a round of each kind finishes them off. */
+const HIT_BY: Record<Owner, string> = {
+  [Owner.Player]: 'Shot down',
+  [Owner.Mg]: 'Shot down by machine-gun fire',
+  [Owner.Aaa]: 'Shot down by anti-aircraft fire',
+  [Owner.Rifle]: 'Shot down by rifle fire',
+  [Owner.Rocket]: 'Knocked out by a rocket launcher',
+};
 
 /** Bursts of explosive minigun rounds shown as one: within this far (m) and long (s), and no more than this many at once. */
 const FLASH = { reach: 14, hold: 0.11, most: 2 };
@@ -184,8 +221,14 @@ export interface Bullet {
   splash: number;
   tracer: boolean;
   nearMissed: boolean;
+  /** How far it has come from the muzzle, m. */
+  flown?: number;
   /** Fired by another pilot: drawn and stopped by what it hits, but their game decides the damage. */
   remote?: boolean;
+  /** Squads shooting at each other: drawn, but it hurts nobody (they wear each other down at a set rate). */
+  show?: boolean;
+  /** A soldier's round: which side fired it. */
+  team?: 0 | 1;
   /** Armour it goes through, mm. */
   pen?: number;
   /** A tank shell (bigger tracer and impact), or a bomb (bursts on whatever it meets). */
@@ -336,13 +379,17 @@ export type CombatEvent =
   /**
    * One of this aircraft's bombs went off: whether it hurt anything, the targets it destroyed
    * (and the first one's name), and when it hurt nothing, how far it fell from the nearest
-   * target (null: none near).
+   * target (null: none near). `troops`: the soldiers it put down.
    */
-  | { type: 'bombHit'; x: number; y: number; z: number; hit: boolean; kills: number; killed: string | null; miss: number | null }
+  | { type: 'bombHit'; x: number; y: number; z: number; hit: boolean; kills: number; killed: string | null; troops: number; miss: number | null }
+  /** A soldier's launcher fired. */
+  | { type: 'rocketFire'; x: number; y: number; z: number; dx: number; dy: number; dz: number }
+  /** A soldier is out of the fight. `last`: nobody in the squad is left. */
+  | { type: 'soldierDown'; x: number; y: number; z: number; team: 0 | 1; byPlayer: boolean; last: boolean }
   | { type: 'enemyFire'; x: number; y: number; z: number; kind: Owner; dist: number; remote?: boolean }
   // `cal`: the round's damage, which sizes the dent it leaves in the ground. `wall`: it struck a
-  // building or other structure, facing along this normal.
-  | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean; cal?: number; wall?: [number, number, number]; shell?: boolean }
+  // building or other structure, facing along this normal. `soft`: it struck a soldier.
+  | { type: 'impact'; x: number; y: number; z: number; water: boolean; hit: boolean; player: boolean; cal?: number; wall?: [number, number, number]; shell?: boolean; soft?: boolean }
   | { type: 'flak'; x: number; y: number; z: number }
   // `remote`: it happened in another pilot's world and was passed on by the relay.
   /** `show`: for the eye only (another pilot's wreck going up); it damages nothing. */
@@ -677,6 +724,14 @@ export class Combat {
     return out;
   }
 
+  /** Soldiers on the ground, and the side this vehicle is on (its fire never hurts its own). */
+  troops: Troops | null = null;
+  side: 0 | 1 = 0;
+  /** The vehicle as of the last update. */
+  get player(): PlayerState | null {
+    return this.lastP;
+  }
+
   /** Holes blasted in the ground (the game's), which shots and blasts then reach into. */
   craters: CraterField | null = null;
   /** Buildings, decks and masts: rounds and missiles stop on them (and damage what they hit). */
@@ -734,6 +789,37 @@ export class Combat {
     return true;
   }
 
+  /** A soldier at one point can see the other: no ground, building, wood or compound wall between. */
+  sight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    const d = Math.hypot(bx - ax, bz - az);
+    const n = Math.max(4, Math.min(40, Math.ceil(d / 12)));
+    for (let k = 1; k < n; k++) {
+      const t = k / n;
+      if (ay + (by - ay) * t < this.surface(ax + (bx - ax) * t, az + (bz - az) * t) + 0.2) return false;
+    }
+    return !this.blocked(ax, ay, az, bx, by, bz);
+  }
+
+  /** Something solid between two points: a building, a tree, or a compound's walls and what stands inside them. */
+  blocked(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    return this.occluded(ax, ay, az, bx, by, bz) || this.walled(ax, ay, az, bx, by, bz, true);
+  }
+
+  /**
+   * A compound's wall (or, with `parts`, a building of one still standing) cuts this line. A line
+   * that only touches one, such as a burst against its face, does not count.
+   */
+  private walled(ax: number, ay: number, az: number, bx: number, by: number, bz: number, parts: boolean): boolean {
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2, half = Math.hypot(bx - ax, bz - az) / 2;
+    for (const c of this.active) {
+      const s = c.site;
+      if (Math.hypot(s.x - mx, s.z - mz) > s.half * 1.6 + half) continue;
+      for (const w of s.walls) if (cutsBox(ax, ay, az, bx, by, bz, w.x, w.y + WALL.height / 2 - 0.6, w.z, w.yaw, w.len / 2, WALL.height / 2 + 0.6, WALL.half)) return true;
+      if (parts) for (const q of c.parts) if (!q.dead && cutsBox(ax, ay, az, bx, by, bz, q.cx, q.cy, q.cz, q.def.yaw, q.type.hx, q.type.hy, q.type.hz)) return true;
+    }
+    return false;
+  }
+
   update(dt: number, p: PlayerState, input: CombatInput, live: boolean): void {
     if (dt <= 0) return;
     this.time += dt;
@@ -749,6 +835,7 @@ export class Combat {
     if (live) {
       this.updatePlayerWeapons(dt, p, input);
       this.updateEnemies(dt, p);
+      this.troops?.update(dt, p);
     }
     this.bombTimer -= dt;
     this.updateBombSight(dt, p, live);
@@ -931,6 +1018,8 @@ export class Combat {
         this.recount(c);
       }
     }
+    // Last, so whatever this blast has just brought down shelters nobody.
+    if (byPlayer) this.troops?.blast(x, y, z, damage, radius);
   }
 
   private boxDistance(q: PartState, x: number, y: number, z: number): number {
@@ -1691,17 +1780,17 @@ export class Combat {
       // Nearest target before the blast takes any of it away, for a miss distance.
       const near = this.nearestTarget(x, y, z, 600);
       this.blastAll(b, x, y, z);
-      let hit = false, kills = 0, killed: string | null = null;
+      let hit = false, kills = 0, troops = 0, killed: string | null = null;
       for (let i = mark; i < this.events.length; i++) {
         const e = this.events[i];
         if (e.type === 'hitConfirm') hit = true;
         else if (e.type === 'partDestroyed' && !e.remote) {
           kills++;
           killed ??= e.part.type.name;
-        }
+        } else if (e.type === 'soldierDown' && e.byPlayer) troops++;
       }
       // Ahead of what the blast set off, so a compound falling has the last word.
-      this.events.splice(mark, 0, { type: 'bombHit', x, y, z, hit, kills, killed, miss: hit || !near ? null : Math.round(near.d) });
+      this.events.splice(mark, 0, { type: 'bombHit', x, y, z, hit, kills, killed, troops, miss: hit || !near ? null : Math.round(near.d) });
       return;
     }
     this.blastAll(b, x, y, z);
@@ -1812,6 +1901,8 @@ export class Combat {
       const d = Math.hypot(q.x - x, q.y - y, q.z - z);
       if (d < reach && d < (best?.d ?? Infinity)) best = { d, name: 'Enemy vehicle' };
     }
+    const men = this.troops?.nearest(x, y, z, reach) ?? Infinity;
+    if (men < (best?.d ?? Infinity) && men < reach) best = { d: men, name: 'Enemy soldiers' };
     return best;
   }
 
@@ -2126,6 +2217,7 @@ export class Combat {
       b.y += b.vy * dt;
       b.z += b.vz * dt;
       b.life -= dt;
+      b.flown = (b.flown ?? 0) + Math.hypot(b.x - ax, b.y - ay, b.z - az);
       let gone = false;
       if (b.cluster && b.vy < 0) {
         const s = this.surface(b.x, b.z);
@@ -2168,7 +2260,15 @@ export class Combat {
         const near = !direct && b.splash >= 3 && !b.shell && !b.bomb ? this.airOnSegment(ax, ay, az, b.x, b.y, b.z, b.splash, true) : null;
         const pilot = direct ?? near;
         const hit = pilot ? null : this.segmentPart(ax, ay, az, b.x, b.y, b.z);
-        if (pilot) {
+        const man = pilot ? null : this.soldierHit(b, ax, ay, az);
+        if (man && man.t < (hit?.t ?? Infinity)) {
+          const hx = ax + (b.x - ax) * man.t, hy = ay + (b.y - ay) * man.t, hz = az + (b.z - az) * man.t;
+          this.troops!.hit(man, ax, az);
+          this.events.push({ type: 'impact', x: hx, y: hy, z: hz, water: false, hit: true, player: true, cal: b.damage, soft: true });
+          if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, hx, hy, hz, mark);
+          else if (b.splash > 0) this.blast(hx, hy, hz, b.damage * 0.35, b.splash, true);
+          gone = true;
+        } else if (pilot) {
           this.pvpHits.push({ id: pilot.id, amount: b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: b.pen ?? 12, fx: ax, fy: ay, fz: az });
           this.events.push({ type: 'hitConfirm', kill: false });
           this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true, cal: b.damage });
@@ -2183,14 +2283,14 @@ export class Combat {
           this.events.push({ type: 'impact', shell: b.shell, x: hx, y: hy, z: hz, water: false, hit: true, player: true, cal: b.damage });
           gone = true;
         }
-      } else if (p.alive) {
+      } else if (p.alive && !b.show) {
         const d = segPointDist(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z);
-        if (d < p.radius && (b.pen ?? 12) < (p.armor ?? 0)) {
+        if (d < p.radius && (b.pen ?? 12) < ((b.owner === Owner.Rocket ? p.armorFrom?.(ax, az) : undefined) ?? p.armor ?? 0)) {
           // Bounces off the armour.
           this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false });
           gone = true;
         } else if (d < p.radius) {
-          this.hitPlayer(b.damage * p.fragility, b.owner === Owner.Aaa ? 'Shot down by anti-aircraft fire' : 'Shot down by machine-gun fire', 0.02, ax, az, false);
+          this.hitPlayer(b.damage * p.fragility, HIT_BY[b.owner], 0.02, ax, az, b.owner === Owner.Rocket);
           this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: false });
           gone = true;
         } else if (b.splash > 0 && d < b.splash && !this.burstBlocked(ax, ay, az, b.x, b.y, b.z, p.x, p.y, p.z)) {
@@ -2205,10 +2305,10 @@ export class Combat {
       }
       if (!gone && wall && this.solids) {
         const h = this.solidHit;
-        const cal = b.owner === Owner.Player ? b.damage || 8 : 8;
+        const cal = b.owner === Owner.Player ? b.damage || 8 : b.owner === Owner.Rifle ? 3 : 8;
         if (Math.hypot(h.x - p.x, h.z - p.z) < 3000 && !(b.remote && b.bomb)) this.events.push({ type: 'impact', shell: b.shell, x: h.x, y: h.y, z: h.z, water: false, hit: false, player: b.owner === Owner.Player, cal, wall: [h.nx, h.ny, h.nz] });
         // Another pilot's rounds replayed here are for show: the pilot who fired them damages the building.
-        if (!b.remote) this.solids.hit(h, b.bomb || b.shell ? Math.max(cal, b.damage * 0.5) : cal);
+        if (!b.remote && !b.show) this.solids.hit(h, b.bomb || b.shell ? Math.max(cal, b.damage * 0.5) : cal);
         if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, h.x + h.nx * 0.3, h.y + h.ny * 0.3, h.z + h.nz * 0.3, mark);
         else if (b.owner === Owner.Player && !b.remote && b.splash > 0) this.blast(h.x, h.y, h.z, b.damage * 0.35, b.splash, true);
         gone = true;
@@ -2217,7 +2317,7 @@ export class Combat {
         const s = this.surface(b.x, b.z);
         if (b.y < s) {
           if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, s + 0.3, b.z, mark);
-          else if (Math.hypot(b.x - p.x, b.z - p.z) < 3000) this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: s, z: b.z, water: s <= 0.01, hit: false, player: b.owner === Owner.Player, cal: b.shell ? Math.max(40, b.damage * 0.08) : b.damage || 8 });
+          else if (Math.hypot(b.x - p.x, b.z - p.z) < 3000) this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: s, z: b.z, water: s <= 0.01, hit: false, player: b.owner === Owner.Player, cal: b.shell ? Math.max(40, b.damage * 0.08) : b.owner === Owner.Rifle ? 3 : b.damage || 8 });
           if (b.owner === Owner.Player && !b.remote && b.splash > 0 && !b.bomb && !b.shell) this.blast(b.x, s, b.z, b.damage * 0.35, b.splash, true);
           gone = true;
         }
@@ -2228,8 +2328,21 @@ export class Combat {
         gone = true;
       }
       if (!gone) list[n++] = b;
+      // A launcher's warhead goes off on whatever stopped it.
+      else if (b.owner === Owner.Rocket) this.events.push({ type: 'explosion', x: b.x, y: Math.max(b.y, this.surface(b.x, b.z) + 0.2), z: b.z, size: FIRE.launcher.blast });
     }
     list.length = n;
+  }
+
+  /** The hostile soldier this step of a round (from a to where it is now) strikes, unless a compound wall is in front of them. */
+  private soldierHit(b: Bullet, ax: number, ay: number, az: number): Struck | null {
+    const s = this.troops?.struck(ax, ay, az, b.x, b.y, b.z, this.side);
+    if (!s) return null;
+    const x = ax + (b.x - ax) * s.t, y = ay + (b.y - ay) * s.t, z = az + (b.z - az) * s.t;
+    // Rounds go through these walls (as they always have, to reach what is inside), so look back along the last
+    // stretch, but no further than the muzzle: a wall behind the shooter shelters nobody.
+    const v = Math.hypot(b.vx, b.vy, b.vz) || 1, L = Math.min(80, (b.flown ?? 80) - Math.hypot(b.x - x, b.y - y, b.z - z));
+    return this.walled(x - (b.vx / v) * L, y - (b.vy / v) * L, z - (b.vz / v) * L, x, y, z, false) ? null : s;
   }
 
   /** The first live aircraft the segment passes within `pad` of. */
@@ -2706,6 +2819,27 @@ export class Combat {
   private gauss(): number {
     return (this.rand() + this.rand() + this.rand() - 1.5) * 1.15;
   }
+}
+
+/** A segment passes through more than a hand's breadth of a box standing at (cx, cy, cz), turned by `yaw`. */
+function cutsBox(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, yaw: number, hx: number, hy: number, hz: number): boolean {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const adx = ax - cx, adz = az - cz, ex = bx - ax, ez = bz - az;
+  let t0 = 0, t1 = 1;
+  for (let k = 0; k < 3; k++) {
+    const a = k === 0 ? adx * c - adz * s : k === 1 ? ay - cy : adx * s + adz * c;
+    const d = k === 0 ? ex * c - ez * s : k === 1 ? by - ay : ex * s + ez * c;
+    const h = k === 0 ? hx : k === 1 ? hy : hz;
+    if (Math.abs(d) < 1e-9) {
+      if (Math.abs(a) > h) return false;
+      continue;
+    }
+    const u = (-h - a) / d, v = (h - a) / d;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+    if (t0 >= t1) return false;
+  }
+  return (t1 - t0) * Math.hypot(ex, by - ay, ez) > 0.15;
 }
 
 function segPointDist(ax: number, ay: number, az: number, bx: number, by: number, bz: number, px: number, py: number, pz: number): number {

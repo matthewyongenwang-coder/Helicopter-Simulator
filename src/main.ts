@@ -401,6 +401,7 @@ let beepTimer = 0;
 const whistled = new WeakSet<object>();
 let crackTimer = 0;
 let impactTimer = 0;
+let rifleTimer = 0;
 let tickTimer = 0;
 let mapTimer = 0;
 
@@ -416,6 +417,7 @@ function combatAudio(dt: number): void {
   crackTimer -= dt;
   tickTimer -= dt;
   impactTimer -= dt;
+  rifleTimer -= dt;
   for (const e of game.combatEvents) {
     const dist = 'x' in e ? Math.hypot(e.x - h.pos.x, e.y - h.pos.y, e.z - h.pos.z) : 0;
     const pan = 'x' in e ? side(e.x, e.y, e.z) : 0;
@@ -426,13 +428,21 @@ function combatAudio(dt: number): void {
       case 'impact':
         // Shells (armour-piercing especially, which make no blast of their own) strike with a crack and a thud.
         if (e.shell) audio.shellImpact(dist, e.hit || !!e.wall, pan);
-        else if (!e.water && impactTimer <= 0 && dist < 260) {
+        else if (!e.water && !e.soft && impactTimer <= 0 && dist < 260) {
           audio.bulletImpact(dist, e.hit || !!e.wall, pan);
           impactTimer = 0.03;
         }
         break;
-      case 'enemyFire': audio.enemyShot(e.dist, e.kind === Owner.Aaa, pan); break;
+      case 'enemyFire':
+        if (e.kind === Owner.Rifle) {
+          // A whole squad firing at once is a rattle, not every round of it.
+          if (rifleTimer <= 0 && e.dist < 1300) {
+            audio.rifleShot(e.dist, pan);
+            rifleTimer = 0.045;
+          }
+        } else audio.enemyShot(e.dist, e.kind === Owner.Aaa, pan); break;
       case 'missileLaunch': audio.missileLaunch(e.enemy || !!e.remote, dist, pan); break;
+      case 'rocketFire': audio.missileLaunch(true, dist, pan); break;
       case 'flare': if (!e.remote) audio.flarePop(); break;
       case 'explosion': audio.boom(dist, e.size, pan); break;
       case 'partDestroyed': audio.boom(dist, e.size + 0.5, pan); break;

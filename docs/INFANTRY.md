@@ -1,6 +1,7 @@
 # Infantry, stage 1: AI squads and troop transport
 
-Status: **step 1 is built** (soldiers that stand and walk). Steps 2 to 6 are not started.
+Status: **steps 1 and 2 are built** (soldiers that stand, walk, shoot and get shot). Steps 3 to 6
+are not started, except that garrisons came forward from step 4.
 
 ## The goal
 
@@ -64,7 +65,7 @@ These all go in `src/data/squads.ts` and will be tuned by playing.
 | Rifle range, against squads and aircraft | 400 m |
 | Rifle damage to aircraft | 0.004 per hit (a compound machine gun does 0.011) |
 | Launcher, against ground vehicles only | 200 m range, one shot every 12 s, unguided |
-| Squad against squad | 0.04 kills per second per soldier within 150 m, falling to 0 at 400 m |
+| Squad against squad | 0.055 kills per second per soldier within 150 m, falling to 0 at 400 m |
 | Target squad is holding still | Loses soldiers half as fast |
 | Smallest squad that counts in a zone | 3 soldiers |
 | Garrison | 1 squad per compound, 2 at large ones |
@@ -124,7 +125,7 @@ Eight squads take 0.11 ms a frame on average. All soldiers are one draw call, pl
 shadow pass. In singleplayer one squad waits by the home pad and another patrols round it.
 Matches have none yet: they are not synced until step 5.
 
-### 2. Shooting, both ways
+### 2. Shooting, both ways (done)
 
 - `src/game/combat.ts`: rounds hit soldiers in `updateBullets`. The player's bombs, shells, missiles and rockets all go through `blast()`, so soldiers are added there once. Buildings give cover through `burstBlocked`.
 - Squads fire rifles at aircraft and the launcher at ground vehicles, using the existing bullets.
@@ -133,6 +134,16 @@ Matches have none yet: they are not synced until step 5.
 
 Done when: tests cover a direct hit, a blast, a blast blocked by a wall, friendly fire, and a
 fight between two equal squads that lasts 30 to 90 s.
+
+Result: `tests/game/squadFight.test.ts` covers all of these. Over 60 fights between equal squads
+at 120 m, at least nine in ten last 30 to 90 s and either side can win. The planned 0.04 kills a
+second made too many fights run past 90 s, so it is now 0.055.
+
+- `src/game/squadFight.ts`: who each squad sees and shoots at, and who gets hit. `Combat` calls it through the small `Troops` interface.
+- `src/game/garrisons.ts`: enemy squads at compounds, moved here from step 4 so that there is someone to fight. One patrols inside and out of the gate, and large compounds have a second outside. Losses last until the compound is rebuilt.
+- A squad on the move stops to fight an enemy squad, forms a line facing it, and walks on afterwards. A squad told to run keeps running.
+- Compound walls stop level fire at soldiers, but not fire from above.
+- Ten squads fighting take 0.17 ms a frame on average (`tests/e2e/firefight.mjs`).
 
 ### 3. Pick up and drop off (checkpoint)
 
@@ -149,7 +160,7 @@ Mule and Atlas, and drive one there and back in the Bradley.
 
 ### 4. Singleplayer missions
 
-- Garrisons at compounds. Live machine guns there also shoot at friendly squads.
+- Garrisons at compounds are done (step 2). Still to do: live machine guns there also shoot at friendly squads.
 - Capture and hold: `Combat.respawnDue` skips a compound while its squad is alive.
 - Rescues: one at a time, 3 to 6 km away, on level ground and at least 1.2 km from any compound.
 - Squads delivered to a supply point return to full strength.

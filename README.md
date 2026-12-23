@@ -230,6 +230,12 @@ the screen names it and shows its strength, marked **Raiding** while it stands a
 more than 1.2 km away the compound is rebuilt at full strength, and a **reoccupied** notice
 tells you it is hostile again.
 
+In singleplayer, squads of six soldiers guard the compounds: one at each, and a second outside
+the walls at large ones. They fire rifles at aircraft within 400 m and rockets at ground
+vehicles within 200 m. Guns, bombs and missiles all hurt them, but missiles cannot lock on to
+them, and walls and buildings give them cover. Friendly squads (blue bands) fight enemy squads
+(red bands) on sight, and your own fire never hurts them.
+
 **Supply points** (a green cross on a painted apron, crates and a blinking green beacon;
 green tiles on the minimap, and a green marker on screen for the nearest) stand in open
 fields every few kilometres, well out of reach of the compounds. The helipad you start from
@@ -398,8 +404,11 @@ covers what was verified, the design decisions and the known issues.
   destroying a compound, its rebuild, ripple fire, every vehicle's perks, the Osprey's
   changes of shape and its password, crater digging,
   building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
-  into the city and through compound gates on 20 seeds.
+  into the city and through compound gates on 20 seeds, and shooting: hits, blasts, cover,
+  friendly fire, squad against squad, and compound garrisons.
 - `node tests/e2e/squads.mjs` walks squads about in a real browser and checks what they cost.
+- `node tests/e2e/firefight.mjs` has squads fight each other and a garrison fire at a hovering
+  helicopter, checks what it costs, and saves screenshots.
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is
   engaged, dodges a SAM with flares, destroys the compound with guns and missiles, and
   saves screenshots of the explosion to `tests/e2e/out/`.

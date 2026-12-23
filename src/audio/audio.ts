@@ -680,6 +680,12 @@ export class FlightAudio {
     this.shot(flak ? 'gun30' : 'gun12', (flak ? 0.6 : 0.42) * Math.pow(k, 1.8), { distance, pan });
   }
 
+  /** A soldier's rifle: sharp close by, a dry pop far off. */
+  rifleShot(distance: number, pan = 0): void {
+    const k = Math.max(0, 1 - distance / 1300);
+    this.shot('gun7', 0.34 * Math.pow(k, 2), { distance, pan });
+  }
+
   missileLaunch(enemy: boolean, distance: number, pan = 0): void {
     const k = enemy ? Math.pow(Math.max(0.08, 1 - distance / 4500), 1.5) : 1;
     this.shot('rocket', 0.75 * k, { distance: enemy ? distance : 0, pan, dest: enemy ? undefined : this.boomBus });
