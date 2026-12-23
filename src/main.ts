@@ -46,7 +46,7 @@ const q = params.get('quality');
 if (q === 'low' || q === 'medium' || q === 'high') settings.quality = q;
 // Own keys only: `?aircraft=constructor` must not pick up an inherited property.
 const acParam = params.get('aircraft');
-if (acParam && Object.hasOwn(VEHICLES, acParam) && (settings.admin || !isAdminVehicle(acParam))) settings.aircraft = acParam;
+if (acParam && Object.hasOwn(VEHICLES, acParam) && !isAdminVehicle(acParam)) settings.aircraft = acParam;
 const wxParam = params.get('weather');
 if (wxParam && (wxParam === 'auto' || Object.hasOwn(WEATHER, wxParam))) settings.weather = wxParam;
 const hourParam = Number(params.get('hour') ?? NaN);

@@ -365,9 +365,10 @@ Drawing 31 others (`tests/e2e/crowd.mjs`):
 ## Admin Osprey
 
 An Osprey that turns from helicopter to jet to ground vehicle, unlocked by a password in the
-Hangar. Firing its guns at the ground close by for 6 s in Chromium on this machine: about 600
-rounds and 50 frames a second. Its 100 bursts a second are shown as at most two at a time, or the
-flashes would hide everything.
+Hangar. The unlock is never saved, so every page load asks again (joining a match or changing the
+graphics quality reloads the page too). Firing its guns at the ground close by for 6 s in
+Chromium on this machine: about 600 rounds and 50 frames a second. Its 100 bursts a second are
+shown as at most two at a time, or the flashes would hide everything.
 
 ## Known issues
 

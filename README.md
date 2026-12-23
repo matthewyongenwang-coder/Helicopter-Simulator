@@ -42,8 +42,8 @@ URL parameters: `?seed=K7M2-QX9` (any text works), `quality=low|medium|high`,
 `aircraft=scout|utility|medium|heavy|attack|rescue`, `weather=clear|fair|gale|mist|overcast|showers|rain|storm|fog|snow`,
 `hour=0–24`, `autostart=1` (skip the menu), `mp=TDM-37M2-QX9` (join that match: mode
 `TDM`, `KOTH`, `CTF` or `DOM`, then the map seed). `aircraft=` also takes `f16`, `f22`,
-`f35`, `b52`, `ac130`, `mbt`, `ifv`, `spaa`, `samtruck`, `rocket`, `humvee`, and `osprey` once it is
-unlocked.
+`f35`, `b52`, `ac130`, `mbt`, `ifv`, `spaa`, `samtruck`, `rocket` and `humvee`. The `osprey` is not
+taken here: its password is asked for in the Hangar on every load.
 
 ## Jets
 
