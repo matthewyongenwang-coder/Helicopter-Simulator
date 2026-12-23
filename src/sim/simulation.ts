@@ -1,4 +1,4 @@
-import { isGround, isJet, type VehicleSpec } from '../data/vehicles';
+import { canTransform, isGround, isJet, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import type { Body } from './body';
 import { GroundVehicle } from './ground';
 import { Jet } from './jet';
@@ -7,9 +7,13 @@ import { TUNING } from '../data/tuning';
 import { ActionState, type Bindings } from './controls';
 import { deriveAircraft } from './derive';
 import { Helicopter, type SpawnOptions } from './helicopter';
+import { Transformer } from './transformer';
 import { neutralInput, type ControlInput, type Environment } from './types';
 
 export const FIXED_DT = 1 / TUNING.stepHz;
+
+/** The keys that change an Osprey's shape. */
+const SHAPES = { formHeli: 'heli', formJet: 'jet', formGround: 'ground' } as const;
 
 export interface KeyEvent {
   /** Seconds from the start of the script. */
@@ -23,8 +27,12 @@ export interface KeyEvent {
  * The game feeds it real key events and frame times; tests feed it scripts.
  */
 export class Simulation {
-  /** The vehicle being simulated. */
-  readonly body: Body;
+  /** The vehicle being simulated (for one that changes shape, the shape it has now). */
+  body: Body;
+  /** The Osprey: its three shapes and the parts that move between them. */
+  readonly shape: Transformer | null;
+  /** The last change of shape asked for, for the game to take: what, and why not (null: under way). */
+  shapeAsk: { form: VehicleKind; refused: string | null } | null = null;
   readonly actions: ActionState;
   readonly input: ControlInput = neutralInput();
   time = 0;
@@ -35,8 +43,10 @@ export class Simulation {
   private gameActions: Action[] = [];
 
   constructor(data: VehicleSpec, env: Environment, spawn: SpawnOptions, bindings?: Bindings, seed = 1) {
-    this.body = isJet(data) ? new Jet(data, env) : isGround(data) ? new GroundVehicle(data, env) : new Helicopter(deriveAircraft(data), env, seed);
-    this.body.spawn(spawn);
+    this.shape = canTransform(data.id) ? new Transformer(env, seed) : null;
+    this.body = this.shape ? this.shape.body : isJet(data) ? new Jet(data, env) : isGround(data) ? new GroundVehicle(data, env) : new Helicopter(deriveAircraft(data), env, seed);
+    if (this.shape) this.shape.spawn(spawn);
+    else this.body.spawn(spawn);
     this.actions = new ActionState(bindings);
   }
 
@@ -70,10 +80,15 @@ export class Simulation {
       else if (a === 'wheelBrake') input.brakeToggle = true;
       else if (a === 'gearToggle') input.gearToggle = true;
       else if (a === 'flyByWireToggle') input.fbwToggle = true;
-      else this.gameActions.push(a);
+      else if (this.shape && a in SHAPES) {
+        const form = SHAPES[a as keyof typeof SHAPES];
+        this.shapeAsk = { form, refused: this.shape.request(form) };
+      } else this.gameActions.push(a);
     }
     input.airbrake = this.actions.isHeld('airbrake');
+    this.shape?.before(FIXED_DT, input);
     this.body.step(FIXED_DT, input);
+    if (this.shape?.after(FIXED_DT)) this.body = this.shape.body;
     this.time += FIXED_DT;
   }
 

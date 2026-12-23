@@ -359,6 +359,13 @@ Drawing 31 others (`tests/e2e/crowd.mjs`):
 | Extra draw calls, medium | 2,219 | 59 to 193 |
 | Longest freeze as they arrive | 1,010 ms | 2 ms |
 
+## Admin Osprey
+
+An Osprey that turns from helicopter to jet to ground vehicle, unlocked by a password in the
+Hangar. Firing its guns at the ground close by for 6 s in Chromium on this machine: about 600
+rounds and 50 frames a second. Its 100 bursts a second are shown as at most two at a time, or the
+flashes would hide everything.
+
 ## Known issues
 
 - The 2 s autohover figure depends on the entry state. On the medium, 10 m/s drift takes
@@ -381,5 +388,8 @@ Drawing 31 others (`tests/e2e/crowd.mjs`):
 - Multiplayer: each pilot's compounds shoot only at that pilot; other aircraft make no
   engine sound. PvP hits are decided by the shooter's game, so a modified client could
   cheat; fine among friends, not for strangers.
+- The admin password is checked in the browser, so anyone who reads the code can unlock the
+  Osprey. Fine among friends.
+- Players on a version from before the Osprey cannot see one.
 - The relay is deployed by hand (`npm run deploy` in `relay/`). A merge to master puts only the
   game live.

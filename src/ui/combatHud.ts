@@ -551,8 +551,9 @@ export class CombatHud {
       // A big rack gets slimmer pips so the row keeps its width.
       const pips = el('b', { class: L.missile.rails.length > 12 ? 'pips dense' : 'pips' });
       for (let i = 0; i < L.missile.rails.length; i++) pips.append(el('i', { class: i < c.missilesLeft ? 'full' : '' }));
+      const shown = L.missile.infinite ? el('b', { class: 'num endless', 'aria-label': 'Endless' }, '∞') : pips;
       const name = L.missile.guidance === 'saclos' ? 'TOW · wire' : L.missile.guidance === 'air' ? 'AAM' : 'Missile';
-      rows.push(row(c.lock.locked ? `${name} · Lock` : name, pips, L.gun ? `Right click · ${k.fireMissile}` : `Click · ${k.fireMissile}`, c.missilesLeft === 0));
+      rows.push(row(c.lock.locked ? `${name} · Lock` : name, shown, L.gun ? `Right click · ${k.fireMissile}` : `Click · ${k.fireMissile}`, c.missilesLeft === 0));
     }
     if (L.artillery) {
       const A = L.artillery;

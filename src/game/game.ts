@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
-import { isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { canTransform, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { NAV } from '../data/squads';
 import { bombCount, MATCH_RULES } from '../data/weapons';
 import { packIds, Trees } from './trees';
 import type { VehicleFeed } from '../render/cockpit';
 import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
+import { poseOsprey } from '../render/ospreyModel';
 import { GroundVehicle } from '../sim/ground';
 import { Jet } from '../sim/jet';
 import type { Action } from '../data/controls';
@@ -210,6 +211,9 @@ export class Game {
   onFrame: ((dt: number) => void) | null = null;
   onAction: ((action: Action) => void) | null = null;
   onSpawn: (() => void) | null = null;
+  /** A vehicle that changes shape: one was asked for (`refused`: why not, or null when it has begun), and it is now this kind. */
+  onShapeAsk: ((form: VehicleKind, refused: string | null) => void) | null = null;
+  onReshape: (() => void) | null = null;
   /** Called each frame after the origin moves and before combat effects are drawn (multiplayer). */
   onNet: ((dt: number) => void) | null = null;
   /** Where everyone else in the match is, so a start can keep clear of them (set by Multiplayer). */
@@ -217,6 +221,9 @@ export class Game {
   /** Events from other pilots' worlds, shown with this frame's combat effects. */
   readonly injected: CombatEvent[] = [];
 
+  /** Body changes of the Osprey already followed. */
+  private swaps = 0;
+  private readonly stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
   private last = 0;
   private raf = 0;
   private hud: HTMLElement;
@@ -447,7 +454,10 @@ export class Game {
       this.engine.scene.remove(this.model.root);
       this.model.dispose();
     }
+    // One that changes shape always starts as a helicopter.
+    if (canTransform(data.id)) data = VEHICLES[data.id]!;
     this.aircraft = data;
+    this.swaps = 0;
     this.lastLoad = load;
     const ground = at.y ?? Math.max(0, this.env.ground(at.x, at.z));
     // Hold the simulation until the buildings and pads around the new position have streamed in.
@@ -557,6 +567,7 @@ export class Game {
    * on the nearest clear road. A start with `air` set is in the air, whatever the vehicle.
    */
   deploy(data: VehicleSpec, at: SpawnPoint): void {
+    if (canTransform(data.id)) data = VEHICLES[data.id]!;
     if (this.match) {
       // A match: always from this team's base (never the other team's).
       const m = this.match, others = this.others?.() ?? [], ground = (p: SpawnPoint) => Math.max(0, this.env.ground(p.x, p.z));
@@ -595,6 +606,33 @@ export class Game {
       this.setSupplyHome(at);
     }
     this.lastPad = at;
+  }
+
+  /**
+   * The Osprey's body has changed: everything that goes by the kind of vehicle follows, and the
+   * view goes on looking the way it was. The model, the weapons and the flight carry on.
+   */
+  private reshape(): void {
+    const S = this.sim.shape!, h = this.sim.body, rig = this.rig, was = rig.freeAim;
+    this.swaps = S.swaps;
+    this.aircraft = specFor(this.aircraft.id, S.bodyForm)!;
+    this.env.groundVehicle = isGround(this.aircraft);
+    this.combat.remount(S.bodyForm);
+    this.supply.serve(S.bodyForm, this.match ? this.team : null);
+    rig.freeAim = isGround(this.aircraft);
+    rig.bodyChase = isJet(this.aircraft);
+    if (rig.freeAim && !was) {
+      rig.aimYaw = h.att.heading - rig.lookYaw;
+      rig.aimPitch = THREE.MathUtils.clamp(rig.lookPitch, -0.6, 1.45);
+    } else if (was && !rig.freeAim) {
+      const d = h.att.heading - rig.aimYaw;
+      rig.lookYaw = Math.atan2(Math.sin(d), Math.cos(d));
+      rig.lookPitch = rig.aimPitch;
+    }
+    rig.sight = false;
+    rig.handover(this.renderPos, this.stillMotion.matches);
+    this.radarLock = false;
+    this.onReshape?.();
   }
 
   setBindings(b: Bindings): void {
@@ -639,7 +677,7 @@ export class Game {
   }
 
   private frameInner(dt: number): void {
-    const h = this.sim.body;
+    let h = this.sim.body;
     const live = !this.paused && this.ready && this.mode === 'fly';
     this.craters.clock += dt;
     this.craterSweep -= dt;
@@ -651,6 +689,13 @@ export class Game {
       this.env.setAgl(h.tel.radarAlt);
       if (h instanceof Jet && h.autoland.engaged && !h.autoland.runway) this.findRunway(h);
       this.sim.advance(dt);
+      h = this.sim.body;
+      const ask = this.sim.shapeAsk;
+      if (ask) {
+        this.sim.shapeAsk = null;
+        this.onShapeAsk?.(ask.form, ask.refused);
+      }
+      if (this.sim.shape && this.sim.shape.swaps !== this.swaps) this.reshape();
       this.flightTime += dt;
       for (const a of this.sim.takeGameActions()) this.handleAction(a);
       this.trackPad(dt);
@@ -680,7 +725,7 @@ export class Game {
     // Multiplayer: other aircraft are posed once the origin for this frame is set.
     this.onNet?.(dt);
     const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside;
-    const eye = inside && m.crewEye ? m.crewEye : m.eye;
+    const eye = inside && m.crewEye ? m.crewEye : sight && this.rig.freeAim && m.sightEye ? m.sightEye : m.eye;
     const S = this.combat.bombSight;
     this.rig.bombDip = S.on && S.run && live && !h.destroyed
       ? Math.atan2(this.renderPos.y - S.y, Math.hypot(S.x - this.renderPos.x, S.z - this.renderPos.z))
@@ -701,7 +746,7 @@ export class Game {
     // (The landing light hangs on the root, not in here: a light that comes or goes makes every shader rebuild.)
     m.exterior.visible = !this.wreck;
     if (inside) for (const o of m.hideInside ?? [m.shell]) o.visible = false;
-    if (sight) m.shell.visible = false;
+    if (sight) for (const o of m.osprey ? m.hideInside! : [m.shell]) o.visible = false;
     // The gunship's sensor looks out from under the nose: none of the airframe is in its picture.
     m.root.visible = !this.rig.sensor;
     e.sensor.on = this.rig.sensor && this.mode === 'fly';
@@ -739,6 +784,10 @@ export class Game {
 
   private animateModel(dt: number): void {
     const h = this.sim.body, m = this.model;
+    if (m.osprey) {
+      this.animateOsprey(this.paused ? 0 : dt);
+      return;
+    }
     if (m.kind !== 'heli') {
       this.animateVehicle(dt);
       return;
@@ -763,22 +812,72 @@ export class Game {
     this.discX += (THREE.MathUtils.clamp(h.cmd.wx * lead, -0.12, 0.12) - this.discX) * k;
     this.discZ += (THREE.MathUtils.clamp(h.cmd.wz * lead, -0.12, 0.12) - this.discZ) * k;
     m.rotor.rotation.set(this.discX, 0, this.discZ);
+    this.lightAircraft(dt, h.engine !== 'off' || n > 0.05);
+  }
+
+  /** Whether the aircraft casts a shadow at this height, and its nav lights, beacon and landing light. */
+  private lightAircraft(dt: number, powered: boolean): void {
+    const h = this.sim.body, m = this.model, blurs: THREE.Object3D[] = m.osprey ? [...m.osprey.parts.blurs, ...m.osprey.parts.flames] : [m.rotorBlur, m.tailBlur];
     // The sun's half-degree disc blurs a small aircraft's shadow away a few hundred metres up.
     const casts = h.tel.radarAlt < 350;
     if (casts !== this.castsShadow) {
       this.castsShadow = casts;
       m.root.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh && o.parent !== m.cockpit) o.castShadow = casts && !(o === m.rotorBlur || o === m.tailBlur);
+        if ((o as THREE.Mesh).isMesh && o.parent !== m.cockpit) o.castShadow = casts && !blurs.includes(o) && !blurs.includes(o.parent!);
       });
     }
     // Lights: steady nav lights and a flashing beacon whenever the aircraft has power.
-    const powered = h.engine !== 'off' || n > 0.05;
     const t = this.engine.timeUniform.value;
     const level = powered ? 0.7 + 1.6 * (1 - this.sky.daylight) : 0.05;
     m.navLights.forEach((l, i) => l.color.setHex(NAV_COLORS[i]).multiplyScalar(level));
     m.beacon.color.setHex(0xff2010).multiplyScalar(powered && t % 1.1 < 0.12 ? 4 : 0.05);
     m.landingLight.intensity += ((this.landingLightOn && powered ? 900 : 0) - m.landingLight.intensity) * Math.min(1, dt * 8);
   }
+
+  /** The Osprey, in any shape and between them: its joints, and what its body, guns and controls are doing. */
+  private animateOsprey(dt: number): void {
+    const b = this.sim.body, m = this.model, O = m.osprey!, S = this.sim.shape!, c = this.combat, g = c.loadout.gun;
+    const jet = b instanceof Jet ? b : null, car = b instanceof GroundVehicle ? b : null;
+    let yaw = 0, pitch = 0;
+    if (car) {
+      yaw = car.turretYaw;
+      pitch = car.gunPitch;
+    } else if (g && !b.destroyed) {
+      // In flight the guns follow the sight as far as their mounts allow.
+      const v = this.tmpV.set(c.aim.x - this.renderPos.x, c.aim.y - this.renderPos.y, c.aim.z - this.renderPos.z)
+        .applyQuaternion(this.tmpQ.set(this.renderQ.x, this.renderQ.y, this.renderQ.z, this.renderQ.w).invert()).normalize();
+      const { degToRad, clamp } = THREE.MathUtils;
+      yaw = clamp(Math.atan2(v.x, -v.z), -degToRad(g.yawLimit), degToRad(g.yawLimit));
+      pitch = clamp(Math.asin(clamp(v.y, -1, 1)), degToRad(g.pitchMin), degToRad(g.pitchMax));
+    }
+    // The sight can jump from the ground to the sky: the mounts take a moment to follow.
+    const k = car ? 1 : 1 - Math.exp(-dt * 14);
+    this.gunYaw += (yaw - this.gunYaw) * k;
+    this.gunPitch += (pitch - this.gunPitch) * k;
+    const run = b.engine === 'running', wheels = car?.wheels;
+    if (wheels) for (let i = 0; i < 6; i++) {
+      this.wheelTravel[i] = (wheels[i]?.compression ?? 0) - car!.data.running.stroke * 0.6;
+      this.wheelSpin[i] = wheels[i]?.spin ?? 0;
+    }
+    const cmd = (x: number) => THREE.MathUtils.clamp(x, -1, 1);
+    poseOsprey(O.parts, O.motion, {
+      joints: S.joints, dt,
+      gear: car ? 0 : jet ? (jet.gearDown ? 1 : 0) : 1,
+      aimYaw: this.gunYaw, aimPitch: this.gunPitch,
+      firing: this.combatInput.gun && c.gunAmmo > 0 && !b.destroyed && this.mode === 'fly',
+      burn: jet && run ? (jet.afterburner ? 1 : Math.min(0.75, 0.2 + 0.55 * jet.spool)) : 0,
+      lift: jet ? jet.vtol : 0,
+      rotorOk: b.rotorOk,
+      pitch: cmd(b.cmd.wx), yaw: cmd(b.cmd.wy),
+      travel: wheels ? this.wheelTravel : undefined, spin: this.wheelSpin,
+      steer: car ? car.steer * car.data.perf.turn * (Math.PI / 180) * 0.8 : 0,
+    }, O.blur, O.flame);
+    this.lightAircraft(dt, b.engine !== 'off');
+  }
+  private gunYaw = 0;
+  private gunPitch = 0;
+  private readonly wheelTravel = new Float32Array(6);
+  private readonly wheelSpin = new Float32Array(6);
 
   /**
    * Destroyed: the airframe comes apart. Being shot down or blown up tears off most of what can
@@ -1108,7 +1207,7 @@ export class Game {
     // Missiles leave their rails as they are fired.
     const m = this.model.missiles;
     const fired = m.length - c.missilesLeft;
-    for (let i = 0; i < m.length; i++) m[i].visible = i >= fired;
+    for (let i = 0; i < m.length; i++) m[i].visible = i >= fired && !c.railEmpty(i);
   }
 
   private craterSweep = 1;
@@ -1159,7 +1258,7 @@ export class Game {
   private updateTrees(h: { pos: { x: number; z: number }; vel: { x: number; z: number }; destroyed: boolean }): void {
     // A tank or an IFV at speed pushes over the trees in front of it.
     const spec = this.aircraft;
-    if (isGround(spec) && spec.tracked && !h.destroyed && this.mode === 'fly' && !this.paused) {
+    if (isGround(spec) && (spec.tracked || spec.admin) && !h.destroyed && this.mode === 'fly' && !this.paused) {
       const v = Math.hypot(h.vel.x, h.vel.z);
       if (v > 2.5) this.trees.ram(h.pos.x, h.pos.z, h.vel.x / v, h.vel.z / v, spec.body.length / 2 + 1.2, spec.body.width / 2 + 0.3);
     }
@@ -1353,10 +1452,10 @@ export class Game {
     this.effects.update({
       dt: simDt,
       hubX, hubY, hubZ,
-      rotorRadius: heli ? heli.rotor.diameter / 2 : 4,
+      rotorRadius: heli ? heli.rotor.diameter / 2 : h instanceof Jet && h.vtol > 0 ? 7 : 4,
       groundY,
       surface: t.surfaceKind,
-      wash: heli && h.rotorOk ? Math.min(1.3, t.thrust / (t.mass * 9.81)) * Math.min(1, h.rotorN) : 0,
+      wash: heli && h.rotorOk ? Math.min(1.3, t.thrust / (t.mass * 9.81)) * Math.min(1, h.rotorN) : h instanceof Jet ? h.vtol : 0,
       dust: this.dust,
       exX, exY, exZ,
       velX: h.vel.x, velY: h.vel.y, velZ: h.vel.z,

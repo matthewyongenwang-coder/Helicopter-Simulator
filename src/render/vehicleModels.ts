@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import type { Station } from '../data/aircraftVisual';
+import { OSPREY_HELI, OSPREY_ID } from '../data/osprey';
 import { isGround, isJet, type GroundData, type JetData, type VehicleSpec } from '../data/vehicles';
 import { LOADOUTS } from '../data/weapons';
+import { OspreyJoints } from '../sim/ospreyJoints';
 import type { CockpitFrame } from './cockpit';
 import { bevelBox, PartBatch, skinTextures, stationAt } from './heliDetail';
 import { buildHeliModel, loft, type HeliModel } from './heliModel';
 import { bombGeometry, merge, paint as tint } from './ordnance';
+import { buildOspreyModel, restOsprey, type OspreyMotion, type OspreyParts } from './ospreyModel';
 import { CrewStation, GunshipDeck, JetCockpit, jetTub, type CrewGeo } from './vehicleInteriors';
 import { weather } from './weathering';
 import { buildB52Model } from './b52Model';
@@ -45,6 +48,10 @@ export interface VehicleModel extends HeliModel {
   /** Ground: the interior view's eye in turret axes, and in body axes as the turret turns (kept by the game). */
   crewLocal?: THREE.Vector3;
   crewEye?: THREE.Vector3;
+  /** Where the gunner's sight looks from, when that is not the crew's eye. */
+  sightEye?: THREE.Vector3;
+  /** The admin Osprey: its moving parts, posed by `poseOsprey` in every shape. */
+  osprey?: { parts: OspreyParts; motion: OspreyMotion; blur: THREE.MeshBasicMaterial; flame: THREE.MeshBasicMaterial };
   /** What the interior view hides (by default the shell). */
   hideInside?: THREE.Object3D[];
 }
@@ -1600,6 +1607,13 @@ export function buildGroundModel(d: GroundData): VehicleModel {
 
 /** Model for any vehicle. */
 export function buildVehicleModel(spec: VehicleSpec): VehicleModel {
+  // One model for all its shapes, whichever of them is asked for.
+  if (spec.id === OSPREY_ID) {
+    const o = buildOspreyModel(OSPREY_HELI);
+    restOsprey(o.osprey!.parts, new OspreyJoints(), isJet(spec) ? 'jet' : isGround(spec) ? 'ground' : 'heli');
+    weather(o.root, o.materials, 'heli');
+    return o;
+  }
   const m: VehicleModel = isJet(spec) ? (spec.gunship ? buildGunshipModel(spec) : buildJetModel(spec)) : isGround(spec) ? buildGroundModel(spec) : { ...buildHeliModel(spec), kind: 'heli' };
   weather(m.root, m.materials, m.kind);
   return m;

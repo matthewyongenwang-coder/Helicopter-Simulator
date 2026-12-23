@@ -6,6 +6,7 @@ import { Warn, type EngineState, type Telemetry } from '../sim/types';
 import type { Helipad } from '../world/structures';
 import type { WorkerPool } from '../world/workerPool';
 import type { World } from '../world/world';
+import { FormStrip, type FormState } from './formStrip';
 import { condition, drawCompass, drawDrive, drawFlight, FLIGHT_H, FLIGHT_W, gauge, INK, text } from './flightDisplay';
 import { el } from './menu';
 import { Minimap } from './minimap';
@@ -32,6 +33,8 @@ export interface HudState {
     shell?: string;
     shellsLeft?: string;
   };
+  /** The Osprey: its shape (null for everything else). */
+  shape?: FormState | null;
   engine: EngineState;
   autohoverEngaged: boolean;
   autohoverActive: boolean;
@@ -147,6 +150,7 @@ export class Hud {
   private pills = el('div', { class: 'pills', 'aria-live': 'polite' });
   private banner: HTMLElement;
   private bannerReason = el('p', {});
+  private forms = new FormStrip();
   private lastPills = '';
   private lastInfo = '';
   private lastHint = '';
@@ -194,6 +198,7 @@ export class Hud {
       el('div', { class: 'hud-flight hud-panel' }, flightC),
       el('div', { class: 'hud-engine hud-panel' }, gC),
       el('div', { class: 'hud-map hud-panel' }, this.minimap.canvas, this.mapCap),
+      this.forms.root,
       this.hint,
       this.banner,
     );
@@ -220,6 +225,7 @@ export class Hud {
       this.updateText(s);
     }
     this.updatePills(s);
+    this.forms.update(s.destroyed ? null : s.shape ?? null, this.actions.keys());
     this.banner.style.display = s.destroyed ? '' : 'none';
     if (s.destroyed) this.bannerReason.textContent = `${s.destroyedReason || 'Crashed'}. Respawn, or pick another start.`;
   }

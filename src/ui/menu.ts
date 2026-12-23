@@ -1,5 +1,6 @@
-import { AIRCRAFT, AIRCRAFT_ORDER } from '../data/aircraft';
-import { isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type VehicleKind } from '../data/vehicles';
+import { isAdminPassword } from '../data/admin';
+import { canTransform, isAdminVehicle, isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type HeliData, type VehicleKind } from '../data/vehicles';
+import { OSPREY_GROUND, OSPREY_JET } from '../data/osprey';
 import { bombCount, LOADOUTS } from '../data/weapons';
 import { perksOf } from '../data/perks';
 import { GRAPHICS, type QualityName } from '../data/graphics';
@@ -84,6 +85,7 @@ const ICON_PATHS = {
   gun: '<path d="M3 10h13l3 2-3 2H3z"/><path d="M7 14v3h3v-3M19 12h2"/>',
   missile: '<path d="M5 10.5h10l5 1.5-5 1.5H5z"/><path d="M5 10.5 3 7.5M5 13.5l-2 3M8 10.5 7 8.5M8 13.5l-1 2"/>',
   flare: '<circle cx="12" cy="12" r="2.4"/><path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.5 2.5M15.9 15.9l2.5 2.5M5.6 18.4l2.5-2.5M15.9 8.1l2.5-2.5"/>',
+  lock: '<rect x="5.5" y="11" width="13" height="9" rx="1.5"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>',
 } as const;
 type IconName = keyof typeof ICON_PATHS;
 
@@ -95,10 +97,11 @@ function icon(name: IconName, cls = 'ico'): HTMLSpanElement {
 
 // ---- Aircraft figures ----------------------------------------------------------------
 
+const heli = (id: string) => VEHICLES[id] as HeliData;
 const derivedCache = new Map<string, ReturnType<typeof deriveAircraft>>();
 const derived = (id: string) => {
   let d = derivedCache.get(id);
-  if (!d) derivedCache.set(id, (d = deriveAircraft(AIRCRAFT[id])));
+  if (!d) derivedCache.set(id, (d = deriveAircraft(heli(id))));
   return d;
 };
 
@@ -108,11 +111,11 @@ const health = (id: string) => Math.round(100 / VEHICLES[id].damage.fragility);
 /** Bars in the details panel, each scaled against the best aircraft in the fleet. */
 type Stat = { label: string; get: (id: string) => number; show: (v: number) => string };
 const STATS: Stat[] = [
-  { label: 'Speed', get: (id) => AIRCRAFT[id].perf.topSpeedKts, show: (v) => `${fmt(v)} kt` },
+  { label: 'Speed', get: (id) => heli(id).perf.topSpeedKts, show: (v) => `${fmt(v)} kt` },
   { label: 'Climb', get: (id) => derived(id).computed.maxClimb, show: (v) => `${fmt(v, 1)} m/s` },
-  { label: 'Agility', get: (id) => AIRCRAFT[id].handling.rollRate, show: (v) => `${fmt(v)}°/s roll` },
+  { label: 'Agility', get: (id) => heli(id).handling.rollRate, show: (v) => `${fmt(v)}°/s roll` },
   { label: 'Range', get: (id) => derived(id).computed.range, show: (v) => `${fmt(Math.round(v / 10) * 10)} km` },
-  { label: 'Lift', get: (id) => AIRCRAFT[id].mass.maxTakeoff - AIRCRAFT[id].mass.empty, show: (v) => `${fmt(v)} kg` },
+  { label: 'Lift', get: (id) => heli(id).mass.maxTakeoff - heli(id).mass.empty, show: (v) => `${fmt(v)} kg` },
 ];
 const jet = (id: string) => VEHICLES[id] as import('../data/vehicles').JetData;
 const gnd = (id: string) => VEHICLES[id] as import('../data/vehicles').GroundData;
@@ -131,7 +134,8 @@ const GROUND_STATS: Stat[] = [
 const statsOf = (kind: VehicleKind) => (kind === 'jet' ? JET_STATS : kind === 'ground' ? GROUND_STATS : STATS);
 const groupOf = (kind: VehicleKind) => VEHICLE_GROUPS.find((g) => g.kind === kind)!.ids;
 const statMax = (kind: VehicleKind, i: number) => Math.max(...groupOf(kind).map((id) => statsOf(kind)[i].get(id)));
-const HEALTH_MAX = Math.max(...VEHICLE_ORDER.map(health));
+/** The admin vehicle is off the scale, so it does not set it. */
+const HEALTH_MAX = Math.max(...VEHICLE_ORDER.filter((id) => !isAdminVehicle(id)).map(health));
 
 /** Per kind of vehicle: where it starts and where it is resupplied, for the details and the Deploy page. */
 const KIND_COPY: Record<VehicleKind, { start: string; supply: string; team: string }> = {
@@ -497,7 +501,40 @@ export class Menu {
 
   // ---- Aircraft ------------------------------------------------------------------------
 
+  /** The admin vehicle, before its password has been given. */
+  private locked(id: string): boolean {
+    return isAdminVehicle(id) && !this.host.settings.admin;
+  }
+
+  /** Asks for the admin password where the Choose button would be. The right one unlocks the vehicle and picks it. */
+  private passwordForm(id: string): HTMLElement {
+    const input = el('input', { type: 'password', id: 'admin-password', autocomplete: 'off', spellcheck: false, maxlength: 40, 'aria-describedby': 'admin-password-error' });
+    const error = el('p', { role: 'alert', id: 'admin-password-error' });
+    input.addEventListener('keydown', (e) => e.stopPropagation());
+    input.addEventListener('input', () => (error.textContent = ''));
+    return el('form', { class: 'det-lock', onsubmit: (e) => {
+      e.preventDefault();
+      if (!isAdminPassword(input.value)) {
+        error.textContent = input.value ? 'Wrong password' : 'Type the password first';
+        input.select();
+        return;
+      }
+      this.host.settings.admin = true;
+      this.renderCards();
+      this.pick(id);
+    } },
+      el('label', { for: 'admin-password' }, 'Admin password'),
+      el('div', { class: 'seed' }, input, el('button', { class: 'btn', type: 'submit' }, 'Unlock')),
+      error,
+    );
+  }
+
   private pick(aircraft: string): void {
+    if (this.locked(aircraft)) {
+      this.showDetails(aircraft);
+      this.details.querySelector<HTMLInputElement>('#admin-password')?.focus();
+      return;
+    }
     this.aircraft = aircraft;
     this.host.settings.aircraft = aircraft;
     this.host.saveSettings();
@@ -524,11 +561,16 @@ export class Menu {
             el('span', { class: 'card-role' }, d.role),
           ),
           el('span', { class: 'card-tags', 'aria-hidden': 'true' },
-            ...(l?.gun || l?.cannon ? [icon('gun', 'tag')] : []),
-            ...(l?.missile ? [icon('missile', 'tag')] : []),
+            ...(this.locked(id) ? [icon('lock', 'tag')] : [
+              ...(l?.gun || l?.cannon ? [icon('gun', 'tag')] : []),
+              ...(l?.missile ? [icon('missile', 'tag')] : []),
+            ]),
           ),
         );
-        card.addEventListener('pointerenter', () => this.showDetails(id));
+        card.addEventListener('pointerenter', () => {
+          // Passing over a card must not take the password field away mid-word.
+          if (!this.details.querySelector('.det-lock:focus-within')) this.showDetails(id);
+        });
         card.addEventListener('focus', () => this.showDetails(id));
         return card;
       })]),
@@ -546,16 +588,20 @@ export class Menu {
     const bar = (label: string, frac: number, text: string) =>
       el('div', { class: 'bar' },
         el('span', { class: 'bar-label' }, label),
-        el('span', { class: 'bar-track' }, el('span', { class: 'bar-fill', style: `--f:${Math.max(0.06, frac).toFixed(3)}` })),
+        el('span', { class: 'bar-track' }, el('span', { class: 'bar-fill', style: `--f:${Math.min(1, Math.max(0.06, frac)).toFixed(3)}` })),
         el('span', { class: 'bar-value num' }, text),
       );
     const facts: [string, string][] = isHeli(d)
       ? [
         ['Max takeoff', `${fmt(d.mass.maxTakeoff)} kg`],
         ['Engines', `${d.engine.count} × ${fmt(d.engine.powerKW / d.engine.count)} kW`],
-        ['Rotor', `${fmt(d.rotor.diameter, 1)} m, ${d.rotor.blades} blades`],
+        ['Rotor', d.rotor.pair ? `2 × ${fmt(d.rotor.pair.diameter, 1)} m, ${d.rotor.blades / 2} blades each` : `${fmt(d.rotor.diameter, 1)} m, ${d.rotor.blades} blades`],
         ['Fuel', `${fmt(d.fuel.capacity)} kg`],
         ['Gear', d.gear.type === 'skids' ? 'Skids' : 'Wheels'],
+        ...(canTransform(id) ? [
+          ['As a jet', `${fmt(OSPREY_JET.perf.topSpeedKmh)} km/h`],
+          ['On the ground', `${fmt(OSPREY_GROUND.perf.topSpeedKmh)} km/h, ${OSPREY_GROUND.armor.front} mm front`],
+        ] as [string, string][] : []),
       ]
       : isJet(d)
         ? [
@@ -603,7 +649,7 @@ export class Menu {
           : el('div', { class: 'arms' },
             tile('health', 'Health', `${hp}`, 'HP'),
             tile('gun', l?.cannon ? 'Main gun' : 'Gun', main, mainSub, !l?.gun && !l?.cannon),
-            tile('missile', 'Missiles', l?.missile ? String(l.missile.rails.length) : 'None', missileSub, !l?.missile),
+            tile('missile', 'Missiles', l?.missile ? (l.missile.infinite ? '∞' : String(l.missile.rails.length)) : 'None', missileSub, !l?.missile),
             l?.bombs ? tile('missile', 'Bombs', String(bombCount(l)), l.bombs.length > 1 ? `${l.bombs.length} types` : l.bombs[0].name) : tile('flare', 'Flares', String(l?.flares ?? 0), l?.flares ? `${l.salvo} per release` : 'None', !l?.flares),
           ),
         el('div', { class: 'bars' },
@@ -613,7 +659,9 @@ export class Menu {
         el('dl', { class: 'facts' }, ...[...facts, ['Starts', KIND_COPY[kind].start] as [string, string]].flatMap(([k, v]) => [el('dt', {}, k), el('dd', { class: 'num' }, v)])),
       ),
       el('div', { class: 'det-foot' },
-        selected
+        this.locked(id)
+          ? this.passwordForm(id)
+          : selected
           ? el('div', { class: 'det-chosen' }, 'Selected')
           : el('button', { class: 'btn choose wide', onclick: () => this.pick(id) }, `Choose ${d.name}`),
       ),

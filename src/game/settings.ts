@@ -1,5 +1,5 @@
 import { DEFAULT_BINDINGS, type Action } from '../data/controls';
-import { VEHICLES } from '../data/vehicles';
+import { isAdminVehicle, VEHICLES } from '../data/vehicles';
 import type { QualityName } from '../data/graphics';
 import { WEATHER } from '../data/weather';
 
@@ -17,6 +17,8 @@ export interface Settings {
   weather: string;
   /** Name other pilots see in multiplayer. */
   callsign: string;
+  /** The admin password has been given in this browser. */
+  admin: boolean;
 }
 
 const KEY = 'helisim.settings.v1';
@@ -32,6 +34,7 @@ export function defaultSettings(): Settings {
     hour: -1,
     weather: 'auto',
     callsign: `Pilot ${100 + Math.floor(Math.random() * 900)}`,
+    admin: false,
   };
 }
 
@@ -42,7 +45,8 @@ export function loadSettings(): Settings {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
     if (raw.quality === 'low' || raw.quality === 'medium' || raw.quality === 'high') s.quality = raw.quality;
     if (typeof raw.volume === 'number') s.volume = Math.min(1, Math.max(0, raw.volume));
-    if (typeof raw.aircraft === 'string' && Object.hasOwn(VEHICLES, raw.aircraft)) s.aircraft = raw.aircraft;
+    s.admin = raw.admin === true;
+    if (typeof raw.aircraft === 'string' && Object.hasOwn(VEHICLES, raw.aircraft) && (s.admin || !isAdminVehicle(raw.aircraft))) s.aircraft = raw.aircraft;
     if (typeof raw.fuel === 'number') s.fuel = Math.min(1, Math.max(0.1, raw.fuel));
     if (typeof raw.payload === 'number') s.payload = Math.min(1, Math.max(0, raw.payload));
     if (typeof raw.hour === 'number' && raw.hour >= -1 && raw.hour <= 24) s.hour = raw.hour;

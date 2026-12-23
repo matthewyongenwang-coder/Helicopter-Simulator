@@ -7,6 +7,7 @@
  * Body axes: +X right, +Y up, −Z forward, origin at the centre of gravity.
  */
 import { AIRCRAFT, AIRCRAFT_ORDER, type AircraftData } from './aircraft';
+import { OSPREY_FORMS, OSPREY_ID } from './osprey';
 
 export type VehicleKind = 'heli' | 'jet' | 'ground';
 
@@ -17,6 +18,8 @@ interface Common {
   designation: string;
   role: string;
   blurb: string;
+  /** Admins only (see AircraftData.admin). */
+  admin?: boolean;
   mass: { empty: number; maxTakeoff: number; crew: number; payloadStd: number };
   fuel: { capacity: number; burnRated: number; idleFraction: number };
   body: { length: number; width: number; height: number };
@@ -91,7 +94,7 @@ export interface JetData extends Common {
   };
 }
 
-export type GroundClass = 'mbt' | 'ifv' | 'spaa' | 'sam' | 'mlrs' | 'light';
+export type GroundClass = 'mbt' | 'ifv' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc';
 
 export interface GroundData extends Common {
   kind: 'ground';
@@ -317,14 +320,26 @@ const humvee: GroundData = {
 export const JETS: Record<string, JetData> = { f16, f22, f35, b52, ac130 };
 export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
 
-export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND };
+export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND, [OSPREY_ID]: OSPREY_FORMS.heli };
+
+/** Vehicles that change shape: the spec for each kind they can be. `VEHICLES` holds the shape they start in. */
+export const VEHICLE_FORMS: Record<string, Record<VehicleKind, VehicleSpec>> = { [OSPREY_ID]: OSPREY_FORMS };
+export const canTransform = (id: string): boolean => Object.hasOwn(VEHICLE_FORMS, id);
+/** A vehicle's spec in the shape of the given kind (its only one, for everything that keeps its shape). */
+export function specFor(id: string, kind: VehicleKind | undefined): VehicleSpec | undefined {
+  if (kind && canTransform(id)) return VEHICLE_FORMS[id][kind];
+  return Object.hasOwn(VEHICLES, id) ? VEHICLES[id] : undefined;
+}
+export const isAdminVehicle = (id: string): boolean => Object.hasOwn(VEHICLES, id) && !!VEHICLES[id].admin;
 export const JET_ORDER = ['f16', 'f22', 'f35', 'b52', 'ac130'];
 export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee'];
-export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER];
+export const ADMIN_ORDER = [OSPREY_ID];
+export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER, ...ADMIN_ORDER];
 
 /** Menu groups. */
 export const VEHICLE_GROUPS: { kind: VehicleKind; label: string; ids: string[] }[] = [
   { kind: 'heli', label: 'Helicopters', ids: [...AIRCRAFT_ORDER] },
   { kind: 'jet', label: 'Jets', ids: JET_ORDER },
   { kind: 'ground', label: 'Ground', ids: GROUND_ORDER },
+  { kind: 'heli', label: 'Admin', ids: ADMIN_ORDER },
 ];

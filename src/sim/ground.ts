@@ -99,6 +99,18 @@ export class GroundVehicle extends RigidBody {
     for (const w of this.wheels) w.compression = this.data.running.stroke * 0.6;
   }
 
+  /** Carry on from another shape of the same vehicle (sim/transformer.ts), whose place and motion it already has. */
+  takeOver(running: boolean): void {
+    this.turretYaw = this.gunPitch = 0;
+    this.aimDir = null;
+    this.throttle = this.steer = 0;
+    this.engine = running ? 'running' : 'off';
+    this.rpm = this.rotorN = 0.3;
+    this.brake = false;
+    for (const w of this.wheels) w.compression = this.data.running.stroke * 0.6;
+    this.refreshAttitude();
+  }
+
   toggleEngine(): void {
     if (this.destroyed) return;
     if (this.engine === 'running' || this.engine === 'starting') this.engine = 'off';

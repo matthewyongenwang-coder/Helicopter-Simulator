@@ -114,9 +114,24 @@ export class CameraRig {
     this.sensorFov = F[i];
   }
 
+  /** The view as last shown, taken from the vehicle, while it eases over to another way of following (1 → 0). */
+  private readonly from = { x: 0, y: 0, z: 0, q: new THREE.Quaternion(), fov: 62 };
+  private carry = 0;
+
+  /** The vehicle changed shape: ease from what is on screen now to how the new shape is followed. */
+  handover(pos: Vec3, still: boolean): void {
+    const cam = this.engine.camera, w = this.world, f = this.from;
+    f.x = w.x - pos.x; f.y = w.y - pos.y; f.z = w.z - pos.z;
+    f.q.copy(cam.quaternion);
+    f.fov = cam.fov;
+    this.snap = true;
+    this.carry = still ? 0 : 1;
+  }
+
   /** Jump straight to the target on the next update (after a spawn or a mode change). */
   reset(): void {
     this.snap = true;
+    this.carry = 0;
     this.lookYaw = this.lookPitch = this.vYaw = this.vPitch = 0;
   }
 
@@ -163,6 +178,20 @@ export class CameraRig {
   }
 
   update(dt: number, pos: Vec3, q: Quat, heading: number, rotorRadius: number, eye: THREE.Vector3, vibration: number, time: number): void {
+    this.place(dt, pos, q, heading, rotorRadius, eye, vibration, time);
+    if (this.carry <= 0) return;
+    this.carry = Math.max(0, this.carry - dt / 0.9);
+    const k = THREE.MathUtils.smootherstep(this.carry, 0, 1), cam = this.engine.camera, w = this.world, f = this.from;
+    w.x += (pos.x + f.x - w.x) * k;
+    w.y += (pos.y + f.y - w.y) * k;
+    w.z += (pos.z + f.z - w.z) * k;
+    this.engine.toScene(w.x, w.y, w.z, cam.position);
+    cam.quaternion.slerp(f.q, k);
+    cam.fov += (f.fov - cam.fov) * k;
+    cam.updateProjectionMatrix();
+  }
+
+  private place(dt: number, pos: Vec3, q: Quat, heading: number, rotorRadius: number, eye: THREE.Vector3, vibration: number, time: number): void {
     // Free look returns to centre on a critically damped spring once released.
     if (!this.looking || this.recentering) {
       const k = 60, c = 2 * Math.sqrt(k);
@@ -237,7 +266,7 @@ export class CameraRig {
     let ty = pos.y + Math.sin(elev) * reach;
     const floor = Math.max(0, this.ground(tx, tz)) + 1.2;
     if (ty < floor) ty = floor;
-    if (this.snap || this.mode === 'orbit') {
+    if (this.snap || this.carry > 0 || this.mode === 'orbit') {
       w.x = tx; w.y = ty; w.z = tz;
       this.snap = false;
     } else {
@@ -358,7 +387,7 @@ export class CameraRig {
     let ty = pos.y + rise - Math.sin(pitch) * dist * 0.6;
     const floor = Math.max(0, this.ground(tx, tz)) + 1.0;
     if (ty < floor) ty = floor;
-    if (this.snap) {
+    if (this.snap || this.carry > 0) {
       w.x = tx; w.y = ty; w.z = tz;
       this.snap = false;
     } else {

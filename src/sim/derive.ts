@@ -128,9 +128,13 @@ export function deriveAircraft(d: AircraftData): Aircraft {
   restHeight -= defl;
 
   const rotorTips: [number, number, number][] = [];
+  const pair = d.rotor.pair;
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    rotorTips.push([Math.sin(a) * R * 0.97, d.rotor.hubHeight, Math.cos(a) * R * 0.97]);
+    if (pair) {
+      const r = pair.diameter * 0.485;
+      for (const side of [-1, 1]) rotorTips.push([side * pair.x + Math.sin(a) * r, d.rotor.hubHeight, pair.z + Math.cos(a) * r]);
+    } else rotorTips.push([Math.sin(a) * R * 0.97, d.rotor.hubHeight, Math.cos(a) * R * 0.97]);
   }
 
   // Menu figures from the same model.
@@ -170,7 +174,7 @@ export function deriveAircraft(d: AircraftData): Aircraft {
     yawRate,
     tailTorqueMax, pedalHover, pedalSlope, hoverCollective,
     topSpeed, vne,
-    gearK, gearC, rotorTips, restHeight,
+    gearK, gearC, rotorTips, reach: pair ? pair.x + pair.diameter / 2 : R, restHeight,
     ahMaxTilt: d.autohover.maxTilt * DEG,
     ahMaxRate: d.autohover.maxRate * DEG,
     computed: {
