@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BuildingDamage, type Building, type BuildingEvent } from '../game/buildings';
+import { BuildingDamage, goneWithTop, type Building, type BuildingEvent } from '../game/buildings';
 import type { CombatView } from './combatView';
 import type { Effects } from './effects';
 import type { Engine } from './engine';
@@ -111,6 +111,8 @@ function heapGeometry(): THREE.BufferGeometry {
 const _e = new THREE.Euler(), _q = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
 
 interface Decal {
+  /** Height of the strike over the building's base. */
+  up: number;
   x: number;
   y: number;
   z: number;
@@ -213,11 +215,11 @@ export class BuildingView {
     const size = big ? Math.min(11, 1.8 + Math.sqrt(e.amount) * 0.2) : 0.34 + Math.min(0.9, e.amount * 0.035) * (0.7 + 0.6 * r());
     if (big && Math.abs(e.ny) < 0.5) this.breach(e, x, y, z, size);
     else {
-      this.push(this.holeList, MAX_HOLES, { x, y, z, q: this.orient(e.nx, e.ny, e.nz), s: size, id: e.b.id });
+      this.push(this.holeList, MAX_HOLES, { up: e.y - e.b.base, x, y, z, q: this.orient(e.nx, e.ny, e.nz), s: size, id: e.b.id });
       this.dirty.holes = true;
     }
     if (big) {
-      this.push(this.sootList, MAX_SOOT, { x: x + e.nx * 0.01, y: y + e.ny * 0.01, z: z + e.nz * 0.01, q: this.orient(e.nx, e.ny, e.nz), s: size * 2.6, id: e.b.id });
+      this.push(this.sootList, MAX_SOOT, { up: e.y - e.b.base, x: x + e.nx * 0.01, y: y + e.ny * 0.01, z: z + e.nz * 0.01, q: this.orient(e.nx, e.ny, e.nz), s: size * 2.6, id: e.b.id });
       this.dirty.soot = true;
       if (e.quiet) return;
       // Chunks of wall and a cloud of concrete dust blown outward.
@@ -250,7 +252,7 @@ export class BuildingView {
     const at = (x - b.x) * tx + (z - b.z) * tz;
     const top = b.base + (b.cut ?? b.height);
     this.breaches.add({
-      id: b.id, x, y, z, nx: e.nx, nz: e.nz, size,
+      id: b.id, by: e.by, n: e.n, x, y, z, nx: e.nx, nz: e.nz, size,
       room: [Math.max(0, wall + at), Math.max(0, wall - at), y - b.base, Math.max(0, top - y)],
       over: y - b.base, burnUntil: this.engine.timeUniform.value + (burns ? seconds : 0),
     });
@@ -282,9 +284,9 @@ export class BuildingView {
   private sheared(b: Building, from: number, quiet = false): void {
     const r = this.rnd, cut = b.cut!, y = b.base + cut;
     this.props.cutBuilding(b.cell, b.lx, b.lz, cut);
-    this.breaches.remove(b.id, cut - 1);
-    this.holeList = this.holeList.filter((d) => d.id !== b.id || d.y < y - 0.5);
-    this.sootList = this.sootList.filter((d) => d.id !== b.id || d.y < y - 0.5);
+    this.breaches.shear(b.id, cut, (up) => goneWithTop(b, up));
+    this.holeList = this.holeList.filter((d) => d.id !== b.id || !goneWithTop(b, d.up));
+    this.sootList = this.sootList.filter((d) => d.id !== b.id || !goneWithTop(b, d.up));
     this.dirty.holes = this.dirty.soot = true;
     this.slabList = this.slabList.filter((s) => s.id !== b.id || s.m.elements[13] < y - 0.5);
     const yaw = Math.atan2(-b.sin, b.cos);

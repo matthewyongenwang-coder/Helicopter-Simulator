@@ -286,6 +286,9 @@ and scales up, which is part of the gain.
   blast holes only if they had that part of the map loaded at the time, never saw damage from
   their guns, and joined to find every building still standing untouched. The two-player browser
   test compares strength, holes and height between both players and a late joiner.
+- Two players blasting the same wall at the same moment could see different holes in it: near
+  ones join up, and each game joined them in the order it heard of them. Now every game goes by
+  the same order. Holes near the line where top floors tear off also match, and end at that line.
 
 ## Decisions
 

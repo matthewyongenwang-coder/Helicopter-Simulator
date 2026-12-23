@@ -37,6 +37,8 @@ const BLAST_BIT = 8;
 /** Most buildings with damage waiting for them to load, and most players counted on one building. */
 const MAX_UNSEEN = 5000;
 const MAX_SOURCES = 64;
+/** Strike numbers from the network past this are not counted on from: the protocol takes none over 1e7. */
+const MAX_NUMBER = 1e6;
 
 export interface Building {
   id: string;
@@ -64,14 +66,15 @@ export interface Building {
 interface Dealt {
   total: number;
   strikes: number[][];
-  /** Numbers of the strikes already taken in, and the last one given out. */
+  /** Numbers of the strikes already taken in, and the highest of them. */
   seen: Set<number>;
   seq: number;
 }
 
 /** `remote`: another player did it. `quiet`: it happened earlier, or out of sight, so it is simply there: no dust, no noise. */
 export type BuildingEvent =
-  | { type: 'damaged'; b: Building; x: number; y: number; z: number; nx: number; ny: number; nz: number; amount: number; blast: boolean; quiet?: boolean }
+  /** `by` and `n`: whose strike on the building it is and which of theirs, the same in every player's game. */
+  | { type: 'damaged'; b: Building; x: number; y: number; z: number; nx: number; ny: number; nz: number; amount: number; blast: boolean; by: string; n: number; quiet?: boolean }
   | { type: 'sheared'; b: Building; from: number; quiet?: boolean }
   | { type: 'collapsed'; b: Building; remote?: boolean; quiet?: boolean };
 
@@ -81,6 +84,14 @@ export const buildingId = (cell: string, lx: number, lz: number) => `${cell}|${M
 const cellOf = (id: string) => id.slice(0, Math.max(0, id.lastIndexOf('|', id.lastIndexOf('|') - 1)));
 
 type Damaged = Extract<BuildingEvent, { type: 'damaged' }>;
+/** A strike before it is counted. */
+type Strike = Omit<Damaged, 'by' | 'n' | 'quiet'>;
+
+/**
+ * Whether a hole `up` metres above the building's base went with its top floors. The new roof can
+ * be hit too, and its height is sent in whole centimetres, so a strike a centimetre over still counts as on it.
+ */
+export const goneWithTop = (b: Building, up: number) => b.cut !== undefined && up > b.cut + 0.01;
 
 /** Blown through the wall, not just pocked: such holes are kept before bullet strikes. */
 const isBreach = (row: number[]) => row[1] >= BLAST_BIT || row[5] >= HEAVY_ROUND;
@@ -95,7 +106,7 @@ function keep(list: number[][], row: number[]): void {
 }
 
 /** A strike as numbers: its number, face, place on the building (cm, along its own axes and up from its base) and damage. */
-function packStrike(seq: number, e: Damaged): number[] {
+function packStrike(seq: number, e: Strike): number[] {
   const b = e.b, dx = e.x - b.x, dz = e.z - b.z;
   const nx = e.nx * b.cos + e.nz * b.sin, nz = -e.nx * b.sin + e.nz * b.cos;
   const face = Math.abs(e.ny) > 0.5 ? (e.ny > 0 ? 4 : 5) : Math.abs(nx) > Math.abs(nz) ? (nx > 0 ? 0 : 1) : nz > 0 ? 2 : 3;
@@ -106,11 +117,11 @@ function packStrike(seq: number, e: Damaged): number[] {
 const FACES = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]];
 
 /** The strike as an event here. Its place is held to the building, whatever the network said. */
-function unpackStrike(b: Building, row: number[], quiet: boolean): Damaged {
-  const [, f, cx, cy, cz, amount] = row, [nx, ny, nz] = FACES[f % BLAST_BIT] ?? FACES[4];
+function unpackStrike(b: Building, by: string, row: number[], quiet: boolean): Damaged {
+  const [n, f, cx, cy, cz, amount] = row, [nx, ny, nz] = FACES[f % BLAST_BIT] ?? FACES[4];
   const lx = Math.max(-b.hx, Math.min(b.hx, cx / 100)), lz = Math.max(-b.hz, Math.min(b.hz, cz / 100));
   return {
-    type: 'damaged', b, quiet, amount, blast: f >= BLAST_BIT,
+    type: 'damaged', b, by, n, quiet, amount, blast: f >= BLAST_BIT,
     x: b.x + lx * b.cos - lz * b.sin, y: b.base + Math.max(0, Math.min(b.height, cy / 100)), z: b.z + lx * b.sin + lz * b.cos,
     nx: nx * b.cos - nz * b.sin, ny, nz: nx * b.sin + nz * b.cos,
   };
@@ -202,12 +213,14 @@ export class BuildingDamage {
   }
 
   /** This player damaged a building: count it, keep the hole and draw it. */
-  private strike(e: Damaged): void {
+  private strike(e: Strike): void {
     const b = e.b, d = this.dealtBy(b.id, this.me)!;
     d.total += Math.max(1, Math.round(e.amount * TENTHS));
-    this.events.push(e);
+    d.seq = this.nextNumber(b.id);
+    const row = packStrike(d.seq, e);
+    // Drawn from the same whole numbers the others are sent, so the hole is the same one to the millimetre.
+    this.events.push(unpackStrike(b, this.me, row, false));
     if (this.share) {
-      const row = packStrike(++d.seq, e);
       d.seen.add(d.seq);
       keep(d.strikes, row);
       let list = this.fresh.get(b.id);
@@ -215,6 +228,16 @@ export class BuildingDamage {
       keep(list, row);
     }
     this.settle(b, false, false);
+  }
+
+  /**
+   * The number for this player's next strike on a building: after every one known here, anyone's.
+   * Holes are worked out in this order (WallHoles), so a new strike never shifts one its player had already seen.
+   */
+  private nextNumber(id: string): number {
+    let last = 0;
+    for (const d of this.dealt.get(id)?.values() ?? []) if (d.seq < MAX_NUMBER) last = Math.max(last, d.seq);
+    return last + 1;
   }
 
   private dealtBy(id: string, who: string): Dealt | null {
@@ -243,8 +266,7 @@ export class BuildingDamage {
       const data = this.colliders.cellData(b.cell);
       if (data) this.shearIn(b, data);
       // The holes in the floors that went are gone too.
-      const top = b.cut * 100;
-      for (const d of this.dealt.get(b.id)?.values() ?? []) d.strikes = d.strikes.filter((s) => s[3] < top);
+      for (const d of this.dealt.get(b.id)?.values() ?? []) d.strikes = d.strikes.filter((s) => !goneWithTop(b, s[3] / 100));
       this.events.push({ type: 'sheared', b, from, quiet });
     }
   }
@@ -298,10 +320,10 @@ export class BuildingDamage {
       d.seen.add(row[0]);
       d.seq = Math.max(d.seq, row[0]);
       // Aimed at floors that are no longer there.
-      if (b?.cut !== undefined && row[3] >= b.cut * 100) continue;
+      if (b && goneWithTop(b, row[3] / 100)) continue;
       keep(d.strikes, row);
       // The other player's rounds are drawn here with their own sparks: a bullet strike only needs its mark.
-      if (b) this.events.push(unpackStrike(b, row, quiet || !isBreach(row)));
+      if (b) this.events.push(unpackStrike(b, r.s, row, quiet || !isBreach(row)));
     }
     if (b) this.settle(b, true, quiet);
     else this.unseen.add(r.i);
@@ -309,7 +331,7 @@ export class BuildingDamage {
 
   /** A building that other players damaged has just been loaded: it stands as they left it. */
   private catchUp(b: Building): void {
-    for (const d of this.dealt.get(b.id)?.values() ?? []) for (const row of d.strikes) this.events.push(unpackStrike(b, row, true));
+    for (const [who, d] of this.dealt.get(b.id) ?? []) for (const row of d.strikes) this.events.push(unpackStrike(b, who, row, true));
     this.settle(b, true, true);
   }
 

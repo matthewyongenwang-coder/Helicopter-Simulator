@@ -3,9 +3,14 @@ import type { Engine } from './engine';
 import { NOISE_GLSL, noiseUniforms } from './noise';
 
 const MAX = 700;
+/** Most blasts remembered, for working out the holes they make together. */
+const MAX_BLASTS = 2800;
 
 export interface WallHole {
   id: string;
+  /** Whose strike on the building made it and which of theirs: the same in every player's game. */
+  by: string;
+  n: number;
   /** Centre on the wall (world), and the wall's outward normal. */
   x: number;
   y: number;
@@ -31,6 +36,8 @@ export class WallHoles {
   private mesh: THREE.InstancedMesh;
   private room: THREE.InstancedBufferAttribute;
   private meta: THREE.InstancedBufferAttribute;
+  /** Every blast through a wall, as it came, and the holes they add up to, each building's together. */
+  private blasts: WallHole[] = [];
   private list: WallHole[] = [];
   private dirty = false;
 
@@ -184,22 +191,41 @@ export class WallHoles {
   }
 
   add(h: WallHole): void {
-    // A second blast into the same breach tears it wider instead of overlapping it.
-    for (const o of this.list) {
-      if (o.id !== h.id || o.nx * h.nx + o.nz * h.nz < 0.9 || Math.hypot(o.x - h.x, o.y - h.y, o.z - h.z) > (o.size + h.size) * 0.2) continue;
-      o.size = Math.min(14, Math.hypot(o.size, h.size * 0.8));
-      o.burnUntil = Math.max(o.burnUntil, h.burnUntil);
-      this.dirty = true;
-      return;
-    }
-    if (this.list.length >= MAX) this.list.shift();
-    this.list.push(h);
-    this.dirty = true;
+    this.blasts.push(h);
+    this.join(h.id);
+    while (this.list.length > MAX || this.blasts.length > MAX_BLASTS) this.join(this.blasts.shift()!.id);
   }
 
-  /** Drop a building's holes (all of them, or those above `over` metres). */
-  remove(id: string, over = -Infinity): void {
-    this.list = this.list.filter((h) => h.id !== id || h.over < over);
+  /** Drop all of a building's holes. */
+  remove(id: string): void {
+    this.blasts = this.blasts.filter((h) => h.id !== id);
+    this.join(id);
+  }
+
+  /** A building's top came off `cut` metres up: drop the holes that `gone` says went with it, and end the rest there. */
+  shear(id: string, cut: number, gone: (over: number) => boolean): void {
+    this.blasts = this.blasts.filter((h) => h.id !== id || !gone(h.over));
+    for (const h of this.blasts) if (h.id === id) h.room[3] = Math.min(h.room[3], Math.max(0, cut - h.over));
+    this.join(id);
+  }
+
+  /**
+   * Work out a building's holes from its blasts. A second blast into the same breach tears it wider
+   * instead of overlapping it, and a wider one takes in blasts from further off, so the outcome hangs
+   * on which came first. Players hear of each other's blasts in different orders, so they are always
+   * gone through in the order of their numbers, not as they came.
+   */
+  private join(id: string): void {
+    const holes: WallHole[] = [];
+    const inOrder = this.blasts.filter((h) => h.id === id).sort((a, b) => a.n - b.n || (a.by < b.by ? -1 : a.by > b.by ? 1 : 0));
+    for (const h of inOrder) {
+      const o = holes.find((q) => q.nx * h.nx + q.nz * h.nz >= 0.9 && Math.hypot(q.x - h.x, q.y - h.y, q.z - h.z) <= (q.size + h.size) * 0.2);
+      if (o) {
+        o.size = Math.min(14, Math.hypot(o.size, h.size * 0.8));
+        o.burnUntil = Math.max(o.burnUntil, h.burnUntil);
+      } else holes.push({ ...h });
+    }
+    this.list = this.list.filter((h) => h.id !== id).concat(holes);
     this.dirty = true;
   }
 

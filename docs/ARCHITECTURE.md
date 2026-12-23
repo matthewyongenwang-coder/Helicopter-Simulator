@@ -184,9 +184,11 @@ One seed drives everything. All generation is a deterministic function of positi
 - Damage to buildings travels as `bld` events carrying `DamageRecord`s (10 a second at most):
   how much one player has done to one building in all, in tenths, and the holes that go with it.
   A building's strength is what it began with less everyone's totals, so every game comes to the
-  same answer in any order, and a record that arrives twice changes nothing. Only the game whose
-  player did the damage works it out; a `remote` explosion digs the ground but leaves buildings
-  to the record. The player running the match sends the lot, marked `q`, to anyone who joins,
+  same answer in any order, and a record that arrives twice changes nothing. Holes blown close
+  together join into one, which depends on their order, so `wallHoles.ts` works them out in the
+  order of the strikes' numbers (each one higher than any its player had seen), not of arrival.
+  Only the game whose player did the damage works it out; a `remote` explosion digs the ground but
+  leaves buildings to the record. The player running the match sends the lot, marked `q`, to anyone who joins,
   and again 8 s later; it is then simply there, with no dust or noise. Records for buildings not
   yet loaded wait for them. The relay passes a `bld` on whatever else is in it, so relays from
   before this work too. Craters from before a player joined are not sent.
