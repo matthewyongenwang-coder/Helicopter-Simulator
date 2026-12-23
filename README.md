@@ -311,8 +311,8 @@ enemy cannot come back for as long as anyone in that squad is alive and there. S
 do not count toward the six you can have out, up to ten in all.
 
 Now and then, while you fly a helicopter with seats, a squad is **stranded** 3 to 6 km away with only
-three to five soldiers left. An orange marker shows the way and orange smoke marks the spot. Land by
-them, press **I**, and take them to any supply point. Any friendly squad at a supply point, aboard or on
+three to five soldiers left. They wait in a clearing, with no tree within
+45 m. An orange marker shows the way and orange smoke marks the spot. Land by them, press **I**, and take them to any supply point. Any friendly squad at a supply point, aboard or on
 the ground beside it, gets its lost soldiers back one by one.
 
 Every friendly squad is on the minimap in blue. An enemy squad within 600 m that you can see is marked in
