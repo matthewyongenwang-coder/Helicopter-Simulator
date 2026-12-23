@@ -45,14 +45,14 @@ export class TitleScreen {
     this.mpBtn = item('Multiplayer', 'Two teams on a bounded battlefield. Pick a mode, join a match.', () => this.toggleMultiplayer(), 'mp');
     this.mpBtn.setAttribute('aria-expanded', 'false');
     const list = el('nav', { class: 'title-list', 'aria-label': 'Main menu' },
-      item('Singleplayer', 'Endless world. Fly, drive and fight enemy outposts.', () => host.singleplayer(), 'sp'),
+      item('Singleplayer', 'Endless world. Fly, drive or fight enemy outposts on foot.', () => host.singleplayer(), 'sp'),
       this.mpBtn,
       item('Settings', 'World, picture, sound.', () => host.openSettings()),
       item('Controls', 'Every key, and rebinding.', () => host.openControls()),
     );
     const brand = el('header', { class: 'title-brand' },
       el('h1', {}, 'Combined Arms'),
-      el('p', {}, 'Helicopters, jets and armour'),
+      el('p', {}, 'Helicopters, jets, armour and infantry'),
     );
     this.buildPanel();
     root.append(el('div', { class: 'title-shade', 'aria-hidden': 'true' }), el('div', { class: 'title-col' }, brand, list), this.panel);

@@ -8,7 +8,7 @@ const world = new World(424242);
 /** Game's start-point rules on a real world, with a chosen set of fallen buildings. */
 function game(fallen: { x: number; z: number; hx: number; hz: number; cos: number; sin: number; base: number }[]) {
   const g = Object.create(Game.prototype) as Game & Record<string, unknown>;
-  Object.assign(g, { world, buildings: { fallen: () => fallen }, team: 0, aircraft: {}, deployed: null as unknown });
+  Object.assign(g, { world, buildings: { fallen: () => fallen }, team: 0, aircraft: {}, foot: { from: null }, deployed: null as unknown });
   return g;
 }
 

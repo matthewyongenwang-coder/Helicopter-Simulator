@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VEHICLES } from '../data/vehicles';
+import { isFoot, VEHICLES } from '../data/vehicles';
 import { buildVehicleModel } from './vehicleModels';
 
 /**
@@ -52,7 +52,7 @@ export function renderThumbnails(ids: readonly string[], width = 360, height = 2
     const radius = size.length() / 2;
     const vFov = THREE.MathUtils.degToRad(camera.fov);
     const fit = Math.min(vFov, 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect));
-    const dist = (radius / Math.sin(fit / 2)) * 0.5;
+    const dist = (radius / Math.sin(fit / 2)) * (isFoot(d) ? 0.9 : 0.5);
     camera.position.copy(centre).addScaledVector(view, dist);
     camera.lookAt(centre);
     renderer.render(scene, camera);

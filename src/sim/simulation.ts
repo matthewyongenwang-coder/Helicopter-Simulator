@@ -1,7 +1,8 @@
-import { canTransform, isGround, isJet, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { canTransform, isFoot, isGround, isJet, type FormKind, type VehicleSpec } from '../data/vehicles';
 import type { Body } from './body';
 import { GroundVehicle } from './ground';
 import { Jet } from './jet';
+import { Soldier } from './soldier';
 import type { Action } from '../data/controls';
 import { TUNING } from '../data/tuning';
 import { ActionState, type Bindings } from './controls';
@@ -32,7 +33,7 @@ export class Simulation {
   /** The Osprey: its three shapes and the parts that move between them. */
   readonly shape: Transformer | null;
   /** The last change of shape asked for, for the game to take: what, and why not (null: under way). */
-  shapeAsk: { form: VehicleKind; refused: string | null } | null = null;
+  shapeAsk: { form: FormKind; refused: string | null } | null = null;
   readonly actions: ActionState;
   readonly input: ControlInput = neutralInput();
   time = 0;
@@ -44,7 +45,7 @@ export class Simulation {
 
   constructor(data: VehicleSpec, env: Environment, spawn: SpawnOptions, bindings?: Bindings, seed = 1) {
     this.shape = canTransform(data.id) ? new Transformer(env, seed) : null;
-    this.body = this.shape ? this.shape.body : isJet(data) ? new Jet(data, env) : isGround(data) ? new GroundVehicle(data, env) : new Helicopter(deriveAircraft(data), env, seed);
+    this.body = this.shape ? this.shape.body : isJet(data) ? new Jet(data, env) : isGround(data) ? new GroundVehicle(data, env) : isFoot(data) ? new Soldier(data, env) : new Helicopter(deriveAircraft(data), env, seed);
     if (this.shape) this.shape.spawn(spawn);
     else this.body.spawn(spawn);
     this.actions = new ActionState(bindings);
@@ -60,6 +61,11 @@ export class Simulation {
   }
   keyUp(code: string): boolean {
     return this.actions.keyUp(code);
+  }
+
+  /** As if the key for a one-shot action had been tapped. */
+  press(a: Action): void {
+    this.actions.tap(a);
   }
 
   /** One-shot non-flight actions pressed since the last call. */

@@ -4,6 +4,7 @@
  * Damage to the player is a fraction of airframe health before the aircraft's
  * own fragility is applied; damage to compounds is in hit points.
  */
+import { ARMS, type HandArm } from './arms';
 import { OSPREY, OSPREY_ID } from './osprey';
 
 export type V3 = [number, number, number];
@@ -195,6 +196,8 @@ export const BATTERY_ARC = { side: 0.3, up: 0.25 };
 export interface Loadout {
   /** A vehicle that changes shape: what differs about the gun and launchers in each. */
   mounts?: Record<'heli' | 'jet' | 'ground', { gun?: Partial<GunSpec>; missile?: Partial<MissileSpec> }>;
+  /** A soldier's weapons, in the order the number keys pick them. */
+  arms?: HandArm[];
   /** A gunship's side-firing guns (the trigger fires the selected one). */
   battery?: BatteryGun[];
   gun?: GunSpec;
@@ -507,6 +510,8 @@ export const MATCH_RULES = {
   spawnCraterLife: 20,
 };
 
+LOADOUTS.rifleman = { arms: [ARMS.carbine, ARMS.at4, ARMS.stinger], flares: 0, salvo: 0, dispensers: [] };
+
 /** The loadout as it is in a match (see MATCH_RULES); the open world's is unchanged. */
 export function matchLoadout(id: string, l: Loadout): Loadout {
   const out: Loadout = { ...l };
@@ -562,6 +567,7 @@ export function bombCount(l: Loadout): number {
 export function armamentText(id: string): string {
   const l = LOADOUTS[id];
   if (!l) return '—';
+  if (l.arms) return l.arms.map((a) => a.name).join(' · ');
   const parts: string[] = [];
   if (l.gun) parts.push(l.gun.name);
   if (l.missile) parts.push(l.missile.infinite ? 'endless missiles' : `${l.missile.rails.length} missiles`);

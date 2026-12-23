@@ -52,11 +52,22 @@ async function player(name, team) {
     const g = window.__game, b = () => g.sim.body, adv = g.sim.advance.bind(g.sim);
     // Until then, where it started.
     window.__at = { x: b().pos.x, z: b().pos.z, up: 40 };
+    // Every run has its own map: is there room for a helicopter here, on open ground clear of trees and houses?
+    window.__room = (x, z, up) => {
+      const y = g.env.ground(x, z), c = { depth: 0, nx: 0, ny: 0, nz: 0 };
+      if (y < 0 || Math.abs(y - g.world.height(x, z)) > 1) return false;
+      for (let k = 0; k < 9; k++) for (const r of k ? [3.5, 7] : [0]) if (g.env.collide(x + Math.sin(k * 0.785) * r, y + up + 3, z + Math.cos(k * 0.785) * r, 1.8, c)) return false;
+      return true;
+    };
+    window.__roomBy = (x, z, up, rs, sees) => {
+      for (const r of rs) for (let k = 0; k < 16; k++) { const s = { x: x + Math.sin(k * 0.393) * r, z: z + Math.cos(k * 0.393) * r, up }; if (window.__room(s.x, s.z, up) && (!sees || g.combat.sight(s.x, g.env.ground(s.x, s.z) + up + 2, s.z, x, g.env.ground(x, z) + 1.5, z))) return s; }
+      return { x: x + rs[0], z, up };
+    };
     g.sim.advance = (dt) => {
       adv(dt);
       const p = window.__at, v = b();
       v.health = 1;
-      v.takeHit = () => {};
+      v.takeHit = v.destroy = () => {};
       v.pos.set(p.x, Math.max(0, g.env.ground(p.x, p.z)) + v.restHeight + p.up, p.z);
       v.q.setFromHPR(0.5, 0, 0);
       v.vel.set(0, 0, 0);
@@ -79,7 +90,7 @@ try {
   // Bravo sets down beside one of their own squads and picks it up.
   const id = await b.page.evaluate(() => {
     const g = window.__game, s = g.squadMatch.list.find((o) => o.team === g.team);
-    window.__at = { x: s.q.x + 15, z: s.q.z, up: 0 };
+    window.__at = window.__roomBy(s.q.x, s.q.z, 0, [15, 19, 24]);
     return s.id;
   });
   await b.wait(() => window.__game.transport.status.press === 'in');
@@ -109,12 +120,12 @@ try {
         if (o < 0) return false;
         if (!o) ok = false;
       }
-      if (ok) { window.__at = { ...s, up: 18 }; return T.status.rope; }
+      if (ok && window.__room(s.x, s.z, 18) && window.__room(s.x, s.z, 1)) { window.__at = { ...s, up: 18 }; return T.status.rope; }
     }
     throw new Error('no open ground by the zone');
   }, 40000);
   const at = await b.page.evaluate(() => window.__at);
-  await a.page.evaluate((p) => { window.__at = { x: p.x + 45, z: p.z + 20, up: 6 }; const g = window.__game; const y = g.env.ground(p.x, p.z); g.debugCam = { x: p.x + 24, y: y + 5, z: p.z + 20, tx: p.x, ty: y + 8, tz: p.z }; }, at);
+  await a.page.evaluate((p) => { window.__at = window.__roomBy(p.x, p.z, 25, [45, 60, 80, 30], true); const g = window.__game; const y = g.env.ground(p.x, p.z); g.debugCam = { x: p.x + 24, y: y + 5, z: p.z + 20, tx: p.x, ty: y + 8, tz: p.z }; }, at);
   await a.wait(() => { const p = [...window.__net().peers.values()][0], s = window.__at; return p.shown && Math.hypot(p.x - s.x, p.z - s.z) < 80; });
   await a.page.waitForTimeout(1500);
   await b.page.keyboard.press('KeyI');
@@ -153,7 +164,7 @@ try {
   const after = await list(b);
   check(after.every((s, i) => s.at === before[i].at && s.alive === before[i].alive), 'the match goes on with the same squads after the host leaves');
   // And lets Bravo fetch the squad again.
-  await b.page.evaluate((id) => { const q = window.__game.squadMatch.list[id - 1].q; window.__at = { x: q.x + 13, z: q.z + 4, up: 0 }; }, id);
+  await b.page.evaluate((id) => { const q = window.__game.squadMatch.list[id - 1].q; window.__at = window.__roomBy(q.x, q.z, 0, [14, 19, 24]); }, id);
   await b.wait(() => window.__game.transport.status.press === 'in');
   await b.page.waitForTimeout(500);
   await b.page.screenshot({ path: join(out, 'matchsquads-pickup.png') });
@@ -162,7 +173,7 @@ try {
   check(true, 'and the squad can be fetched again', JSON.stringify(await b.page.evaluate(() => window.__game.transport.status.aboard)));
   check(!a.errors.length && !b.errors.length, 'no errors', [...a.errors, ...b.errors].slice(0, 3).join(' | '));
 } catch (e) {
-  check(false, 'finished', String(e).split('\n')[0] + ' ' + (e.stack ?? '').split('\n').find((l) => l.includes('matchsquads'))?.trim() + ' ' + JSON.stringify(await b?.page.evaluate(() => ({ st: window.__game.transport.status, dead: window.__game.sim.body.destroyed, why: window.__game.sim.body.crashReason ?? '', live: window.__game.flightTime, mode: window.__game.mode, paused: window.__game.paused, team: window.__game.team, T: window.__game.transport.team, squads: window.__game.squads.squads.map((q) => [q.team, q.alive, !!q.ride, Math.round(q.x), Math.round(q.z)]), pos: window.__game.sim.body.pos, ev: window.__game.transportEvents, list: window.__game.squadMatch?.pack().join(), host: window.__net()?.hosting })).catch(() => '')));
+  check(false, 'finished', String(e).split('\n')[0] + ' ' + (e.stack ?? '').split('\n').find((l) => l.includes('matchsquads'))?.trim() + ' ' + JSON.stringify(await b?.page.evaluate(() => ({ st: window.__game.transport.status, dead: window.__game.sim.body.destroyed, why: window.__game.sim.body.destroyedReason ?? '', live: window.__game.flightTime, mode: window.__game.mode, paused: window.__game.paused, team: window.__game.team, T: window.__game.transport.team, squads: window.__game.squads.squads.map((q) => [q.team, q.alive, !!q.ride, Math.round(q.x), Math.round(q.z)]), pos: window.__game.sim.body.pos, ev: window.__game.transportEvents, list: window.__game.squadMatch?.pack().join(), host: window.__net()?.hosting })).catch(() => '')));
 }
 await browser.close();
 await server.close();

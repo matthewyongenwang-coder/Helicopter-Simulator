@@ -362,6 +362,14 @@ Drawing 31 others (`tests/e2e/crowd.mjs`):
 | Extra draw calls, medium | 2,219 | 59 to 193 |
 | Longest freeze as they arrive | 1,010 ms | 2 ms |
 
+## Playing on foot
+
+Checked in Chromium with two players on a local relay: each sees the other as a soldier, a burst from the rifle
+kills, one player takes a zone, rides in the other's helicopter, goes down a rope at 14 m, and is lost with it.
+
+- Rides are only with players. Getting out in a match sends your own vehicle away; an empty one would have to be shared.
+- Someone riding has nothing to do but look round. Door guns are not built.
+
 ## Admin Osprey
 
 An Osprey that turns from helicopter to jet to ground vehicle, unlocked by a password in the

@@ -4,6 +4,25 @@ import type { Engine } from './engine';
 
 export type CameraMode = 'chase' | 'cockpit' | 'orbit';
 
+/** What the camera needs to know about a soldier. */
+export interface FootView {
+  /** Height of the eyes (world), and how the steps move the head. */
+  eyeY: number;
+  swayX: number;
+  swayY: number;
+  /** Sights up, 0 to 1, and the field of view through them. */
+  aim: number;
+  fov: number;
+  /** Sprinting, 0 to 1. */
+  rush: number;
+  /** They have fallen: the view stands off. */
+  down: boolean;
+  /** Riding in someone else's vehicle: its centre and size; the view swings round it. */
+  ride: { x: number; y: number; z: number; size: number } | null;
+  /** How far of a move (0 to 1) can be made from a point before something is in the way. */
+  clear: (x: number, y: number, z: number, dx: number, dy: number, dz: number) => number;
+}
+
 /** Bomb run chase view: clearance of the strike point above the jet, and the steepest the boom goes (radians). */
 const BOMB_VIEW_CLEAR = 0.16;
 const BOMB_VIEW_MAX = 0.8;
@@ -95,9 +114,29 @@ export class CameraRig {
     this.insideNear = this.baseNear < 1 ? 0.06 : this.baseNear;
   }
 
+  /**
+   * On foot: free aim, from the soldier's own eyes or over the shoulder. With the sights up the
+   * view always goes to the eyes. The game fills this in before each update; null in a vehicle.
+   */
+  foot: FootView | null = null;
+  /** Vertical turn the recoil has added and is easing back out of the aim. */
+  private climb = 0;
+  /** How far the view is out over the shoulder (0 at the eyes, 1 behind). */
+  private out = 0;
+  get shoulder(): number {
+    return this.foot ? this.out : 0;
+  }
+
+  /** The muzzle threw the view: `up` and `side` in radians; part of it comes back by itself. */
+  recoil(up: number, side: number): void {
+    this.aimPitch = Math.min(1.45, this.aimPitch + up);
+    this.aimYaw += side;
+    this.climb += up * 0.7;
+  }
+
   /** The interior is in view: a cockpit, or a ground vehicle's crew station (not its sight). */
   get inside(): boolean {
-    return this.mode === 'cockpit' && !((this.freeAim || this.gunship) && this.sight);
+    return !this.foot && this.mode === 'cockpit' && !((this.freeAim || this.gunship) && this.sight);
   }
 
   /** The gunship's sensor view is up. */
@@ -129,6 +168,11 @@ export class CameraRig {
   }
 
   /** Jump straight to the target on the next update (after a spawn or a mode change). */
+  /** Go straight to where the view should be, without swinging there. */
+  snapTo(): void {
+    this.snap = true;
+  }
+
   reset(): void {
     this.snap = true;
     this.carry = 0;
@@ -136,7 +180,11 @@ export class CameraRig {
   }
 
   next(): CameraMode {
-    if ((this.freeAim || this.gunship) && this.mode === 'cockpit' && !this.sight) this.sight = true;
+    if (this.foot) {
+      this.mode = this.mode === 'cockpit' ? 'chase' : 'cockpit';
+      return this.mode;
+    }
+    if (!this.foot && (this.freeAim || this.gunship) && this.mode === 'cockpit' && !this.sight) this.sight = true;
     else {
       this.mode = this.mode === 'chase' ? 'cockpit' : 'chase';
       this.sight = false;
@@ -162,6 +210,14 @@ export class CameraRig {
   lookBy(dx: number, dy: number): void {
     if (this.sensor) {
       this.slew(dx, dy);
+      return;
+    }
+    if (this.foot) {
+      const k = 0.0032 * (this.engine.camera.fov / 68);
+      this.aimYaw += dx * k;
+      this.aimPitch = THREE.MathUtils.clamp(this.aimPitch - dy * k, -1.45, 1.45);
+      // Pulling the muzzle back down by hand: that much less to give back.
+      if (dy > 0) this.climb = Math.max(0, this.climb - dy * k);
       return;
     }
     if (this.freeAim) {
@@ -206,12 +262,16 @@ export class CameraRig {
     this.jolt *= Math.exp(-dt * 3.5);
     const sh = this.shake * 0.035 + this.jolt * 0.12;
     const sx = Math.sin(time * 61) * sh, sy = Math.sin(time * 47 + 1.3) * sh;
-    const near = this.inside ? this.insideNear : this.baseNear;
+    const near = this.inside || this.foot ? this.insideNear : this.baseNear;
     if (cam.near !== near) {
       cam.near = near;
       cam.updateProjectionMatrix();
     }
 
+    if (this.foot) {
+      this.onFoot(dt, pos, this.foot, sx, sy);
+      return;
+    }
     if (this.gunship) this.aimSensor(dt, pos, q, heading);
     if (this.sensor) {
       this.sensorView();
@@ -353,6 +413,64 @@ export class CameraRig {
       cam.updateProjectionMatrix();
     }
     this.snap = false;
+  }
+
+  /** From a soldier's eyes, or over the right shoulder and clear of whatever is behind them. */
+  private onFoot(dt: number, pos: Vec3, f: FootView, sx: number, sy: number): void {
+    const cam = this.engine.camera, w = this.world;
+    if (this.climb > 0) {
+      const d = this.climb * Math.min(1, dt * 5.5);
+      this.climb -= d;
+      this.aimPitch = Math.max(-1.45, this.aimPitch - d);
+    }
+    const yaw = this.aimYaw, pitch = this.aimPitch, cp = Math.cos(pitch);
+    const fx = Math.sin(yaw) * cp, fy = Math.sin(pitch), fz = -Math.cos(yaw) * cp;
+    if (f.ride) {
+      const R = f.ride, back = 6 + R.size * 1.5;
+      w.x = R.x - fx * back;
+      w.z = R.z - fz * back;
+      w.y = Math.max(R.y + 1.5 + R.size * 0.2 - fy * back, Math.max(0, this.ground(w.x, w.z)) + 0.8);
+      this.out = 1;
+      this.snap = false;
+      this.engine.toScene(w.x + sx, w.y + sy, w.z, cam.position);
+      this.engine.toScene(w.x + fx * 100, w.y + fy * 100, w.z + fz * 100, this.v);
+      cam.up.set(0, 1, 0);
+      cam.lookAt(this.v);
+      if (cam.fov !== 68) {
+        cam.fov = 68;
+        cam.updateProjectionMatrix();
+      }
+      return;
+    }
+    const rx = Math.cos(yaw), rz = Math.sin(yaw);
+    const back = this.mode === 'cockpit' ? 0 : (1 - f.aim) * (f.down ? 1.7 : 1);
+    this.out = this.snap ? back : this.out + (back - this.out) * Math.min(1, dt * 14);
+    const o = this.out < 0.004 ? 0 : this.out;
+    w.x = pos.x; w.y = f.eyeY; w.z = pos.z;
+    if (o > 0) {
+      // Out to the side first, then back: neither may go into a wall.
+      const step = (dx: number, dy: number, dz: number) => {
+        const k = f.clear(w.x, w.y, w.z, dx, dy, dz);
+        w.x += dx * k; w.y += dy * k; w.z += dz * k;
+      };
+      step(rx * 0.5 * o, 0.12 * o, rz * 0.5 * o);
+      step(-fx * 2.5 * o, -fy * 2.5 * o + 0.1 * o, -fz * 2.5 * o);
+      const floor = Math.max(0, this.ground(w.x, w.z)) + 0.3;
+      if (w.y < floor) w.y = floor;
+    } else {
+      w.x += rx * f.swayX; w.z += rz * f.swayX;
+      w.y += f.swayY;
+    }
+    this.snap = false;
+    this.engine.toScene(w.x + sx * 0.5, w.y + sy * 0.5, w.z, cam.position);
+    this.engine.toScene(w.x + fx * 100, w.y + fy * 100, w.z + fz * 100, this.v);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(this.v);
+    const fov = 68 + (f.fov - 68) * f.aim + 5 * f.rush;
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
   }
 
   /** Free-aim views for ground vehicles: a camera over the vehicle facing the aim, or the gunner's sight. */

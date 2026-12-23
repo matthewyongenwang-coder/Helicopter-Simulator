@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Station } from '../data/aircraftVisual';
 import { OSPREY_HELI, OSPREY_ID } from '../data/osprey';
-import { isGround, isJet, type GroundData, type JetData, type VehicleSpec } from '../data/vehicles';
+import { isFoot, isGround, isJet, kindOf, type FormKind, type GroundData, type JetData, type VehicleSpec } from '../data/vehicles';
 import { LOADOUTS } from '../data/weapons';
 import { OspreyJoints } from '../sim/ospreyJoints';
 import type { CockpitFrame } from './cockpit';
@@ -10,6 +10,7 @@ import { buildHeliModel, loft, type HeliModel } from './heliModel';
 import { bombGeometry, merge, paint as tint } from './ordnance';
 import { buildOspreyModel, restOsprey, type OspreyMotion, type OspreyParts } from './ospreyModel';
 import { CrewStation, GunshipDeck, JetCockpit, jetTub, type CrewGeo } from './vehicleInteriors';
+import { soldierGeometry } from './squadView';
 import { weather } from './weathering';
 import { buildB52Model } from './b52Model';
 
@@ -24,7 +25,7 @@ import { buildB52Model } from './b52Model';
  * lights, antennas, stowage) merged per material so they cost a handful of draws.
  */
 export interface VehicleModel extends HeliModel {
-  kind: 'heli' | 'jet' | 'ground';
+  kind: 'heli' | 'jet' | 'ground' | 'foot';
   /** Ground: turret (rotation.y), gun cradle (rotation.x), road wheels, and the muzzle point. */
   turret?: THREE.Group;
   gun?: THREE.Group;
@@ -1605,8 +1606,31 @@ export function buildGroundModel(d: GroundData): VehicleModel {
   } as VehicleModel;
 }
 
+/** Someone on foot, for the menu: in the world, players' soldiers are drawn with the squads. */
+function buildSoldierModel(): VehicleModel {
+  const root = new THREE.Group(), exterior = new THREE.Group(), geo = soldierGeometry();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 });
+  // The team's bands, in khaki.
+  const col = geo.attributes.color, badge = geo.attributes.badge;
+  for (let i = 0; i < col.count; i++) if (badge.getX(i) > 0.5) col.setXYZ(i, 0.16, 0.14, 0.08);
+  exterior.add(new THREE.Mesh(geo, mat));
+  root.add(exterior);
+  const none = () => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 }));
+  const light = new THREE.SpotLight(0xffffff, 0);
+  return {
+    kind: 'foot', root, exterior, shell: new THREE.Group(), cockpit: new THREE.Group(), rotor: new THREE.Group(), blades: new THREE.Group(), rotorBlur: none(),
+    tailRotor: new THREE.Group(), tailBlades: new THREE.Group(), tailBlur: none(), eye: new THREE.Vector3(0, 0.72, 0), beacon: new THREE.MeshBasicMaterial(), navLights: [],
+    landingLight: light, bladeTilts: [], droop: 0, exhaust: new THREE.Vector3(), materials: [], missiles: [], updateCockpit: () => {},
+    dispose: () => {
+      geo.dispose();
+      mat.dispose();
+    },
+  };
+}
+
 /** Model for any vehicle. */
 export function buildVehicleModel(spec: VehicleSpec): VehicleModel {
+  if (isFoot(spec)) return buildSoldierModel();
   // One model for all its shapes, whichever of them is asked for.
   if (spec.id === OSPREY_ID) {
     const o = buildOspreyModel(OSPREY_HELI);
@@ -1615,6 +1639,6 @@ export function buildVehicleModel(spec: VehicleSpec): VehicleModel {
     return o;
   }
   const m: VehicleModel = isJet(spec) ? (spec.gunship ? buildGunshipModel(spec) : buildJetModel(spec)) : isGround(spec) ? buildGroundModel(spec) : { ...buildHeliModel(spec), kind: 'heli' };
-  weather(m.root, m.materials, m.kind);
+  weather(m.root, m.materials, kindOf(spec) as FormKind);
   return m;
 }

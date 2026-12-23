@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import type { ArmLook } from '../data/arms';
 import { FIRE, SQUAD } from '../data/squads';
 import { kneels, present, type Soldier, type SquadSim } from '../game/squads';
 import { TEAM_COLORS } from '../game/match';
+import { armModel } from './armModels';
 import type { Engine } from './engine';
 import { merge, paint } from './ordnance';
 
@@ -39,7 +41,7 @@ const HIP = 0.93, KNEE = 0.5;
 const FALL = 0.55;
 
 /** One soldier, 1.8 m tall, facing −z, rifle across the chest. About 700 triangles. */
-function soldierGeometry(): THREE.BufferGeometry {
+export function soldierGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const put = (g: THREE.BufferGeometry, col: number, limb: Limb, team = 0) => {
     const p = paint(g, col), n = p.attributes.position.count;
@@ -108,6 +110,7 @@ function soldierGeometry(): THREE.BufferGeometry {
  * (0 standing, about 0.5 walking, 1 running), how far down on one knee, and a number that
  * makes each soldier a little different. `act` is how far the rifle is up to the shoulder, how
  * high it points, and how far gone the soldier is (1: down, and limp; −1: sliding down a rope).
+ * With 2 added to the first, a launcher is on the shoulder instead of the rifle (drawn apart).
  */
 const MOVE = /* glsl */ `
 attribute float limb;
@@ -127,7 +130,8 @@ void turn(inout vec3 p, inout vec3 n, float a) {
 }
 void soldier(inout vec3 p, inout vec3 n) {
   float ph = gait.x, k = gait.y, kneel = gait.z, id = gait.w;
-  float limp = max(0.0, act.z), rope = max(0.0, -act.z), aim = act.x * (1.0 - limp);
+  float limp = max(0.0, act.z), rope = max(0.0, -act.z), tube = step(1.5, act.x), aim = (act.x - 2.0 * tube) * (1.0 - limp);
+  if (tube > 0.5 && limb > 5.1 && limb < 5.5) p = vec3(0.0, 1.2, 0.0);
   float still = (1.0 - min(1.0, k * 3.0)) * (1.0 - max(max(limp, rope), aim));
   if (limb > 0.5 && limb < 4.5) {
     bool right = limb > 3.5 || (limb > 1.5 && limb < 2.5);
@@ -172,6 +176,30 @@ void soldier(inout vec3 p, inout vec3 n) {
 }
 `;
 
+/** A player on foot, as others (or their own camera behind them) see them. Heights are of the feet. */
+export interface Figure {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  pitch: number;
+  phase: number;
+  /** Over the ground, m/s. */
+  speed: number;
+  kneel: number;
+  /** Rifle or launcher up, 0 to 1. */
+  aim: number;
+  roped: boolean;
+  /** Seconds since they fell, or −1 alive. */
+  dead: number;
+  team: 0 | 1;
+  look: number;
+  arm: ArmLook;
+}
+
+/** Launchers in the players' hands, at most. */
+const TUBES = 40;
+
 /** Draws every squad's soldiers: one mesh, one draw call (and one more for their shadows). */
 export class SquadView {
   readonly mesh: THREE.InstancedMesh;
@@ -192,8 +220,11 @@ export class SquadView {
   private one = new THREE.Vector3(1, 1, 1);
   private up = new THREE.Vector3(0, 1, 0);
   private team = TEAM_COLORS.map((c) => new THREE.Color(c));
+  /** Players on foot to draw besides the squads: filled afresh every frame. */
+  readonly people: Figure[] = [];
+  private readonly tubes: Record<'launcher' | 'seeker', THREE.InstancedMesh>;
 
-  constructor(private engine: Engine, private sim: SquadSim, room = 16 * SQUAD.size + FIRE.maxBodies) {
+  constructor(private engine: Engine, private sim: SquadSim, room = 16 * SQUAD.size + FIRE.maxBodies + 40) {
     this.room = room;
     const time = engine.timeUniform;
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 });
@@ -227,6 +258,16 @@ export class SquadView {
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     engine.scene.add(this.mesh);
+    const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 });
+    const tube = (look: ArmLook) => {
+      const t = new THREE.InstancedMesh(armModel(look).body, metal, TUBES);
+      t.count = 0;
+      t.frustumCulled = false;
+      t.castShadow = t.receiveShadow = true;
+      engine.scene.add(t);
+      return t;
+    };
+    this.tubes = { launcher: tube('launcher'), seeker: tube('seeker') };
   }
 
   /** Place everyone within sight of the camera (world position). */
@@ -274,6 +315,7 @@ export class SquadView {
       this.badge.setXYZ(n, c.r, c.g, c.b);
       n++;
     }
+    n = this.players(n, cam);
     this.mesh.count = n;
     this.mesh.visible = n > 0;
     if (!n) return;
@@ -283,4 +325,39 @@ export class SquadView {
       a.needsUpdate = true;
     }
   }
+
+  /** The players on foot, after the squads. */
+  private players(n: number, cam: { x: number; y: number; z: number }): number {
+    const T = this.tubes;
+    T.launcher.count = T.seeker.count = 0;
+    for (const f of this.people) {
+      if (n >= this.room) break;
+      if (Math.hypot(f.x - cam.x, f.y - cam.y, f.z - cam.z) > SQUAD.drawRange * 1.6) continue;
+      const u = f.dead < 0 ? 0 : Math.min(1, f.dead / FALL), go = u * u;
+      this.engine.toScene(f.x, f.y + 0.17 * go, f.z, this.p);
+      this.q.setFromAxisAngle(this.up, -f.heading);
+      if (u > 0) this.q.multiply(this.tip.setFromAxisAngle(this.side, (go * Math.PI) / 2));
+      this.mesh.setMatrixAt(n, this.m.compose(this.p, this.q, this.one));
+      const v = f.speed, swing = v < 0.2 ? 0 : v <= 3.6 ? (v / 3.6) * 0.6 : 0.6 + Math.min(0.4, ((v - 3.6) / 2.8) * 0.4);
+      this.gait.setXYZW(n, f.phase, swing * (1 - 0.6 * f.kneel), f.kneel, f.look);
+      const heavy = f.arm !== 'rifle', aim = heavy ? 1 : f.aim;
+      this.act.setXYZ(n, heavy ? 2 + aim : aim, f.pitch, u > 0 ? u : f.roped ? -1 : 0);
+      const c = this.team[f.team];
+      this.badge.setXYZ(n, c.r, c.g, c.b);
+      n++;
+      if (!heavy || u > 0 || f.roped) continue;
+      const t = f.arm === 'launcher' ? T.launcher : T.seeker;
+      if (t.count >= TUBES) continue;
+      // On the right shoulder, pointing where they look.
+      this.p.add(this.v.set(0.19, 1.52 - 0.43 * f.kneel, -0.02).applyQuaternion(this.q));
+      this.q.multiply(this.tip.setFromAxisAngle(this.side, f.pitch));
+      t.setMatrixAt(t.count++, this.m.compose(this.p, this.q, this.one));
+    }
+    for (const t of [T.launcher, T.seeker]) {
+      t.visible = t.count > 0;
+      if (t.count) t.instanceMatrix.needsUpdate = true;
+    }
+    return n;
+  }
+  private readonly v = new THREE.Vector3();
 }

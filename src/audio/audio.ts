@@ -1,4 +1,5 @@
 import { isHeli, kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import type { ArmLook } from '../data/arms';
 import type { AircraftVisual } from '../data/aircraftVisual';
 import { Warn } from '../sim/types';
 import type { SynthJob, SynthTake } from './synthWorker';
@@ -440,7 +441,8 @@ export class FlightAudio {
     this.hydraulics(f.paused ? 0 : f.servo ?? 0);
     if (this.ctx && this.burst && this.ctx.currentTime > this.burst.until) this.endBurst();
     if (this.ctx && this.e && this.aircraft && this.mode !== 'heli') {
-      this.updateEngine(f);
+      // On foot there is no engine: only the wind and the rain.
+      this.updateEngine(this.mode === 'foot' ? { ...f, rotorN: 0, engineOn: false, torque: 0, load: 0, groundSpeed: 0, afterburner: false, cockpit: false } : f);
       return;
     }
     if (!this.ctx || !this.p || !this.aircraft || !this.visual || !isHeli(this.aircraft)) return;
@@ -666,6 +668,62 @@ export class FlightAudio {
       this.burst = { src, gain, key, until: 0, mm };
     }
     this.burst!.until = now + 0.075;
+  }
+
+  /** A shot from the weapon in our own hands: rifle, rocket or missile. */
+  handShot(look: ArmLook): void {
+    if (!this.ctx) return;
+    if (look === 'rifle') {
+      this.shot('gun7', 0.6, { dest: this.boomBus, send: 0.3 });
+      this.thump(0.13, 170, 70, 0.045, 0, this.master);
+      this.noiseHit(0.05, 'bandpass', 3400, 2200, 0.03, 0.035, 2.4, true);
+      return;
+    }
+    this.shot('rocket', 0.85, { dest: this.boomBus, send: 0.3 });
+    if (look === 'launcher') this.shot('cannon', 0.55, { dest: this.boomBus, send: 0.4, rate: 1.5 });
+  }
+
+  /** Reloading by hand: the magazine out, the new one in, the bolt; or a fresh tube on the shoulder. `time`: how long it takes. */
+  reload(look: ArmLook, time: number): void {
+    const clack = (at: number, level: number, f: number) => {
+      this.noiseHit(level, 'bandpass', f, f * 0.55, 0.035, at, 2.6, true);
+      this.noiseHit(level * 0.7, 'lowpass', 520, 180, 0.05, at, 1.2, true);
+    };
+    if (look === 'rifle') {
+      clack(time * 0.22, 0.16, 2100);
+      this.noiseHit(0.05, 'bandpass', 900, 500, 0.16, time * 0.3, 1, true);
+      clack(time * 0.72, 0.22, 1700);
+      clack(time * 0.88, 0.2, 3000);
+      clack(time * 0.93, 0.17, 2400);
+    } else {
+      this.noiseHit(0.1, 'lowpass', 700, 200, 0.2, time * 0.12, 1, true);
+      clack(time * 0.6, 0.2, 1100);
+      clack(time * 0.85, 0.22, 1500);
+    }
+  }
+
+  /** A weapon brought up, or a trigger that finds nothing. */
+  handling(dry: boolean): void {
+    if (dry) this.noiseHit(0.12, 'bandpass', 3200, 2600, 0.018, 0, 4, true);
+    else {
+      this.noiseHit(0.08, 'bandpass', 1100, 700, 0.12, 0, 0.9, true);
+      this.noiseHit(0.09, 'bandpass', 2300, 1500, 0.03, 0.16, 2.5, true);
+    }
+  }
+
+  /** One footfall: `hard` on concrete and roofs, else grass and dirt, or water. */
+  footstep(on: 'soft' | 'hard' | 'water', run: boolean): void {
+    const k = run ? 1.5 : 1, r = 0.85 + Math.random() * 0.3;
+    if (on === 'water') this.noiseHit(0.1 * k, 'bandpass', 900 * r, 350, 0.16, 0, 0.8, true);
+    else if (on === 'hard') {
+      this.noiseHit(0.13 * k, 'lowpass', 700 * r, 160, 0.055, 0, 1.3, true);
+      this.noiseHit(0.03 * k, 'bandpass', 2600 * r, 1600, 0.03, 0.03, 2, true);
+    } else {
+      this.noiseHit(0.12 * k, 'lowpass', 380 * r, 110, 0.075, 0, 1.1, true);
+      this.noiseHit(0.024 * k, 'bandpass', 3800 * r, 2400, 0.09, 0.015, 0.7, true);
+    }
+    // Webbing and magazines shift on the run.
+    if (run) this.noiseHit(0.018, 'bandpass', 1800 * r, 1200, 0.05, 0.05, 1.5, true);
   }
 
   private endBurst(tail = true): void {

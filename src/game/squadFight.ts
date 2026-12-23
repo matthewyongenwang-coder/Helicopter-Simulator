@@ -109,7 +109,7 @@ export class SquadFight implements Troops {
           this.wear(q, f, f.foe, dt);
           this.rifles(q, f, dt, t.x, t.y, t.z, null, p);
         } else {
-          if (!t.ground) this.rifles(q, f, dt, t.x, t.y, t.z, p, p);
+          if (!f.vehicle) this.rifles(q, f, dt, t.x, t.y, t.z, p, p);
           this.combat.threats.push(Math.atan2(q.x - p.x, q.z - p.z));
         }
       }
@@ -137,7 +137,9 @@ export class SquadFight implements Troops {
       const range = p.ground ? FIRE.launcher.range : FIRE.rifle.range * this.combat.perk.spotRange;
       if (d < range && this.combat.sight(ex, ey, ez, p.x, p.y, p.z)) {
         best = d;
-        ground = f.vehicle = !!p.ground;
+        f.vehicle = !!p.ground;
+        // Someone on foot is shot at with rifles, but turned to and knelt for like anyone else on the ground.
+        ground = f.vehicle || !!p.foot;
       }
     }
     // One walking somewhere, or with a compound to attack, only stops for a squad that is close.

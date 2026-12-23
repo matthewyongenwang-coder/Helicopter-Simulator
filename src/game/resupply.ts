@@ -72,7 +72,8 @@ export class Resupply {
 
   /** Does this point serve the current vehicle? */
   serves(s: SupplySite): boolean {
-    return s.serves === this.kind && (s.team === undefined || s.team === this.team);
+    // Rifle magazines and field dressings are to be had anywhere.
+    return (s.serves === this.kind || this.kind === 'foot') && (s.team === undefined || s.team === this.team);
   }
 
   /** Every supply point within `range`, of every kind, nearest first. */
@@ -176,6 +177,7 @@ export class Resupply {
   /** Fractions still to fill: airframe, fuel, gun, missiles, flares. */
   private missing(heli: Body, combat: Combat): number[] {
     const L = combat.loadout;
+    if (combat.hands) return [Math.max(0, 1 - heli.health), 1 - combat.hands.left];
     const gunMax = L.gun?.ammo ?? 0, railMax = L.missile?.rails.length ?? 0, cap = heli.fuelCapacity;
     const fuel = heli.fuelLimit() - heli.fuel;
     return [

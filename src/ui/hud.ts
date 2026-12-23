@@ -1,4 +1,4 @@
-import { isGround, isHeli, kindOf, type VehicleSpec } from '../data/vehicles';
+import { isFoot, isGround, isHeli, kindOf, type VehicleSpec } from '../data/vehicles';
 import { TUNING } from '../data/tuning';
 import { LOADOUTS } from '../data/weapons';
 import { KTS } from '../sim/math';
@@ -157,6 +157,7 @@ export class Hud {
   private lastHint = '';
   /** Seconds the present hint has been up: once read, it fades back. */
   private hintAge = 0;
+  private bannerTitle = el('h2', {}, 'Aircraft destroyed');
   private lastCap = -1;
   private frame = 0;
   private blink = 0;
@@ -181,8 +182,8 @@ export class Hud {
       this.nvg,
     );
 
-    this.banner = el('div', { class: 'banner glass', role: 'alertdialog', 'aria-label': 'Aircraft destroyed' },
-      el('h2', {}, 'Aircraft destroyed'),
+    this.banner = el('div', { class: 'banner glass', role: 'alertdialog', 'aria-label': 'Destroyed' },
+      this.bannerTitle,
       this.bannerReason,
       el('div', { class: 'actions' },
         el('button', { class: 'btn primary', onclick: () => actions.respawn() }, 'Respawn'),
@@ -210,10 +211,11 @@ export class Hud {
     const t = s.tel;
     const kind = kindOf(s.aircraft);
     if (this.frame % 2 === 0) {
-      if (kind === 'ground') drawDrive(this.flight, t);
+      if (kind === 'foot') {} // Nothing to fly: FootHud shows what matters.
+      else if (kind === 'ground') drawDrive(this.flight, t);
       else drawFlight(this.flight, t, kind === 'jet' ? (s.vehicle ?? {}) : null);
       drawCompass(this.tape, TAPE_W, TAPE_H, t.heading);
-    } else this.drawGauges(s);
+    } else if (kind !== 'foot') this.drawGauges(s);
     this.hintAge += dt;
     this.hint.classList.toggle('old', this.hintAge > 14);
     if (this.frame % 6 === 0) {
@@ -227,7 +229,10 @@ export class Hud {
     this.updatePills(s);
     this.forms.update(s.destroyed ? null : s.shape ?? null, this.actions.keys());
     this.banner.style.display = s.destroyed ? '' : 'none';
-    if (s.destroyed) this.bannerReason.textContent = `${s.destroyedReason || 'Crashed'}. Respawn, or pick another start.`;
+    if (s.destroyed) {
+      this.bannerTitle.textContent = isFoot(s.aircraft) ? 'You are down' : 'Aircraft destroyed';
+      this.bannerReason.textContent = `${s.destroyedReason || 'Crashed'}. Respawn, or pick another start.`;
+    }
   }
 
   private updateText(s: HudState): void {
@@ -242,7 +247,7 @@ export class Hud {
     }
     this.updateSky(s, clock, windText);
     // What the drawn instruments read, in words.
-    const said = kindOf(s.aircraft) === 'ground'
+    const said = isGround(s.aircraft) || isFoot(s.aircraft)
       ? `Speed ${Math.round(s.tel.groundSpeed * 3.6)} kilometres an hour`
       : `Airspeed ${Math.round(s.tel.airspeed / KTS)} knots, altitude ${Math.round(s.tel.baroAlt)} metres`;
     if (said !== this.lastSaid) this.flightCanvas.setAttribute('aria-label', (this.lastSaid = said));
@@ -250,6 +255,7 @@ export class Hud {
     let hint: [string, string][];
     const kind = kindOf(s.aircraft);
     if (s.destroyed) hint = [[k.respawn, 'Respawn'], [k.pause, 'Menu']];
+    else if (kind === 'foot') hint = !s.mouseLook ? [['Click', 'Look around'], [k.toggleControls, 'Controls']] : [[`${k.pitchDown} ${k.rollLeft} ${k.pitchUp} ${k.rollRight}`, 'Walk'], [k.collectiveDown, 'Sprint'], [k.autohoverToggle, 'Kneel'], ['Right click', 'Aim'], [k.cameraNext, 'Camera']];
     else if (kind === 'ground' && isGround(s.aircraft) && s.aircraft.class === 'mlrs') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], [`${k.toggleMap} or ${k.fireGun}`, 'Fire map'], [k.toggleControls, 'Controls']];
     else if (kind === 'ground') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], ['Mouse', 'Aim'], [k.cameraNext, 'Sight'], [k.toggleControls, 'Controls']];
     else if (kind === 'jet' && s.tel.onGround && s.tel.airspeed < 5) hint = [[k.collectiveUp, 'Throttle up'], [k.wheelBrake, s.brake ? 'Release brake' : 'Parking brake'], [k.toggleControls, 'Controls']];

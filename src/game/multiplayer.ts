@@ -2,10 +2,13 @@ import { PoseBuffer } from '../net/interp';
 import type { Incoming, NetClient } from '../net/netClient';
 import { cleanName, DAMAGE_ID, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, packDamage, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
-import { MATCH_SQUADS } from '../data/squads';
-import { PVP } from '../data/weapons';
-import { isGround, kindOf, specFor, VEHICLES, type VehicleKind } from '../data/vehicles';
+import { MATCH_SQUADS, ROPE } from '../data/squads';
+import { LOADOUTS, PVP } from '../data/weapons';
+import { ON_FOOT } from '../data/arms';
+import { isFoot, isGround, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { GroundVehicle } from '../sim/ground';
+import { FOOT, Soldier } from '../sim/soldier';
+import { SEATS, type Lift } from './onFoot';
 import { Jet } from '../sim/jet';
 import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
 import type { Carrier } from './squadMatch';
@@ -80,6 +83,8 @@ export interface Peer {
   vehicle: string;
   /** What it is just now: the Osprey changes. */
   kind: VehicleKind;
+  /** On foot: what they hold and how they stand, their stride, and how long they have been down (−1: up). */
+  man: { arm: number; pitch: number; kneel: number; roped: boolean; phase: number; dead: number };
 }
 
 /** A player's game is running: heard from in the last HOST_AWAY seconds (a hidden tab sends nothing). */
@@ -108,6 +113,8 @@ export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?:
 
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
 const DRAW_RANGE = 6000;
+/** Someone on foot is not drawn beyond this, m. */
+const MAN_RANGE = 1500;
 /** Other players' hulls are solid within this distance, m. */
 const SOLID_RANGE = 400;
 /** Seconds without a pose before a player counts as away (a hidden tab), for who runs the match. */
@@ -190,6 +197,97 @@ export class Multiplayer {
     game.buildings.share = true;
     game.others = () => [...this.peers.values()].filter((p) => p.shown);
     this.weatherRev = game.weather.revision;
+    const foot = game.foot;
+    foot.lift = () => this.liftHere();
+    foot.board = (l) => {
+      const p = this.peers.get(l.id);
+      if (!p) return;
+      foot.ride(l.id);
+      this.rideName = p.name;
+      this.client.send({ t: 'ev', e: { k: 'rd', to: l.id, on: true } });
+    };
+    foot.leave = () => this.getOut();
+  }
+
+  /** Whose vehicle this player rides in, for when they are gone from the list. */
+  private rideName = '';
+
+  /** A team mate's vehicle close enough to climb into, standing still. */
+  private liftHere(): Lift | null {
+    const g = this.game, b = g.foot.body;
+    if (!b || !g.match) return null;
+    let best: Lift | null = null, d: number = SEATS.ride;
+    for (const p of this.peers.values()) {
+      if (!p.shown || p.destroyed || p.team !== g.team || p.kind === 'foot' || p.kind === 'jet') continue;
+      if (Math.hypot(p.vx, p.vy, p.vz) > SEATS.slow || Math.abs(p.y - p.hy - b.feet) > 2.5) continue;
+      const dx = b.pos.x - p.x, dz = b.pos.z - p.z, c = Math.cos(p.heading), s = Math.sin(p.heading);
+      const gap = Math.hypot(Math.max(0, Math.abs(dx * c + dz * s) - p.hx), Math.max(0, Math.abs(-dx * s + dz * c) - p.hz));
+      if (gap >= d) continue;
+      d = gap;
+      best = { id: p.id, name: p.name, vehicle: p.vehicle };
+    }
+    return best;
+  }
+
+  /** Out of a team mate's vehicle: beside it on the ground, or down a rope from a low hover. Returns why not, or null. */
+  private getOut(): string | null {
+    const g = this.game, p = this.peers.get(g.foot.riding);
+    if (!p || !p.shown) {
+      this.dropOff(null);
+      return null;
+    }
+    const speed = Math.hypot(p.vx, p.vz), under = p.y - p.hy;
+    if (p.kind === 'ground' || p.onGround) {
+      if (speed > SEATS.slow) return 'Wait until it stops';
+      const spec = specFor(p.vehicle, p.kind) ?? AIRCRAFT.medium;
+      const at = g.foot.beside(p, p.heading, Math.max(g.env.ground(p.x, p.z), under), spec);
+      if (!at) return 'No room to get out here';
+      this.dropOff({ x: at.x, y: at.y!, z: at.z, roped: false });
+      return null;
+    }
+    const agl = under - Math.max(0, g.env.ground(p.x, p.z));
+    if (p.kind !== 'heli' || agl > ROPE.max || speed > ROPE.drift || Math.abs(p.vy) > ROPE.climb * 1.5) return `Land, or hover below ${ROPE.max} m for the rope`;
+    const side = p.hx + 0.35;
+    this.dropOff({ x: p.x + Math.cos(p.heading) * side, y: under - 1.2, z: p.z + Math.sin(p.heading) * side, roped: true });
+    return null;
+  }
+
+  /** The ride is over. `at` null: where the vehicle was last, on the ground. */
+  private dropOff(at: { x: number; y: number; z: number; roped: boolean } | null): void {
+    const g = this.game, id = g.foot.riding, b = g.foot.body;
+    if (this.peers.has(id)) this.client.send({ t: 'ev', e: { k: 'rd', to: id, on: false } });
+    if (at) g.foot.alight(at, at.roped);
+    else if (b) g.foot.alight({ x: b.pos.x, y: Math.max(0, g.env.ground(b.pos.x, b.pos.z)), z: b.pos.z }, false);
+  }
+
+  /** A rope for every player on their way down one, from the helicopter over them to the ground. */
+  private hangRopes(): void {
+    const g = this.game, out = g.playerRopes, me = g.foot.body, pilot = g.mode === 'fly' && g.kind === 'heli' ? g.sim.body : null;
+    out.length = 0;
+    const hang = (x: number, y: number, z: number) => {
+      let top = pilot && Math.hypot(pilot.pos.x - x, pilot.pos.z - z) < 8 && pilot.pos.y > y ? pilot.pos.y : 0;
+      for (const p of this.peers.values()) if (p.shown && !p.destroyed && p.kind === 'heli' && p.y > y && Math.hypot(p.x - x, p.z - z) < 8) top = Math.max(top, p.y);
+      const floor = Math.max(0, g.env.ground(x, z));
+      if (top) out.push({ x, y: top, z, fx: x, fy: floor, fz: z, out: 1, open: true, side: 1, face: 0, free: false, v: 0 });
+    };
+    if (me?.roped && !g.foot.riding) hang(g.renderPos.x, g.renderPos.y, g.renderPos.z);
+    for (const p of this.peers.values()) if (p.shown && p.kind === 'foot' && p.man.roped) hang(p.x, p.y, p.z);
+  }
+
+  /** Riding along: where the vehicle goes this player goes, and what happens to it happens to them. */
+  private rideAlong(): void {
+    const g = this.game, f = g.foot;
+    if (!f.riding) return;
+    const p = this.peers.get(f.riding), b = f.body;
+    if (!b || b.destroyed) f.stay();
+    else if (!p || !p.shown || p.kind === 'foot') {
+      // They left, or got out themselves.
+      this.dropOff(null);
+      this.onNotice?.(`${this.rideName} has left the vehicle`, 'info');
+    } else if (p.destroyed) {
+      f.stay();
+      b.takeHit(2, `Went down with ${p.name}`);
+    } else f.aboard(p, Math.max(p.hx, p.hz));
   }
 
   /** This game keeps the room's clock and weather: nobody here has been in the room longer. */
@@ -283,6 +381,8 @@ export class Multiplayer {
     this.syncWeather(dt);
     this.sendPose(dt);
     this.drawPeers(dt, now);
+    this.rideAlong();
+    this.hangRopes();
     this.solidPeers();
     this.collide(dt);
     this.watchOwnAircraft(now);
@@ -348,7 +448,7 @@ export class Multiplayer {
   private carrier(id: number): Carrier | null {
     const g = this.game;
     if (id === this.client.id) {
-      if (g.mode !== 'fly') return null;
+      if (g.mode !== 'fly' || g.foot.riding) return null;
       const b = g.sim.body;
       return { x: b.pos.x, y: b.pos.y, z: b.pos.z, heading: b.att.heading, spec: g.aircraft, team: g.team, speed: b.vel.len(), agl: b.tel.radarAlt, onGround: b.tel.onGround, heli: b.kind === 'heli', alive: !b.destroyed, stale: false };
     }
@@ -391,7 +491,7 @@ export class Multiplayer {
     }
     const g = this.game, b = g.sim.body;
     const players: MatchPlayer[] = [];
-    if (g.mode === 'fly') players.push({ id: this.client.id, team: g.team, x: b.pos.x, y: b.pos.y, z: b.pos.z, agl: b.tel.radarAlt, alive: !b.destroyed });
+    if (g.mode === 'fly' && !g.foot.riding) players.push({ id: this.client.id, team: g.team, x: b.pos.x, y: b.pos.y, z: b.pos.z, agl: b.tel.radarAlt, alive: !b.destroyed });
     const now = performance.now() / 1000;
     for (const p of this.peers.values()) {
       // A game that has stopped (a hidden tab) is out of the match for now. One still running
@@ -484,6 +584,10 @@ export class Multiplayer {
     this.clearPeers();
     this.fleet.hide();
     this.game.others = null;
+    const foot = this.game.foot;
+    foot.stay();
+    this.game.playerRopes.length = 0;
+    foot.lift = foot.board = foot.leave = null;
     this.game.env.colliders.clearMoving();
     const c = this.game.combat;
     c.recordShots = false;
@@ -591,11 +695,14 @@ export class Multiplayer {
       }
       case 'flare': g.combat.remoteFlare(from, e.x, e.y, e.z); break;
       case 'hit': if (e.to === this.client.id) this.takeHit(e, from); break;
+      case 'rd':
+        if (e.to === this.client.id) this.onNotice?.(`${this.peers.get(from)?.name ?? 'A team mate'} ${e.on ? 'is riding with you' : 'got out'}`, 'info');
+        break;
       case 'kill': {
-        const victim = this.peers.get(from)?.name ?? 'Pilot';
+        const fallen = this.peers.get(from), victim = fallen?.name ?? 'Pilot';
         const mine = e.by === this.client.id;
         const killer = mine ? 'You' : this.peers.get(e.by)?.name ?? 'Pilot';
-        this.onNotice?.(`${killer} destroyed ${victim}`, mine ? 'ok' : 'info');
+        this.onNotice?.(`${killer} ${fallen?.kind === 'foot' ? 'killed' : 'destroyed'} ${victim}`, mine ? 'ok' : 'info');
         if (this.hosting) this.game.match?.kill(this.teamOf(e.by), this.teamOf(from), killer, victim);
         break;
       }
@@ -639,7 +746,7 @@ export class Multiplayer {
       const code = b[i + 7];
       const kind = code >= BOMB_CODE ? BOMB_KINDS[code - BOMB_CODE] : undefined;
       if (kind) c.addRemoteBomb(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], kind, delay - age, age - delay);
-      else if (code < BOMB_CODE) c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], code > 0, delay - age, age - delay, code === 2);
+      else if (code < BOMB_CODE) c.addRemoteRound(from, b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], code > 0, delay - age, age - delay, code === 2, p.kind === 'foot');
     }
   }
 
@@ -672,7 +779,8 @@ export class Multiplayer {
     const peer = this.peers.get(from);
     // In a match, teammates cannot hurt each other.
     if (g.match && peer && peer.team === g.team) return;
-    let amount = Math.min(PVP.maxHit, e.a) * g.aircraft.damage.fragility;
+    let amount = Math.min(PVP.maxHit, e.a) * (isFoot(g.aircraft) ? ON_FOOT.frail : g.aircraft.damage.fragility);
+    if (g.foot.riding) return; // the vehicle takes it
     const spec = g.aircraft;
     if (isGround(spec)) {
       // Armour: which face the shot met, from where it came. Too little penetration does nothing.
@@ -691,7 +799,7 @@ export class Multiplayer {
     // Perks: a hardened hull takes less from a warhead, redundant systems survive more crits.
     const perk = g.combat.perk;
     if (e.m) amount *= perk.blastTaken;
-    h.takeHit(amount, `${isGround(spec) ? 'Knocked out' : 'Shot down'} by ${peer?.name ?? 'another player'}`, e.c * perk.critTaken);
+    h.takeHit(amount, `${isFoot(spec) ? 'Killed' : isGround(spec) ? 'Knocked out' : 'Shot down'} by ${peer?.name ?? 'another player'}`, e.c * perk.critTaken);
     g.injected.push({ type: 'playerHit', amount, fromX: peer?.x ?? h.pos.x, fromZ: peer?.z ?? h.pos.z, missile: e.m });
     this.lastHit = { id: from, at: performance.now() / 1000 };
     if (e.m) {
@@ -761,12 +869,16 @@ export class Multiplayer {
   private collide(dt: number): void {
     const g = this.game, h = g.sim.body;
     if (h.destroyed || g.mode !== 'fly' || g.paused || !g.ready || g.flightTime < PVP.spawnGrace) return;
+    if (g.foot.body) {
+      this.runOver();
+      return;
+    }
     const myR = sizeOf(g.aircraft) * 0.84;
     const ground = h.tel.onGround;
     for (const p of this.peers.values()) {
       const peerGround = p.kind === 'ground';
       // Ground vehicles meet as hulls (solidPeers): only a rotor or a fast knock wrecks here.
-      if (!p.shown || (ground && p.onGround) || (h.kind === 'ground' && peerGround)) continue;
+      if (!p.shown || p.kind === 'foot' || (ground && p.onGround) || (h.kind === 'ground' && peerGround)) continue;
       const dx = h.pos.x - p.x, dy = h.pos.y - p.y, dz = h.pos.z - p.z;
       const d = Math.hypot(dx, dy, dz), r = myR + p.discR;
       if (d >= r || d < 1e-3) continue;
@@ -786,6 +898,25 @@ export class Multiplayer {
     }
   }
 
+  /** On foot, a hull that comes on fast kills; a slow one only pushes (solidPeers). Rotors turn overhead. */
+  private runOver(): void {
+    const g = this.game, b = g.foot.body!;
+    if (g.foot.riding) return;
+    for (const p of this.peers.values()) {
+      if (!p.shown || p.kind === 'foot') continue;
+      const dx = b.pos.x - p.x, dy = b.pos.y - p.y, dz = b.pos.z - p.z;
+      if (Math.abs(dy) > p.hy + 0.9 || dx * dx + dz * dz > (p.hz + 2) * (p.hz + 2) + p.hx * p.hx) continue;
+      const c = Math.cos(p.heading), s = Math.sin(p.heading), lx = dx * c + dz * s, lz = -dx * s + dz * c;
+      if (Math.abs(lx) > p.hx + 0.4 || Math.abs(lz) > p.hz + 0.4) continue;
+      // How fast the hull comes at them, along the line between.
+      const d = Math.hypot(dx, dz) || 1, closing = ((p.vx - b.vel.x) * dx + (p.vz - b.vel.z) * dz) / d;
+      if (closing < PVP.crashSpeed) continue;
+      this.lastHit = p.team === g.team && g.match ? this.lastHit : { id: p.id, at: performance.now() / 1000 };
+      b.takeHit(2, `Run over by ${p.name}`);
+      return;
+    }
+  }
+
   /**
    * Everyone else's hull, as a box the flight model bumps into (sphere contacts only, so
    * rounds and floors are untouched): tanks and parked aircraft stop against each other
@@ -797,7 +928,8 @@ export class Multiplayer {
     c.clearMoving();
     if (g.mode !== 'fly' || !g.ready) return;
     for (const p of this.peers.values()) {
-      if (!p.shown) continue;
+      // People get out of the way.
+      if (!p.shown || p.kind === 'foot' || p.id === g.foot.riding) continue;
       const dx = h.pos.x - p.x, dy = h.pos.y - p.y, dz = h.pos.z - p.z;
       if (dx * dx + dz * dz > SOLID_RANGE * SOLID_RANGE) continue;
       const cos = Math.cos(p.heading), sin = Math.sin(p.heading);
@@ -820,6 +952,7 @@ export class Multiplayer {
       onGround: false, rotorN: 0, discR: 5, hx: 1, hy: 1, hz: 2, swapTimer: 0, wasDestroyed: null, vx: 0, vy: 0, vz: 0, health: 1, trail: { smoke: 0, fire: 0 },
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
       team: 0, known: false, poseAt: -Infinity, vehicle: 'medium', kind: 'heli',
+      man: { arm: 0, pitch: 0, kneel: 0, roped: false, phase: 0, dead: -1 },
     };
     this.peers.set(p.id, peer);
     // Someone new: the player running the match tells them what has become of the buildings.
@@ -848,7 +981,7 @@ export class Multiplayer {
     for (const e of this.game.combatEvents) {
       let out: GameEvent | null = null;
       switch (e.type) {
-        case 'gunFire': this.gunRecent = 0.15; break;
+        case 'gunFire': case 'handFire': this.gunRecent = 0.15; break;
         case 'partDestroyed': if (!e.remote) out = { k: 'part', id: e.compound.site.id, i: e.part.index }; break;
         case 'compoundDestroyed': if (!e.remote) out = { k: 'cmp', id: e.compound.site.id }; break;
         case 'explosion': if (!e.remote) out = { k: 'boom', x: r1(e.x), y: r1(e.y), z: r1(e.z), s: e.size }; break;
@@ -943,7 +1076,8 @@ export class Multiplayer {
     if (h.health < 0.6) f |= Flag.Smoking;
     if (h.health < 0.3) f |= Flag.Burning;
     // In the menu the aircraft sits on a spawn pad: others leave it out, so no one spawning there flies into it.
-    if (g.mode !== 'fly') f |= Flag.InMenu;
+    // Riding with someone, there is only their vehicle to see.
+    if (g.mode !== 'fly' || g.foot.riding) f |= Flag.InMenu;
     if (g.team === 1) f |= Flag.TeamEast;
     // Rotor speed for helicopters; for jets the spool; for ground vehicles the turret and gun, packed.
     let r = h.rotorN;
@@ -951,6 +1085,7 @@ export class Multiplayer {
       if (h.gearPos > 0.5) f |= Flag.GearDown;
       if (h.afterburner) f |= Flag.Afterburner;
     } else if (h instanceof GroundVehicle) r = packTurret(h.turretYaw, h.gunPitch);
+    else if (h instanceof Soldier) r = packMan(g.combat.hands?.i ?? 0, h.lookPitch, h.kneeling, h.roped);
     const shape = g.sim.shape;
     if (shape) {
       if (shape.form === 'jet') f |= Flag.ToJet;
@@ -967,6 +1102,27 @@ export class Multiplayer {
   private drawPeers(dt: number, t: number): void {
     this.drawPeersInner(dt, t);
     this.refreshTargets();
+  }
+
+  /** Another player on foot: a soldier like any other, drawn with the squads. */
+  private person(p: Peer, r: number, dt: number, dist: number, spec: VehicleSpec): void {
+    const m = p.man, now = unpackMan(r), tg = p.target;
+    if (p.view) p.view.visible = false;
+    p.wasDestroyed = p.destroyed;
+    m.arm = now.arm;
+    m.pitch = now.pitch;
+    m.roped = now.roped;
+    m.kneel += Math.max(-dt / 0.3, Math.min(dt / 0.3, (now.kneel ? 1 : 0) - m.kneel));
+    m.dead = p.destroyed ? (m.dead < 0 ? 0 : m.dead + dt) : -1;
+    tg.tall = isFoot(spec) ? spec.move.height + (spec.move.kneelHeight - spec.move.height) * m.kneel : 1.8;
+    const speed = p.onGround ? Math.hypot(p.vx, p.vz) : 0;
+    m.phase += (speed * dt * Math.PI) / (speed > 5 ? FOOT.sprintStride : FOOT.stride);
+    if (dist > MAN_RANGE) return;
+    const arms = LOADOUTS[p.vehicle]?.arms;
+    this.game.squadView.people.push({
+      x: p.x, y: p.y - 0.9, z: p.z, heading: p.heading, pitch: m.pitch, phase: m.phase, speed, kneel: m.kneel, aim: speed > 5 ? 0 : 1, roped: m.roped, dead: m.dead,
+      team: p.team, look: (p.id * 0.37) % 1, arm: arms?.[m.arm]?.look ?? 'rifle',
+    });
   }
 
   private drawPeersInner(dt: number, t: number): void {
@@ -1007,12 +1163,17 @@ export class Multiplayer {
       peer.kind = kind;
       const tg = peer.target;
       tg.x = s[0]; tg.y = s[1]; tg.z = s[2]; tg.vx = s[7]; tg.vy = s[8]; tg.vz = s[9];
-      tg.radius = kind === 'ground' ? Math.max(2, spec.body.length * 0.42) : Math.max(2.4, spec.body.length * 0.28);
+      tg.tall = 0;
+      tg.radius = kind === 'foot' ? 0.6 : kind === 'ground' ? Math.max(2, spec.body.length * 0.42) : Math.max(2.4, spec.body.length * 0.28);
       tg.alive = !peer.destroyed;
-      tg.air = kind !== 'ground' && !peer.onGround;
+      tg.air = kind !== 'ground' && kind !== 'foot' && !peer.onGround;
       tg.vehicle = spec.id;
       const dist = Math.hypot(s[0] - me.x, s[1] - me.y, s[2] - me.z);
       // Going down: the same fireball and blast everyone sees for their own aircraft.
+      if (kind === 'foot') {
+        this.person(peer, sample.r, dt, dist, spec);
+        continue;
+      }
       const blewUp = peer.wasDestroyed === false && peer.destroyed;
       peer.wasDestroyed = peer.destroyed;
       if (dist > DRAW_RANGE) {
@@ -1051,6 +1212,17 @@ export class Multiplayer {
     }
     this.fleet.update(dt, g.sky.daylight, g.engine.timeUniform.value, g.mode !== 'fly' || !g.ready);
   }
+}
+
+/** Someone on foot, in the pose's one spare number: the weapon in hand, where they look up or down, kneeling, on a rope. */
+export function packMan(arm: number, pitch: number, kneel: boolean, roped: boolean): number {
+  const p = Math.round(Math.max(0, Math.min(255, ((pitch + 1.5) / 3) * 255)));
+  return p + 256 * (arm & 7) + (kneel ? 2048 : 0) + (roped ? 4096 : 0);
+}
+
+export function unpackMan(r: number): { arm: number; pitch: number; kneel: boolean; roped: boolean } {
+  const n = Math.max(0, Math.round(r)) & 8191;
+  return { arm: (n >> 8) & 7, pitch: ((n & 255) / 255) * 3 - 1.5, kneel: (n & 2048) !== 0, roped: (n & 4096) !== 0 };
 }
 
 /** A turret angle and gun elevation in the pose's one spare number: yaw to 0.36°, pitch to 1°. */

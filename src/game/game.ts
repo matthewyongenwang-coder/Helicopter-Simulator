@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
-import { canTransform, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { canTransform, isFoot, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { ON_FOOT } from '../data/arms';
 import { NAV, TRANSPORT } from '../data/squads';
 import { bombCount, MATCH_RULES } from '../data/weapons';
 import { packIds, Trees } from './trees';
@@ -49,11 +50,12 @@ import { BuildingDamage, type BuildingEvent } from './buildings';
 import { BuildingView } from '../render/buildingView';
 import { armourFace } from './armour';
 import { SquadNav } from './squadNav';
-import { SquadSim } from './squads';
+import { SquadSim, type Rope } from './squads';
 import { SquadFight } from './squadFight';
 import { Garrisons } from './garrisons';
 import { Assault } from './assault';
 import { Holds } from './holds';
+import { OnFoot, type Parked } from './onFoot';
 import { Rescues } from './rescue';
 import { RopeView } from '../render/ropeView';
 import { SquadView } from '../render/squadView';
@@ -73,12 +75,14 @@ export interface GameOptions {
 }
 
 /** What sort of place a start is: it decides how each kind of vehicle starts there. */
-export type StartKind = 'pad' | 'roof' | 'runway' | 'garage' | 'road' | 'air';
+export type StartKind = 'pad' | 'roof' | 'runway' | 'garage' | 'road' | 'air' | 'post';
 
 export interface SpawnPoint {
   x: number;
   z: number;
   heading: number;
+  /** On foot in a match: this zone of the team's (see Match.zoneList), as long as it is held. */
+  zone?: number;
   /** Surface height to stand on (a helipad or roof). Defaults to the ground. */
   y?: number;
   name?: string;
@@ -174,6 +178,8 @@ export class Game {
   readonly supplyView: SupplyView;
   readonly airfieldView: AirfieldView;
   supplyEvents: SupplyEvent[] = [];
+  /** Ropes with players on them, in a match (set by Multiplayer). */
+  readonly playerRopes: Rope[] = [];
   /** Squads riding along, and what happened to them this frame. */
   readonly transport: Transport;
   transportEvents: TransportEvent[] = [];
@@ -250,6 +256,11 @@ export class Game {
   /** Body changes of the Osprey already followed. */
   private swaps = 0;
   private readonly stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  get reducedMotion(): boolean {
+    return this.stillMotion.matches;
+  }
+  /** The player as a soldier, and vehicles left standing. */
+  readonly foot: OnFoot;
   private last = 0;
   private raf = 0;
   private hud: HTMLElement;
@@ -342,7 +353,8 @@ export class Game {
     this.holds = new Holds(this.squads, this.combat);
     this.rescues = new Rescues(this.squads, this.world, (x, z, range) => this.supply.near(x, z, range));
     this.spotting = new Spotting(this.squads, this.combat);
-    this.ropeView = new RopeView(this.engine, () => (this.squadMatch ? [this.transport.ropes, ...this.squadMatch.ropes()] : [this.transport.ropes]));
+    this.foot = new OnFoot(this);
+    this.ropeView = new RopeView(this.engine, () => (this.squadMatch ? [this.transport.ropes, this.playerRopes, ...this.squadMatch.ropes()] : [this.transport.ropes, this.playerRopes]));
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.airfieldView = new AirfieldView(this.engine, this.world);
     this.weather = new WeatherSystem(opts.seed, opts.weather ?? 'auto', opts.hour ?? -1);
@@ -383,6 +395,7 @@ export class Game {
       return { x: p[0], z: p[1], heading: p[2], name: `${b.name} pad 2`, kind: 'pad' };
     }
     if (kind === 'heli') return this.anchor;
+    if (kind === 'foot') return this.footSpot(this.anchor);
     const list = this.starts(kind);
     return list.find((s) => s.preferred) ?? list[0];
   }
@@ -421,6 +434,7 @@ export class Game {
     if (A) {
       const b = A.bases[this.team];
       if (kind === 'heli') return b.pads.map(([x, z, heading], k) => ({ x, z, heading, name: `${b.name} pad ${k + 1}`, kind: 'pad', meta: 'Team base', preferred: k === 1 }));
+      if (kind === 'foot') return this.footStarts();
       const spot = this.match?.spawnForKind(this.team, kind, 0);
       const name = kind === 'jet' ? `${b.name} runway` : `${b.name} motor pool`;
       return spot ? [{ ...spot, name, kind: kind === 'jet' ? 'runway' : 'garage', meta: 'Team base', preferred: true }] : [];
@@ -439,6 +453,7 @@ export class Game {
       pads.forEach((p, i) => (p.preferred = i === (best >= 0 ? best : 0)));
       return [...pads, { x: o.x, z: o.z, heading: o.heading, name: 'Free flight', kind: 'air', air: 300, meta: 'Airborne, 300 m' }];
     }
+    if (kind === 'foot') return this.footStarts();
     const sites = suppliesNear(this.world, o.x, o.z, START_RANGE[kind]).filter((s) => s.serves === kind && s.spawn);
     sites.sort((a, b) => dist(a) - dist(b));
     const list: StartPoint[] = sites.slice(0, 12).map((s) => ({
@@ -450,6 +465,51 @@ export class Game {
     else list.push({ x: o.x, z: o.z, heading: o.heading, name: `Road near ${o.name ?? 'the start'}`, kind: 'road', meta: 'Nearest clear road' });
     if (!list.some((s) => s.preferred)) list[0].preferred = true;
     return list;
+  }
+
+  /** Where a soldier can start: what their side holds first, then its bases. */
+  private footStarts(): StartPoint[] {
+    const A = this.world.arena, m = this.match, km = (d: number) => `${(d / 1000).toFixed(1)} km`;
+    if (A) {
+      const b = A.bases[this.team], g = b.garage, list: StartPoint[] = [];
+      m?.zoneList().forEach((z, i) => {
+        if (m.state.owners[i] === this.team) list.push({ ...this.zoneSpot(i), name: z.name, kind: 'post', meta: 'Held by your team', zone: i });
+      });
+      list.push({ x: g.x + Math.sin(g.heading) * 24, z: g.z - Math.cos(g.heading) * 24, heading: g.heading, name: b.name, kind: 'garage', meta: 'Team base' });
+      list[0].preferred = true;
+      return list;
+    }
+    const o = this.anchor, dist = (p: { x: number; z: number }) => Math.hypot(p.x - o.x, p.z - o.z);
+    const held: StartPoint[] = [...this.combat.compounds.values()].filter((c) => c.held).map((c) => ({ ...this.footSpot({ x: c.site.x, z: c.site.z, heading: 0 }), name: c.site.name, kind: 'post', meta: `Held · ${km(dist(c.site))}` }));
+    const pads: StartPoint[] = this.helipads(o.x, o.z, START_RANGE.heli).filter((p) => p.kind === 'ground').slice(0, 6).map((p) => ({ ...this.footSpot({ x: p.x, z: p.z, heading: p.heading }), name: p.name, kind: 'pad', meta: `Helipad · ${km(dist(p))}`, preferred: p.rank === 3 }));
+    const depots: StartPoint[] = suppliesNear(this.world, o.x, o.z, START_RANGE.ground).filter((s) => s.serves === 'ground' && s.spawn).slice(0, 4).map((s) => ({ x: s.x, z: s.z, y: s.y, heading: s.heading, name: s.name, kind: 'garage', meta: `Motor pool · ${km(dist(s))}` }));
+    const list = [...held, ...pads, ...depots];
+    if (!list.length) list.push({ ...this.footSpot(o), name: o.name ?? 'Open ground', kind: 'road', meta: 'Open ground' });
+    const best = Math.max(0, held.length ? 0 : list.findIndex((p) => p.preferred));
+    list.forEach((p, i) => (p.preferred = i === best));
+    return list;
+  }
+
+  /** Beside a pad rather than in the middle of it, where the next helicopter will want to land. */
+  private footSpot(at: SpawnPoint): SpawnPoint {
+    const a = at.heading + 0.9, r = 11;
+    for (let k = 0; k < 10; k++) {
+      const x = at.x + Math.sin(a + k * 0.63) * r, z = at.z - Math.cos(a + k * 0.63) * r, y = this.env.ground(x, z);
+      if (y > 0.4 && this.env.colliders.topAt(x, z, y + 40) < y + 0.5) return { ...at, x, z, y: undefined, heading: at.heading };
+    }
+    return at;
+  }
+
+  /** On open ground inside a zone, on the side the team came from, facing its middle. */
+  private zoneSpot(i: number): SpawnPoint {
+    const z = this.match!.zoneList()[i], home = this.world.arena!.bases[this.team].garage;
+    const a0 = Math.atan2(home.x - z.x, -(home.z - z.z)), c = { depth: 0, nx: 0, ny: 1, nz: 0 };
+    for (let k = 0; k < 40; k++) {
+      const a = a0 + (Math.random() - 0.5) * (1 + k * 0.15), r = z.r * (0.45 + 0.45 * Math.random());
+      const x = z.x + Math.sin(a) * r, q = z.z - Math.cos(a) * r, y = this.env.ground(x, q);
+      if (y > 0.5 && !this.env.colliders.sphere(x, y + 1.2, q, 0.8, c) && this.env.colliders.topAt(x, q, y + 60) < y + 0.3) return { x, z: q, heading: Math.atan2(z.x - x, -(z.z - q)), name: z.name, zone: i };
+    }
+    return { x: z.x, z: z.z, heading: a0 + Math.PI, name: z.name, zone: i };
   }
 
   /**
@@ -510,13 +570,56 @@ export class Game {
     this.model = buildVehicleModel(data);
     this.hangar.show(data);
     this.engine.scene.add(this.model.root);
+    this.fit(data, at.heading);
+    if (altitude === 0) this.lastPad = at;
+    this.onSpawn?.();
+  }
+
+  /** Step out of the vehicle in use at a point beside it; `keep`: it stays there, else it leaves. */
+  stepOut(at: SpawnPoint, keep: boolean): void {
+    if (keep) {
+      this.foot.park();
+      (this.model as VehicleModel | undefined) = undefined;
+    }
+    this.spawn(VEHICLES.rifleman!, at, 0, 0, {});
+    // The world round here is already loaded.
+    this.ready = true;
+  }
+
+  /** Back into a vehicle that was left standing. */
+  takeSeat(data: VehicleSpec, sim: Simulation, model: VehicleModel): void {
+    this.engine.scene.remove(this.model.root);
+    this.model.dispose();
+    this.aircraft = data;
+    this.sim = sim;
+    this.model = model;
+    this.swaps = sim.shape?.swaps ?? 0;
+    this.input.attach(sim, () => this.sim.actions.releaseAll());
+    this.fit(data, sim.body.att.heading);
+    this.onSpawn?.();
+  }
+
+  /** Rotors, wheels and lights of an empty vehicle. */
+  animateParked(p: Parked, dt: number): void {
+    const { sim, model, aircraft } = this;
+    this.sim = p.sim;
+    this.model = p.model;
+    this.aircraft = p.data;
+    this.animateModel(dt);
+    this.sim = sim;
+    this.model = model;
+    this.aircraft = aircraft;
+  }
+
+  /** Everything that goes by which vehicle is in use follows a change of it. */
+  private fit(data: VehicleSpec, heading: number): void {
     this.wreck?.dispose();
     this.wreck = null;
     this.wreckBlast = false;
     this.castsShadow = true;
     this.effects.reset();
     this.combat.matchRules = !!this.match;
-    this.env.groundVehicle = isGround(data);
+    this.env.groundVehicle = isGround(data) || isFoot(data);
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
@@ -526,9 +629,9 @@ export class Game {
     this.supply.serve(kindOf(data), this.match ? this.team : null);
     this.gunHeld = this.missileHeld = this.missileQueued = this.flaresQueued = this.bombQueued = this.switchQueued = false;
     this.rig.reset();
-    this.rig.freeAim = isGround(data);
+    this.rig.freeAim = isGround(data) || isFoot(data);
     this.rig.bodyChase = isJet(data);
-    this.rig.aimYaw = at.heading;
+    this.rig.aimYaw = heading;
     this.rig.aimPitch = 0.02;
     this.rig.sight = false;
     // Gunships: the sensor under the nose, slaved to the guns out of the left side until it is used.
@@ -536,14 +639,14 @@ export class Game {
     this.rig.stare = null;
     if (isJet(data) && data.gunship) {
       this.rig.sensorAt.set(...data.gunship.sensor);
-      this.rig.aimYaw = at.heading - Math.PI / 2;
+      this.rig.aimYaw = heading - Math.PI / 2;
       this.rig.aimPitch = -0.5;
     }
     if (isGround(data) && this.rig.mode === 'cockpit') this.rig.mode = 'chase';
+    if (isFoot(data) && this.rig.mode === 'chase') this.rig.mode = 'cockpit';
     this.flightTime = 0;
     this.padTimer = 0;
-    if (altitude === 0) this.lastPad = at;
-    this.onSpawn?.();
+    this.foot.changed();
   }
 
   /** The helipad a helicopter flight starts from doubles as a supply point. */
@@ -633,6 +736,11 @@ export class Game {
 
   /** Back to where the vehicle last started (or, for a helicopter, the last helipad it stood on). */
   respawn(): void {
+    // On foot after getting out of something: that, where it started.
+    if (this.foot.from) {
+      this.aircraft = this.foot.from.data;
+      this.lastPad = this.foot.from.pad;
+    }
     // The last pad was on a roof that has since come down: the nearest pad still there.
     const p = this.lastPad;
     if (this.kind === 'heli' && !p.air && this.fallenUnder(p.x, p.z, p.y)) {
@@ -649,6 +757,18 @@ export class Game {
    */
   deploy(data: VehicleSpec, at: SpawnPoint): void {
     if (canTransform(data.id)) data = VEHICLES[data.id]!;
+    this.foot.forget();
+    this.foot.clearParked(this.match ? null : at);
+    if (isFoot(data)) {
+      const m = this.match, held = m && at.zone !== undefined && m.state.owners[at.zone] === this.team;
+      // A match: a zone the team still holds, or its base. Never anywhere else.
+      const from = !m ? at : held ? this.zoneSpot(at.zone!) : this.footStarts().find((s) => s.zone === undefined)!;
+      if (m) this.supply.home = null;
+      this.spawn(data, from);
+      if (!m && at.kind === 'pad') this.setSquadHome(at);
+      this.lastPad = held || !m ? at : from;
+      return;
+    }
     if (this.match) {
       // A match: always from this team's base (never the other team's).
       const m = this.match, others = this.others?.() ?? [], ground = (p: SpawnPoint) => Math.max(0, this.env.ground(p.x, p.z));
@@ -701,7 +821,7 @@ export class Game {
     const S = this.sim.shape!, h = this.sim.body, rig = this.rig, was = rig.freeAim;
     this.swaps = S.swaps;
     this.aircraft = specFor(this.aircraft.id, S.bodyForm)!;
-    this.env.groundVehicle = isGround(this.aircraft);
+    this.env.groundVehicle = isGround(this.aircraft) || isFoot(this.aircraft);
     this.combat.remount(S.bodyForm);
     this.supply.serve(S.bodyForm, this.match ? this.team : null);
     rig.freeAim = isGround(this.aircraft);
@@ -743,7 +863,7 @@ export class Game {
   setMode(mode: GameMode): void {
     this.mode = mode;
     if (mode === 'fly' && this.match) this.flownInMatch = true;
-    this.rig.mode = mode === 'menu' ? 'orbit' : 'chase';
+    this.rig.mode = mode === 'menu' ? 'orbit' : isFoot(this.aircraft) ? 'cockpit' : 'chase';
     this.rig.sight = false;
     this.rig.reset();
     if (mode === 'menu') this.sim.actions.releaseAll();
@@ -785,6 +905,7 @@ export class Game {
     if (live) {
       this.env.setAgl(h.tel.radarAlt);
       if (h instanceof Jet && h.autoland.engaged && !h.autoland.runway) this.findRunway(h);
+      this.foot.before(dt);
       this.sim.advance(dt);
       h = this.sim.body;
       const ask = this.sim.shapeAsk;
@@ -813,6 +934,7 @@ export class Game {
     this.renderPos.copy(h.pos).addScaled(h.vel, -back);
     this.renderQ.copy(h.q).integrateBody(-h.omega.x, -h.omega.y, -h.omega.z, back);
 
+    this.foot.camera(live ? dt : 0, this.renderPos.y);
     const e = this.engine, m = this.model;
     e.updateOrigin(this.renderPos.x, this.renderPos.z);
     e.toScene(this.renderPos.x, this.renderPos.y, this.renderPos.z, m.root.position);
@@ -841,7 +963,7 @@ export class Game {
     for (const o of m.hideInside ?? []) o.visible = true;
     m.shell.visible = true;
     // (The landing light hangs on the root, not in here: a light that comes or goes makes every shader rebuild.)
-    m.exterior.visible = !this.wreck;
+    m.exterior.visible = !this.wreck && m.kind !== 'foot';
     if (inside) for (const o of m.hideInside ?? [m.shell]) o.visible = false;
     if (sight) for (const o of m.osprey ? m.hideInside! : [m.shell]) o.visible = false;
     // The gunship's sensor looks out from under the nose: none of the airframe is in its picture.
@@ -864,6 +986,7 @@ export class Game {
     if (live) this.transport.update(dt, h, this.sim.actions.isHeld('troops'), this.combat.perk, this.supply.status.serving);
     if (live && this.ready && !this.match && !this.online) {
       this.assault.update(dt);
+      this.holds.man = this.foot.body && !this.foot.riding && !h.destroyed ? h.pos : null;
       this.holds.update(dt);
       this.rescues.update(dt, { x: h.pos.x, z: h.pos.z, can: this.kind === 'heli' && !!this.aircraft.squads, aboard: this.transport.aboard, served: this.supply.status.serving }, this.supply.all);
       this.markRescue(dt);
@@ -872,7 +995,9 @@ export class Game {
     // A match's squads carry on whatever this player is doing.
     this.squads.update(live || this.squadMatch ? dt : 0);
     if (this.mode === 'fly') this.spotting.update(dt, this.player.x, this.player.y, this.player.z, this.player.alive);
+    this.foot.after(dt, live);
     this.squadView.update(live || this.squadMatch ? dt : 0, w);
+    this.squadView.people.length = 0;
     this.ropeView.update();
     this.terrain.update(w.x, w.y, w.z);
     const night = 1 - THREE.MathUtils.smoothstep(this.sky.daylight, 0.12, 0.5);
@@ -897,6 +1022,7 @@ export class Game {
       this.animateOsprey(this.paused ? 0 : dt);
       return;
     }
+    if (m.kind === 'foot') return;
     if (m.kind !== 'heli') {
       this.animateVehicle(dt);
       return;
@@ -997,7 +1123,7 @@ export class Game {
     // How much speed the last frame took off: by the time a crash is seen here, the body has already stopped.
     const lost = Math.max(0, this.pace - speed);
     this.pace = speed;
-    if (!h.destroyed) return;
+    if (!h.destroyed || h.kind === 'foot') return;
     const W = this.wreckSpin.set(h.omega.x, h.omega.y, h.omega.z).applyQuaternion(this.model.root.quaternion);
     let blow = 0;
     if (!this.wreck) {
@@ -1160,10 +1286,15 @@ export class Game {
     p.vx = h.vel.x; p.vy = h.vel.y; p.vz = h.vel.z;
     p.qx = this.renderQ.x; p.qy = this.renderQ.y; p.qz = this.renderQ.z; p.qw = this.renderQ.w;
     const spec = this.aircraft;
-    p.radius = isGround(spec) ? Math.max(2, spec.body.length * 0.42) : Math.max(2.4, spec.body.length * 0.28);
+    const man = this.foot.body;
+    p.foot = !!man;
+    p.eyeY = man ? man.eye : undefined;
+    p.kneel = man?.kneel ?? 0;
+    p.radius = man ? 0.6 : isGround(spec) ? Math.max(2, spec.body.length * 0.42) : Math.max(2.4, spec.body.length * 0.28);
     p.agl = h.tel.radarAlt;
-    p.alive = !h.destroyed;
-    p.fragility = spec.damage.fragility;
+    // In someone else's vehicle there is only the vehicle to shoot at.
+    p.alive = !h.destroyed && !this.foot.riding;
+    p.fragility = man ? ON_FOOT.frail : spec.damage.fragility;
     p.armor = isGround(spec) ? spec.armor.side : 0;
     p.ground = isGround(spec);
     // From the camera through the reticle.
@@ -1187,12 +1318,23 @@ export class Game {
       this.aimV.set(this.aimNdcX, this.aimNdcY, 0.5).unproject(cam).sub(cam.position).normalize();
       ray.ox = w.x; ray.oy = w.y; ray.oz = w.z;
       ray.dx = this.aimV.x; ray.dy = this.aimV.y; ray.dz = this.aimV.z;
+      if (man) {
+        // Over the shoulder, nothing between the camera and the soldier is a target.
+        const s = Math.max(0, (p.x - w.x) * ray.dx + (p.eyeY! - w.y) * ray.dy + (p.z - w.z) * ray.dz);
+        ray.ox += ray.dx * s; ray.oy += ray.dy * s; ray.oz += ray.dz * s;
+      }
     }
     const inp = this.combatInput;
     const primary = live && (this.gunHeld || this.sim.actions.isHeld('fireGun'));
     const secondary = live && (this.missileHeld || this.sim.actions.isHeld('fireMissile'));
     const L = c.loadout;
-    if (L.artillery) {
+    inp.arm = undefined;
+    inp.reload = false;
+    if (man) {
+      inp.cannon = inp.missile = inp.missileHeld = false;
+      inp.gun = primary;
+      this.foot.input(inp, live);
+    } else if (L.artillery) {
       // Rocket artillery: either button opens the fire map (targets are picked there).
       inp.cannon = inp.gun = inp.missile = false;
       inp.missileHeld = false;
@@ -1318,6 +1460,7 @@ export class Game {
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
     this.airfieldView.update(dt, w.x, w.z);
+    this.combatView.firstPerson = !!this.foot.body && this.rig.shoulder < 0.1;
     this.combatView.update(this.paused ? 0 : dt, this.combatEvents, w.x, w.y, w.z);
     if (this.combatView.kick > 0) {
       this.rig.kick(this.combatView.kick);
@@ -1578,8 +1721,9 @@ export class Game {
       dust: this.dust,
       exX, exY, exZ,
       velX: h.vel.x, velY: h.vel.y, velZ: h.vel.z,
-      health: h.health,
-      destroyed: h.destroyed,
+      // A person leaves no smoke and does not blow up.
+      health: this.foot.body ? 1 : h.health,
+      destroyed: h.destroyed && !this.foot.body,
       windX: W.windX, windZ: W.windZ,
       precip: W.cur.precip,
       snow: W.snowing,
@@ -1598,6 +1742,7 @@ export class Game {
   /** Where the reticle sits on screen (normalised device y) for this vehicle and camera. */
   get aimNdcY(): number {
     if (this.rig.gunship) return this.rig.sensor ? 0 : this.sensorNdc.y;
+    if (this.rig.foot) return 0;
     if (this.rig.freeAim) return this.rig.mode === 'cockpit' ? 0 : AIM_NDC_GROUND;
     // Jets: the guns are fixed, so the reticle sits where the nose points (from the cockpit too).
     if (this.rig.bodyChase && this.rig.mode !== 'orbit') return this.boresightY;
@@ -1738,11 +1883,11 @@ export class Game {
   /** The battlefield has an edge: ten seconds outside it and the vehicle is lost. */
   private checkBounds(dt: number): void {
     const A = this.world.arena, h = this.sim.body;
-    if (!A || h.destroyed) {
+    if (!A || h.destroyed || this.foot.riding) {
       this.outside = 0;
       return;
     }
-    const lim = isGround(this.aircraft) ? A.half + 300 : isHeavyAircraft(this.aircraft) ? A.heavyAirHalf : A.airHalf;
+    const lim = isGround(this.aircraft) || isFoot(this.aircraft) ? A.half + 300 : isHeavyAircraft(this.aircraft) ? A.heavyAirHalf : A.airHalf;
     const out = Math.max(Math.abs(h.pos.x), Math.abs(h.pos.z)) > lim;
     this.outside = out ? this.outside + dt : 0;
     if (this.outside > OUT_OF_BOUNDS) h.takeHit(10, 'Left the battlefield');
@@ -1762,9 +1907,11 @@ export class Game {
   }
 
   private handleAction(a: Action): void {
+    if (this.mode === 'fly' && !this.paused && this.foot.key(a)) return;
     if (a === 'cameraNext' && this.mode === 'fly') {
+      if (this.sim.body.destroyed && this.rig.foot) return;
       this.rig.next();
-      if (this.rig.freeAim) this.rig.reset();
+      if (this.rig.freeAim && !this.rig.foot) this.rig.reset();
     }
     else if (a === 'landingLight') this.landingLightOn = !this.landingLightOn;
     else if (a === 'nightVision' && this.rig.sensor) this.engine.sensor.cycle();
@@ -1839,5 +1986,5 @@ export class Game {
 
 /** A length scale for camera distances: rotor radius for helicopters, half the length otherwise. */
 export function sizeOf(spec: VehicleSpec): number {
-  return isHeli(spec) ? spec.rotor.diameter / 2 : isJet(spec) ? spec.body.length * 0.55 : spec.body.length * 0.6;
+  return isFoot(spec) ? 0.6 : isHeli(spec) ? spec.rotor.diameter / 2 : isJet(spec) ? spec.body.length * 0.55 : spec.body.length * 0.6;
 }
