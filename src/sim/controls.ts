@@ -49,6 +49,11 @@ export class ActionState {
     return true;
   }
 
+  /** A press that no key made. */
+  tap(a: Action): void {
+    this.pressed.push(a);
+  }
+
   keyUp(code: string): boolean {
     const actions = this.codeToActions.get(code);
     if (!actions) return false;

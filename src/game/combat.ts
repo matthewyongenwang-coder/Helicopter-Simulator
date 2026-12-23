@@ -5,7 +5,10 @@ import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
 import type { CraterField } from '../world/craters';
 import { newSolidHit, type SolidHit } from './colliders';
+import { ON_FOOT, type HandArm } from '../data/arms';
 import { FIRE, GUNS } from '../data/squads';
+import type { FormKind } from '../data/vehicles';
+import { Hands } from './hands';
 import { NO_PERKS, perkEffects, perkLoadout, type PerkEffects } from '../data/perks';
 
 /**
@@ -54,6 +57,10 @@ export interface PlayerState {
   armorFrom?: (x: number, z: number) => number;
   /** A ground vehicle. */
   ground?: boolean;
+  /** Someone on foot: the height of their eyes (world), and how far down on one knee they are (0 to 1). */
+  foot?: boolean;
+  eyeY?: number;
+  kneel?: number;
 }
 
 /** A soldier a round has met: how far along its step, whose squad, and which of them. */
@@ -98,6 +105,11 @@ export interface CombatInput {
   barrel?: { x: number; y: number; z: number; dx: number; dy: number; dz: number } | null;
   /** Artillery: the launcher is laid on the target's bearing and raised, so a round may leave. */
   artyLaid?: boolean;
+  /** On foot: sights up, a fresh pull of the trigger, reload, and a weapon picked by number (−1: the next one). */
+  aimed?: boolean;
+  pull?: boolean;
+  reload?: boolean;
+  arm?: number;
   /** A radar-laid gun's computed lead on a tracked aircraft (unit direction, raised for drop), or null. */
   lead?: { dx: number; dy: number; dz: number } | null;
 }
@@ -119,6 +131,8 @@ export interface PilotTarget {
   alive: boolean;
   /** Flying (air-to-air missiles and radar only lock aircraft). */
   air?: boolean;
+  /** On foot: how tall they stand now (0 or absent: a vehicle). */
+  tall?: number;
   /** The vehicle they are in, for the perks this game's seekers must respect. */
   vehicle?: string;
 }
@@ -247,6 +261,10 @@ export interface Bullet {
   shell?: boolean;
   /** A gunship's explosive round: the size of its burst (overrides the size from its splash). */
   blast?: number;
+  /** Fired by a soldier: share of another soldier's health it takes. */
+  flesh?: number;
+  /** From a soldier's launcher: drawn as a rocket. */
+  rocket?: boolean;
   /** From an automatic gun with explosive rounds: its bursts are shown a few at a time (see `flash`). */
   rapid?: boolean;
   bomb?: boolean;
@@ -360,6 +378,8 @@ export function chasesPlayer(m: Missile): boolean {
 
 /** A round another pilot fired, waiting to appear when their aircraft is drawn firing it. */
 interface QueuedRound {
+  /** From someone on foot. */
+  foot?: boolean;
   at: number;
   b: Bullet;
   advance: number;
@@ -421,6 +441,12 @@ export type CombatEvent =
   | { type: 'nearMiss' }
   | { type: 'hitConfirm'; kill: boolean }
   | { type: 'locked' }
+  /** On foot: a shot from the weapon in hand, a reload begun, a weapon brought up. */
+  | { type: 'handFire'; arm: HandArm; x: number; y: number; z: number; dx: number; dy: number; dz: number }
+  | { type: 'reload'; arm: HandArm }
+  | { type: 'draw'; arm: HandArm }
+  /** The missile in hand has nothing locked. */
+  | { type: 'noLock' }
   | { type: 'empty'; weapon: 'gun' | 'missile' | 'flares' | 'bombs' };
 
 interface PendingBlast {
@@ -441,6 +467,8 @@ export interface AimState {
   dist: number;
   part: PartState | null;
   compound: CompoundState | null;
+  /** On foot: an enemy, a machine or a target is squarely under the sights. */
+  enemy: boolean;
 }
 
 export interface LockState {
@@ -459,6 +487,9 @@ export function compoundHealth(c: CompoundState): number {
   return Math.max(0, Math.min(1, (f - COMPOUNDS.breakAt) / (1 - COMPOUNDS.breakAt)));
 }
 
+/** What a vehicle's weapons have left (see `stow`). */
+const STOWED = ['gunAmmo', 'shellsLeft', 'shell', 'bombStock', 'bombType', 'missilesLeft', 'rocketsLeft', 'heavyLeft', 'flaresLeft', 'chaffLeft', 'batteryAmmo', 'gunSel'] as const;
+
 export class Combat {
   /** Every compound the aircraft has come near this session, live or wrecked. */
   readonly compounds = new Map<string, CompoundState>();
@@ -470,7 +501,7 @@ export class Combat {
   /** Chaff clouds in the air (radar decoys; they drift and fall slowly). */
   readonly chaff: Flare[] = [];
   events: CombatEvent[] = [];
-  readonly aim: AimState = { x: 0, y: 0, z: 0, dist: 0, part: null, compound: null };
+  readonly aim: AimState = { x: 0, y: 0, z: 0, dist: 0, part: null, compound: null, enemy: false };
   readonly lock: LockState = { pilot: null, part: null, compound: null, progress: 0, locked: false };
 
   loadout: Loadout = LOADOUTS.medium;
@@ -598,6 +629,8 @@ export class Combat {
     this.perk = perkEffects(aircraftId);
     this.loadout = perkLoadout(aircraftId, this.matchRules ? matchLoadout(aircraftId, base) : base);
     this.mountBase = null;
+    this.hands = this.loadout.arms ? new Hands(this.loadout.arms) : null;
+    this.takeUp();
     this.flashes.length = 0;
     this.gunAmmo = this.loadout.gun?.ammo ?? 0;
     this.shellsLeft = this.loadout.cannon?.shells.map((q) => q.ammo) ?? [];
@@ -650,18 +683,54 @@ export class Combat {
   }
 
   /** A vehicle that changes shape: its guns and launchers are where this shape puts them. Ammunition and locks carry on. */
-  remount(kind: 'heli' | 'jet' | 'ground'): void {
+  remount(kind: FormKind): void {
     const L = this.loadout, m = L.mounts?.[kind];
     if (!m) return;
     this.mountBase ??= { gun: L.gun, missile: L.missile };
     if (this.mountBase.gun) L.gun = { ...this.mountBase.gun, ...m.gun };
     if (this.mountBase.missile) L.missile = { ...this.mountBase.missile, ...m.missile };
   }
+  /** On foot: what is carried and how much is left of it. */
+  hands: Hands | null = null;
+
+  /** The weapon in the hands, or null in a vehicle. */
+  get inHand(): HandArm | null {
+    return this.hands ? this.hands.arms[this.hands.i] : null;
+  }
+
   private mountBase: Pick<Loadout, 'gun' | 'missile'> | null = null;
+
+  /** Everything left in the racks, to put a vehicle's weapons back as they were with `unstow`. */
+  stow(): unknown {
+    const k = this as unknown as Record<string, unknown>;
+    return { loadout: this.loadout, perk: this.perk, mountBase: this.mountBase, state: Object.fromEntries(STOWED.map((f) => [f, Array.isArray(k[f]) ? [...(k[f] as unknown[])] : k[f]])) };
+  }
+
+  unstow(s: unknown): void {
+    const q = s as { loadout: Loadout; perk: PerkEffects; mountBase: Pick<Loadout, 'gun' | 'missile'> | null; state: Record<string, unknown> };
+    this.loadout = q.loadout;
+    this.perk = q.perk;
+    this.mountBase = q.mountBase;
+    Object.assign(this, q.state);
+  }
+
+  /** Back on foot with what was carried before. */
+  giveHands(h: Hands): void {
+    this.hands = h;
+    this.takeUp();
+  }
+
+  /** How far rounds from the hands stray now, radians: what the crosshair shows. */
+  spread(p: PlayerState, aimed: boolean): number {
+    const H = this.hands, a = this.inHand;
+    if (!H || !a) return 0;
+    return (aimed ? a.aimed : a.hip * (1 - 0.35 * (p.kneel ?? 0))) * (1 + Math.hypot(p.vx, p.vz) * 0.16) + H.bloom * (aimed ? 0.35 : 1);
+  }
 
   /** True when every gun, rail and flare bucket is full. */
   get fullyArmed(): boolean {
     const L = this.loadout;
+    if (this.hands) return this.hands.full;
     return this.gunAmmo >= (L.gun?.ammo ?? 0) && this.missilesLeft >= (L.missile?.rails.length ?? 0) && this.flaresLeft >= L.flares &&
       (L.bombs ?? []).every((b, i) => this.bombStock[i] >= b.count) && (L.cannon?.shells ?? []).every((q, i) => this.shellsLeft[i] >= q.ammo) &&
       this.rocketsLeft >= (L.artillery?.rocket.count ?? 0) && this.heavyLeft >= (L.artillery?.heavy.count ?? 0) &&
@@ -673,6 +742,11 @@ export class Combat {
    * steady rate, missiles go back on their rails one at a time.
    */
   rearm(dt: number, gunTime: number, flareTime: number, missileEvery: number): void {
+    if (this.hands) {
+      this.hands.restock(dt / ON_FOOT.restock);
+      this.takeUp();
+      return;
+    }
     const L = this.loadout;
     if (L.gun && this.gunAmmo < L.gun.ammo) {
       this.gunAcc += (L.gun.ammo / gunTime) * dt;
@@ -1039,7 +1113,10 @@ export class Combat {
       }
     }
     // Last, so whatever this blast has just brought down shelters nobody.
-    if (byPlayer) this.troops?.blast(x, y, z, damage, radius);
+    if (byPlayer) {
+      this.troops?.blast(x, y, z, damage, radius);
+      this.burstOnFoot(x, y, z, damage, radius);
+    }
   }
 
   private boxDistance(q: PartState, x: number, y: number, z: number): number {
@@ -1118,7 +1195,7 @@ export class Combat {
       prevT = t;
     }
     const hit = this.segmentPart(r.ox, r.oy, r.oz, r.ox + r.dx * hitT, r.oy + r.dy * hitT, r.oz + r.dz * hitT);
-    let t = hit ? hit.t * hitT : hitT;
+    let t = hit ? hit.t * hitT : hitT, foe = false;
     // Another aircraft on the sight line is what the guns range on, not the ground behind it.
     for (const q of this.pilots) {
       if (!q.alive) continue;
@@ -1126,6 +1203,24 @@ export class Combat {
       if (along <= 0 || along >= t) continue;
       const off = Math.hypot(r.ox + r.dx * along - q.x, r.oy + r.dy * along - q.y, r.oz + r.dz * along - q.z);
       if (off < q.radius * 2) t = along;
+      foe = off < q.radius * (this.hands ? 1 : 2);
+    }
+    // On foot the shot leaves from the shoulder, not the camera: what the sights rest on has to be exact.
+    if (this.hands) {
+      // Walls, a stretch at a time: one long line crosses more ground than a single test will look over.
+      for (let from = 0; from < Math.min(t, 1200); from += 150) {
+        const to = Math.min(t, from + 150);
+        if (!this.solids?.test(r.ox + r.dx * from, r.oy + r.dy * from, r.oz + r.dz * from, r.ox + r.dx * to, r.oy + r.dy * to, r.oz + r.dz * to, this.solidHit)) continue;
+        const wall = Math.hypot(this.solidHit.x - r.ox, this.solidHit.y - r.oy, this.solidHit.z - r.oz);
+        if (wall < t - 3) foe = false;
+        t = wall;
+        break;
+      }
+      const u = Math.min(t, 400), man = this.troops?.struck(r.ox, r.oy, r.oz, r.ox + r.dx * u, r.oy + r.dy * u, r.oz + r.dz * u, this.side);
+      if (man) {
+        t = Math.min(t, man.t * u);
+        foe = true;
+      }
     }
     const a = this.aim;
     a.x = r.ox + r.dx * t;
@@ -1134,6 +1229,7 @@ export class Combat {
     a.dist = t;
     a.part = hit?.q ?? null;
     a.compound = hit?.c ?? null;
+    a.enemy = foe || (!!hit && t > hit.t * hitT - 1 && !hit.c.held);
     // A compound counts as under the reticle even between its buildings.
     if (!a.compound && t < far) {
       for (const c of this.active) {
@@ -1290,6 +1386,10 @@ export class Combat {
     this.barrel = input.barrel ?? null;
     this.updateLock(dt, p, input);
     const L = this.loadout;
+    if (this.hands) {
+      this.useHands(dt, p, input, this.hands);
+      return;
+    }
     // Gun: the first round leaves the moment the trigger is pressed.
     const gun = L.gun;
     if (gun && input.gun && p.alive) {
@@ -1378,6 +1478,110 @@ export class Combat {
       this.flareTimer -= dt;
       if (this.flareTimer <= 0) this.releaseFlares(p);
     }
+  }
+
+  // ---- On foot --------------------------------------------------------------------
+
+  /** The seeker looks through the weapon in hand: only a missile launcher has one. */
+  private takeUp(): void {
+    const H = this.hands;
+    if (!H) return;
+    this.loadout.missile = this.inHand?.missile;
+    this.missilesLeft = this.inHand?.missile ? H.mags[H.i] : 0;
+  }
+
+  private useHands(dt: number, p: PlayerState, input: CombatInput, H: Hands): void {
+    if (p.alive && input.arm !== undefined && H.pick(input.arm)) {
+      this.takeUp();
+      this.events.push({ type: 'draw', arm: this.inHand! });
+    }
+    const a = this.inHand!;
+    if (H.update(dt)) this.takeUp();
+    if (!p.alive) return;
+    if (input.reload && H.reload()) this.events.push({ type: 'reload', arm: a });
+    if (!input.gun || !H.ready) return;
+    if (!a.auto && !input.pull) return;
+    if (H.mags[H.i] <= 0) {
+      if (H.reload()) this.events.push({ type: 'reload', arm: a });
+      else if (input.pull) this.events.push({ type: 'empty', weapon: a.missile ? 'missile' : 'gun' });
+      return;
+    }
+    if (a.missile) {
+      if (!this.lock.locked) {
+        this.events.push({ type: 'noLock' });
+        return;
+      }
+      this.missilesLeft = 1;
+      this.missileTimer = 0;
+      this.fireMissile(p);
+      this.missiles[this.missiles.length - 1].spec = a.missile;
+      H.shot(a, this.rand);
+      const m = this.missiles[this.missiles.length - 1];
+      this.events.push({ type: 'handFire', arm: a, x: m.x, y: m.y, z: m.z, dx: m.dx, dy: m.dy, dz: m.dz });
+      this.takeUp();
+    } else {
+      // More than one a frame when the frame is long; `ready` counts the rounds due.
+      for (let n = 0; n < 4 && H.mags[H.i] > 0 && H.ready; n++) this.fireHand(p, a, !!input.aimed, H);
+    }
+    if (H.mags[H.i] <= 0 && H.reload()) this.events.push({ type: 'reload', arm: a });
+  }
+
+  /** A round from the shoulder toward what the sights are on, allowing for its drop. */
+  private fireHand(p: PlayerState, a: HandArm, aimed: boolean, H: Hands): void {
+    const ey = p.eyeY ?? p.y + 0.7, t = this.aim;
+    let dx = t.x - p.x, dy = t.y - ey, dz = t.z - p.z;
+    let l = Math.hypot(dx, dy, dz) || 1;
+    // Rockets drop as they fly and the soldier holds over; rifles are all but flat.
+    const tof = l / a.speed;
+    dy += 0.5 * G * tof * tof;
+    l = Math.hypot(dx, dy, dz) || 1;
+    dx /= l; dy /= l; dz /= l;
+    const s = this.spread(p, aimed);
+    dx += this.gauss() * s; dy += this.gauss() * s; dz += this.gauss() * s;
+    l = Math.hypot(dx, dy, dz) || 1;
+    dx /= l; dy /= l; dz /= l;
+    // From beside the cheek, a little ahead.
+    const h = Math.hypot(dx, dz) || 1, rx = -dz / h, rz = dx / h;
+    const x = p.x + rx * 0.1 + dx * 0.55, y = ey - 0.09 + dy * 0.55, z = p.z + rz * 0.1 + dz * 0.55;
+    H.shot(a, this.rand);
+    const rocket = a.blast !== undefined;
+    const b: Bullet = {
+      x, y, z, vx: dx * a.speed, vy: dy * a.speed, vz: dz * a.speed,
+      life: a.life, owner: Owner.Player, damage: a.damage, splash: a.splash, pen: a.pen, flesh: a.flesh,
+      shell: rocket ? true : undefined, blast: a.blast, rocket: rocket || undefined,
+      tracer: H.fired % a.tracerEvery === 0, nearMissed: true,
+    };
+    this.bullets.push(b);
+    if (this.recordShots) this.firedRounds.push(b.x, b.y, b.z, b.vx, b.vy, b.vz, this.time, rocket ? 2 : b.tracer ? 1 : 0);
+    this.events.push({ type: 'handFire', arm: a, x, y, z, dx, dy, dz });
+  }
+
+  /** A burst of this player's, on everyone on foot near it (the shooter too). */
+  private burstOnFoot(x: number, y: number, z: number, damage: number, radius: number): void {
+    const reach = radius * ON_FOOT.burstReach, full = Math.min(1.6, damage / ON_FOOT.burstDeadly);
+    if (full < 0.02 || radius < 1.5) return;
+    const share = (qx: number, qy: number, qz: number, tall: number): number => {
+      const cy = Math.max(qy - 0.8, Math.min(qy + tall - 0.95, y)), d = Math.hypot(qx - x, cy - y, qz - z);
+      if (d >= reach || this.occluded(x, y + 0.3, z, qx, qy + 0.3, qz)) return 0;
+      return full * Math.min(1, 1.35 * (1 - d / reach));
+    };
+    for (const q of this.pilots) {
+      if (!q.alive || !q.tall) continue;
+      const k = share(q.x, q.y, q.z, q.tall);
+      if (k < 0.02) continue;
+      this.pvpHits.push({ id: q.id, amount: k, crit: 0, missile: true, pen: 100, fx: x, fy: y, fz: z });
+      this.events.push({ type: 'hitConfirm', kill: false });
+    }
+    const p = this.lastP;
+    if (p?.foot && p.alive) {
+      const k = share(p.x, p.y, p.z, 1.8);
+      if (k >= 0.02) this.hitPlayer(k, 'Caught in your own blast', 0, x, z, false);
+    }
+  }
+
+  /** What a round does to someone on foot, as a share of their health. */
+  private flesh(b: Bullet, head: boolean): number {
+    return Math.min(PVP.maxHit, (b.flesh ?? Math.min(1.2, b.damage * ON_FOOT.fleshPerDamage)) * (head ? ON_FOOT.head : 1));
   }
 
   // ---- Artillery ----------------------------------------------------------------------
@@ -1841,7 +2045,7 @@ export class Combat {
   private blastAll(b: Bullet, x: number, y: number, z: number): void {
     this.blast(x, y, z, b.damage * (b.bomb ? 1 : 0.6), b.splash, true);
     for (const q of this.pilots) {
-      if (!q.alive) continue;
+      if (!q.alive || q.tall) continue; // on foot: burstOnFoot
       const d = Math.hypot(q.x - x, q.y - y, q.z - z);
       if (d < b.splash) {
         const k = 1 - d / b.splash;
@@ -2128,7 +2332,8 @@ export class Combat {
         const d = Math.hypot(dx, dy, dz);
         // Perks: a stealthy aircraft is locked from closer in, a small one fired on from closer in.
         if (w !== 'sam' && this.gunSquad(dt, q, ENEMY[w], w, c.sees && p.alive ? d : Infinity)) continue;
-        const range = w === 'sam' ? ENEMY.sam.range * this.perk.seekerRange : ENEMY[w].range * this.perk.spotRange;
+        const seen = p.foot ? ON_FOOT.spot + (ON_FOOT.spotKneeling - ON_FOOT.spot) * (p.kneel ?? 0) : Infinity;
+        const range = w === 'sam' ? ENEMY.sam.range * this.perk.seekerRange : Math.min(seen, ENEMY[w].range * this.perk.spotRange);
         if (!c.sees || !p.alive || d > range) {
           q.lock = Math.max(0, q.lock - dt);
           q.burst = 0;
@@ -2327,7 +2532,7 @@ export class Combat {
           else if (b.splash > 0) this.blast(hx, hy, hz, b.damage * 0.35, b.splash, true);
           gone = true;
         } else if (pilot) {
-          this.pvpHits.push({ id: pilot.id, amount: b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: b.pen ?? 12, fx: ax, fy: ay, fz: az });
+          this.pvpHits.push({ id: pilot.id, amount: pilot.tall ? this.flesh(b, headShot(pilot, ax, ay, az, b)) : b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: b.pen ?? 12, fx: ax, fy: ay, fz: az });
           this.events.push({ type: 'hitConfirm', kill: false });
           this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true, cal: b.damage });
           if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, b.y, b.z, mark);
@@ -2428,7 +2633,7 @@ export class Combat {
   /** The first live pilot whose sphere (grown by `pad`) the segment passes through. */
   private pilotOnSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number): PilotTarget | null {
     for (const q of this.pilots) {
-      if (q.alive && segPointDist(ax, ay, az, bx, by, bz, q.x, q.y, q.z) < q.radius + pad) return q;
+      if (q.alive && (q.tall ? onBody(q, ax, ay, az, bx, by, bz, pad) : segPointDist(ax, ay, az, bx, by, bz, q.x, q.y, q.z) < q.radius + pad)) return q;
     }
     return null;
   }
@@ -2613,13 +2818,14 @@ export class Combat {
    * their aircraft, drawn a little in the past, is seen firing it), already
    * `advance` seconds into its flight.
    */
-  addRemoteRound(from: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, tracer: boolean, delay: number, advance: number, shell = false): void {
+  addRemoteRound(from: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, tracer: boolean, delay: number, advance: number, shell = false, foot = false): void {
     if (this.queuedRounds.length > 400) return;
     this.queuedRounds.push({
       at: this.time + Math.max(0, delay),
       advance: Math.max(0, Math.min(2, advance)),
       from,
-      b: { x, y, z, vx, vy, vz, life: shell ? 6 : 4, owner: Owner.Player, damage: 0, splash: 0, tracer, nearMissed: false, remote: true, shell },
+      foot,
+      b: { x, y, z, vx, vy, vz, life: shell ? 6 : 4, owner: Owner.Player, damage: 0, splash: 0, tracer, nearMissed: false, remote: true, shell, rocket: shell && foot ? true : undefined },
     });
   }
 
@@ -2648,9 +2854,12 @@ export class Combat {
       const me = this.lastP;
       if (b.bomb) {
         // A bomb leaves the rack silently.
+      } else if (r.foot && !b.shell) {
+        this.events.push({ type: 'enemyFire', x: b.x, y: b.y, z: b.z, kind: Owner.Rifle, dist: me ? Math.hypot(b.x - me.x, b.y - me.y, b.z - me.z) : 1000, remote: true });
       } else if (b.shell) {
         const sl = Math.hypot(b.vx, b.vy, b.vz) || 1;
-        this.events.push({ type: 'cannonFire', x: b.x, y: b.y, z: b.z, dx: b.vx / sl, dy: b.vy / sl, dz: b.vz / sl, remote: true });
+        const at = { x: b.x, y: b.y, z: b.z, dx: b.vx / sl, dy: b.vy / sl, dz: b.vz / sl };
+        this.events.push(r.foot ? { type: 'rocketFire', ...at } : { type: 'cannonFire', ...at, remote: true });
       } else this.events.push({ type: 'enemyFire', x: b.x, y: b.y, z: b.z, kind: Owner.Mg, dist: me ? Math.hypot(b.x - me.x, b.y - me.y, b.z - me.z) : 1000, remote: true });
       if (a > 0) {
         b.x += b.vx * a;
@@ -2909,6 +3118,18 @@ function cutsBox(ax: number, ay: number, az: number, bx: number, by: number, bz:
     if (t0 >= t1) return false;
   }
   return (t1 - t0) * Math.hypot(ex, by - ay, ez) > 0.15;
+}
+
+/** The segment passes through someone standing at q (three spheres: legs, chest, head). */
+function onBody(q: PilotTarget, ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number): boolean {
+  const feet = q.y - 0.9, tall = q.tall!;
+  return segPointDist(ax, ay, az, bx, by, bz, q.x, feet + tall * 0.68, q.z) < 0.34 + pad ||
+    segPointDist(ax, ay, az, bx, by, bz, q.x, feet + tall * 0.3, q.z) < 0.34 + pad ||
+    segPointDist(ax, ay, az, bx, by, bz, q.x, feet + tall - 0.14, q.z) < 0.17 + pad;
+}
+
+function headShot(q: PilotTarget, ax: number, ay: number, az: number, b: { x: number; y: number; z: number }): boolean {
+  return segPointDist(ax, ay, az, b.x, b.y, b.z, q.x, q.y - 0.9 + q.tall! - 0.14, q.z) < 0.18;
 }
 
 function segPointDist(ax: number, ay: number, az: number, bx: number, by: number, bz: number, px: number, py: number, pz: number): number {

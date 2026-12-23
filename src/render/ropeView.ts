@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { Rope } from '../game/squads';
 import type { Engine } from './engine';
 
-/** Ropes at once: two hanging, and earlier ones still falling. */
-const MOST = 8;
+/** Ropes at once: two hanging, earlier ones still falling, and other players' on theirs. */
+const MOST = 16;
 /** Thicker than a real one (4 cm), or it would be lost against the ground from the chase camera. */
 const THICK = 0.035;
 

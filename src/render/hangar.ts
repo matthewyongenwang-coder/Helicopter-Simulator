@@ -221,7 +221,7 @@ export class Hangar {
     const vFov = THREE.MathUtils.degToRad(cam.fov);
     const fit = Math.min(vFov, 2 * Math.atan(Math.tan(vFov / 2) * cam.aspect * (0.5 + 0.2 * p)));
     const want = (this.radius / Math.sin(fit / 2)) * 0.8;
-    const dist = THREE.MathUtils.clamp(want, 9, 44);
+    const dist = THREE.MathUtils.clamp(want, 3.4, 44);
     // Too big to back away from inside the hangar (a heavy bomber): widen the lens instead.
     const zoom = Math.min(1, dist / want);
     if (Math.abs(cam.zoom - zoom) > 1e-3) {
@@ -232,7 +232,7 @@ export class Hangar {
     const t = this.target;
     cam.position.set(
       t.x + Math.sin(this.yaw) * Math.cos(elev) * dist,
-      Math.max(1.7, t.y + Math.sin(elev) * dist),
+      Math.max(1.35, t.y + Math.sin(elev) * dist),
       t.z + Math.cos(this.yaw) * Math.cos(elev) * dist,
     );
     // While launching, the eye is drawn past the aircraft toward the door.

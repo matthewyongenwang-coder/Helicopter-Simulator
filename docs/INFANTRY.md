@@ -1,6 +1,7 @@
-# Infantry, stage 1: AI squads and troop transport
+# Infantry
 
-Status: **all six steps are built.** Soldiers stand, walk, shoot, get shot, ride in helicopters and the
+Status: **stage 1 (AI squads and troop transport) and [stage 2](#stage-2-play-as-a-soldier-done) (playing as a soldier)
+are built.** Soldiers stand, walk, shoot, get shot, ride in helicopters and the
 Bradley, go down ropes, take compounds, need rescuing, and hold zones in online matches.
 
 ## The goal
@@ -11,7 +12,7 @@ them to a fight, and they take ground and hold it.
 - Soldiers move and fight as **squads of six**. The player never controls one directly.
 - Singleplayer gets garrisons, compound captures and rescues.
 - Multiplayer gets squads that hold zones in Domination and King of the Hill.
-- Playable soldiers are stage 2. They are not in this plan.
+- Playable soldiers are stage 2, below.
 
 ## How it plays
 
@@ -226,6 +227,25 @@ games against each other over a line with a delay. Eight squads cost the host un
 - Squads are on the minimap in their side's colour. Enemy ones show there, and are marked on screen, only within 600 m and in line of sight, and for 2 s after (`src/game/spotting.ts`).
 - Boots on the cabin floor as each soldier gets in or out, and short radio calls (`src/audio/radio.ts`). The words are spoken by the browser's own voice, so they sound different on each computer. With no voice there is only the click of the radio key.
 
+## Stage 2: play as a soldier (done)
+
+- `src/sim/soldier.ts`: how someone on foot moves. `src/data/soldiers.ts` and `src/data/arms.ts`: the numbers.
+- `src/game/hands.ts`: three weapons, each with its own magazine. `src/render/handsView.ts` draws them in your hands.
+- `src/game/onFoot.ts`: the view, getting in and out, and the vehicle you left, which waits for you in singleplayer.
+- `src/ui/footHud.ts`: the crosshair opens as your aim does; the launcher's sight gives the range.
+- Enemy squads and compound machine guns shoot at you. They see you from 340 m, or 190 m if you kneel, so there is a way in.
+- In a match: rides with team mates, ropes from their helicopters, and starts beside zones your team holds.
+
+  | Event | Sent by | Contents |
+  |---|---|---|
+  | `rd` | Whoever climbs in or out | The driver's id, in or out |
+
+- An enemy on foot has a name over them only within 180 m and in plain view. Otherwise hiding would be useless.
+- Rotors turn overhead and do no harm. A hull that comes at you faster than a crash does.
+
+Result: `tests/e2e/soldier.mjs` plays alone and `tests/e2e/footmatch.mjs` with two players: they see each other, one shoots
+the other, takes a zone, rides, goes down a rope, and goes down with the helicopter.
+
 ## Checks
 
 - **New tests:** `squads.test.ts`, `squadNav.test.ts`, `transport.test.ts` and `squadMatch.test.ts` in `tests/game/`, plus new cases in `tests/net/net.test.ts`.
@@ -243,7 +263,7 @@ Both steps need the owner's go-ahead at the time.
 
 ## Left out on purpose
 
-- Playable soldiers, first-person view and building interiors (stages 2 and 3).
+- Building interiors (stage 3).
 - Drones. War Thunder's testers named them as a major balance problem.
 - Parachutes and door gunners. (Fast-roping was on this list until step 4.)
 - Classes, gun customisation, money and unlocks.

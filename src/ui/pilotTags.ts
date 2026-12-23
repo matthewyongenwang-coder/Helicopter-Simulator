@@ -8,6 +8,8 @@ export interface PilotTag {
   z: number;
   dist: number;
   dead: boolean;
+  /** How far over `y` the marker hangs, m. */
+  up: number;
   /** In a match: on this player's team (blue) or the other (red). */
   friend?: boolean;
 }
@@ -33,7 +35,7 @@ export class PilotTags {
     const W = window.innerWidth, H = window.innerHeight;
     this.tags.forEach((t, i) => {
       const p = list[i];
-      const s = p && p.dist < RANGE ? project(p.x, p.y + 7, p.z) : null;
+      const s = p && p.dist < RANGE ? project(p.x, p.y + p.up, p.z) : null;
       if (!p || !s || !s.front || s.x < 0 || s.y < 0 || s.x > W || s.y > H) {
         t.root.style.display = 'none';
         return;

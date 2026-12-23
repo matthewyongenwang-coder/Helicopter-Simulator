@@ -47,6 +47,7 @@ const SUPPLY_TEXT: Record<VehicleKind, { reach: string; hold: string; ready: str
   heli: { reach: 'Land on the green cross to resupply', hold: 'Set down and hold to resupply', ready: 'Fully supplied · ready to fly', hint: 'land at a green supply point to rearm' },
   jet: { reach: 'Land and stop on the green arming pad', hold: 'Brake to a stop to resupply', ready: 'Fully supplied · ready for take-off', hint: 'land on a runway and stop on its arming pad' },
   ground: { reach: 'Drive onto the green apron to resupply', hold: 'Stop on the apron to resupply', ready: 'Fully supplied · ready to roll', hint: 'drive to a motor pool or fuel point to rearm' },
+  foot: { reach: 'Walk to the crates for ammunition', hold: 'Stand still to take ammunition', ready: 'Fully supplied', hint: 'walk to a supply point or ground your side holds' },
 };
 
 /** Why soldiers cannot get in or out, and what to do about it. */

@@ -312,6 +312,8 @@ export class CombatView {
   kick = 0;
   /** A flash across the screen after a big blast nearby, 0–1. */
   screenFlash = 0;
+  /** The player looks along their own weapon, which has its own muzzle flash. */
+  firstPerson = false;
 
   private views = new Map<string, CompoundView>();
   private partGeo = new Map<PartKind, PartGeometry>();
@@ -635,7 +637,7 @@ export class CombatView {
     if (dt <= 0) return;
     const fx = this.fx, r = this.rnd;
     for (const b of this.combat.bullets) {
-      if (b.owner !== Owner.Rocket) continue;
+      if (b.owner !== Owner.Rocket && !b.rocket) continue;
       fx.glow(b.x, b.y, b.z, 0, 0, 0, 0.05, 0.9, 0.4, 1, 0.75, 0.4, 1, 0);
       const n = Math.max(1, Math.round((Math.hypot(b.vx, b.vy, b.vz) * dt) / 1.6));
       for (let k = 0; k < n; k++) {
@@ -787,6 +789,25 @@ export class CombatView {
           const s = 3 + r() * 12;
           fx.smoke(e.x - e.dx * 1.8, e.y - e.dy * 1.8, e.z - e.dz * 1.8, -e.dx * s + (r() - 0.5) * 2, -e.dy * s + r(), -e.dz * s + (r() - 0.5) * 2, 1.4 + r() * 1.4, 0.5, 3.2, 0.74, 0.71, 0.66, 0.5, 1.6, 0.3);
         }
+        break;
+      }
+      case 'handFire': {
+        const look = e.arm.look, { dx, dy, dz } = e;
+        if (look === 'rifle') {
+          // In first person the weapon has its own flash; this is the one others see, and the light it throws.
+          if (!this.firstPerson) this.muzzleFlash(e.x, e.y, e.z, dx, dy, dz, 0.34);
+          if (r() < 0.4) fx.smoke(e.x + dx * 0.4, e.y + dy * 0.4, e.z + dz * 0.4, dx * 2, dy * 2 + 0.3, dz * 2, 0.6, 0.12, 0.7, 0.8, 0.79, 0.76, 0.14, 1.6, 0.3);
+          break;
+        }
+        fx.glow(e.x + dx, e.y + dy, e.z + dz, dx * 6, dy * 6, dz * 6, 0.09, 0.9, 1.6, 1, 0.78, 0.42, 1, 3);
+        // The blast out of the back is behind the shooter: a cloud that rolls past, and dust off the ground.
+        const n = look === 'launcher' ? 16 : 9;
+        for (let k = 0; k < n; k++) {
+          const s = 3 + r() * (look === 'launcher' ? 15 : 7);
+          fx.smoke(e.x - dx * 2.6, e.y - dy * 2.6, e.z - dz * 2.6, -dx * s + (r() - 0.5) * 3, -dy * s + r(), -dz * s + (r() - 0.5) * 3, 1.5 + r() * 1.7, 0.5, 3.4, 0.76, 0.73, 0.68, 0.45, 1.5, 0.3);
+        }
+        for (let k = 0; k < 5; k++) fx.smoke(e.x + dx * 1.6, e.y + dy * 1.6, e.z + dz * 1.6, dx * (3 + r() * 7) + (r() - 0.5) * 2, dy * 4 + r(), dz * (3 + r() * 7) + (r() - 0.5) * 2, 0.8 + r() * 0.6, 0.3, 1.6, 0.8, 0.78, 0.74, 0.3, 1.5, 0.3);
+        this.shake(e.x, e.y, e.z, 0.35);
         break;
       }
       case 'impact':

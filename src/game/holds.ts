@@ -52,6 +52,9 @@ export class Holds {
     return best;
   }
 
+  /** Where the player is, when they are there on foot. */
+  man: { x: number; z: number } | null = null;
+
   update(dt: number): void {
     if ((this.timer += dt) < 0.25) return;
     const step = this.timer;
@@ -59,7 +62,8 @@ export class Holds {
     for (const c of this.combat.compounds.values()) {
       if (!c.destroyed) continue;
       const s = c.site;
-      let ours = false, theirs = false;
+      // The player on foot counts like a squad.
+      let ours = !!this.man && inYard(c, this.man.x, this.man.z), theirs = false;
       for (const q of this.sim.squads) {
         if (!present(q)) continue;
         if (q.team === this.combat.side) ours ||= inYard(c, q.x, q.z);

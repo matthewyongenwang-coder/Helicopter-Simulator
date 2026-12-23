@@ -1,8 +1,8 @@
 import type { Attitude, Quat, Vec3 } from './math';
 import type { ControlInput, EngineState, Telemetry } from './types';
 
-/** Helicopter, fixed-wing jet, or a vehicle on wheels or tracks. */
-export type BodyKind = 'heli' | 'jet' | 'ground';
+/** Helicopter, fixed-wing jet, a vehicle on wheels or tracks, or a soldier on foot. */
+export type BodyKind = 'heli' | 'jet' | 'ground' | 'foot';
 
 /** Where and how a vehicle starts. */
 export interface SpawnOptions {

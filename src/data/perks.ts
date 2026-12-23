@@ -153,6 +153,11 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Scout', text: 'Enemy machine guns and flak hold fire until you are within 60% of their range.', effects: { spotRange: 0.6 } },
     { name: 'Low profile', text: 'Missiles aimed at you lock from only 70% of their range.', effects: { seekerRange: 0.7 } },
   ],
+  // ---- On foot ---------------------------------------------------------------------
+  rifleman: [
+    { name: 'Hard to see', text: 'Enemy guns only spot you from 340 m, or 190 m when you kneel, and soldiers open fire 20% closer. Radars never see you.', effects: { spotRange: 0.8 } },
+    { name: 'Second wind', text: 'Wounds close by themselves after 6 s without being hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.09, fieldRepairDelay: 6 } },
+  ],
   // ---- Admin -----------------------------------------------------------------------
   osprey: [
     { name: 'Living hull', text: 'Repairs itself to full health after 4 s without taking a hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.08, fieldRepairDelay: 4 } },

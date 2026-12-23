@@ -8,9 +8,12 @@
  */
 import { AIRCRAFT, AIRCRAFT_ORDER, type AircraftData } from './aircraft';
 import { OSPREY_FORMS, OSPREY_ID } from './osprey';
+import { SOLDIER_ORDER, SOLDIERS, type SoldierData } from './soldiers';
 import type { TroopDoor } from './squads';
 
-export type VehicleKind = 'heli' | 'jet' | 'ground';
+export type VehicleKind = 'heli' | 'jet' | 'ground' | 'foot';
+/** The shapes a vehicle can take: everything but a soldier on foot. */
+export type FormKind = Exclude<VehicleKind, 'foot'>;
 
 /** Fields every vehicle has, so shared code (spawning, damage, resupply, menus) treats them alike. */
 interface Common {
@@ -29,6 +32,9 @@ interface Common {
   body: { length: number; width: number; height: number };
   damage: { fragility: number; hardLanding: number; crash: number };
 }
+
+/** What a soldier shares with the vehicles (data/soldiers.ts adds the rest). */
+export type SoldierSpecBase = Common;
 
 export interface JetData extends Common {
   kind: 'jet';
@@ -125,14 +131,16 @@ export interface GroundData extends Common {
 }
 
 export type HeliData = AircraftData & { kind?: 'heli' };
-export type VehicleSpec = HeliData | JetData | GroundData;
+export type VehicleSpec = HeliData | JetData | GroundData | SoldierData;
 
 export function kindOf(v: VehicleSpec): VehicleKind {
-  return (v as JetData | GroundData).kind ?? 'heli';
+  return (v as JetData | GroundData | SoldierData).kind ?? 'heli';
 }
 export const isJet = (v: VehicleSpec): v is JetData => kindOf(v) === 'jet';
 export const isGround = (v: VehicleSpec): v is GroundData => kindOf(v) === 'ground';
 export const isHeli = (v: VehicleSpec): v is HeliData => kindOf(v) === 'heli';
+/** A player on foot. */
+export const isFoot = (v: VehicleSpec): v is SoldierData => kindOf(v) === 'foot';
 /** A side-firing gunship (the AC-130): flown like a jet, fought from its sensor. */
 export const isGunship = (v: VehicleSpec): v is JetData & { gunship: NonNullable<JetData['gunship']> } => isJet(v) && !!v.gunship;
 /** A heavy aircraft (the B-52, the AC-130): too big and fast for the battlefield, so in a match it starts far out. */
@@ -326,26 +334,27 @@ const humvee: GroundData = {
 export const JETS: Record<string, JetData> = { f16, f22, f35, b52, ac130 };
 export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
 
-export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND, [OSPREY_ID]: OSPREY_FORMS.heli };
+export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND, ...SOLDIERS, [OSPREY_ID]: OSPREY_FORMS.heli };
 
 /** Vehicles that change shape: the spec for each kind they can be. `VEHICLES` holds the shape they start in. */
-export const VEHICLE_FORMS: Record<string, Record<VehicleKind, VehicleSpec>> = { [OSPREY_ID]: OSPREY_FORMS };
+export const VEHICLE_FORMS: Record<string, Record<FormKind, VehicleSpec>> = { [OSPREY_ID]: OSPREY_FORMS };
 export const canTransform = (id: string): boolean => Object.hasOwn(VEHICLE_FORMS, id);
 /** A vehicle's spec in the shape of the given kind (its only one, for everything that keeps its shape). */
 export function specFor(id: string, kind: VehicleKind | undefined): VehicleSpec | undefined {
-  if (kind && canTransform(id)) return VEHICLE_FORMS[id][kind];
+  if (kind && kind !== 'foot' && canTransform(id)) return VEHICLE_FORMS[id][kind];
   return Object.hasOwn(VEHICLES, id) ? VEHICLES[id] : undefined;
 }
 export const isAdminVehicle = (id: string): boolean => Object.hasOwn(VEHICLES, id) && !!VEHICLES[id].admin;
 export const JET_ORDER = ['f16', 'f22', 'f35', 'b52', 'ac130'];
 export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee'];
 export const ADMIN_ORDER = [OSPREY_ID];
-export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER, ...ADMIN_ORDER];
+export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER, ...SOLDIER_ORDER, ...ADMIN_ORDER];
 
 /** Menu groups. */
 export const VEHICLE_GROUPS: { kind: VehicleKind; label: string; ids: string[] }[] = [
   { kind: 'heli', label: 'Helicopters', ids: [...AIRCRAFT_ORDER] },
   { kind: 'jet', label: 'Jets', ids: JET_ORDER },
   { kind: 'ground', label: 'Ground', ids: GROUND_ORDER },
+  { kind: 'foot', label: 'Infantry', ids: SOLDIER_ORDER },
   { kind: 'heli', label: 'Admin', ids: ADMIN_ORDER },
 ];

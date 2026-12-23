@@ -168,6 +168,21 @@ One seed drives everything. All generation is a deterministic function of positi
 - `Spotting` (`src/game/spotting.ts`) keeps the enemy squads the player can see, for the markers and the map.
 - `SquadView` draws all soldiers, standing and fallen, as one instanced mesh, posed in the vertex shader.
 
+## The player on foot (`src/sim/soldier.ts`, `src/game/onFoot.ts`)
+
+- `Soldier` is a `Body` like any vehicle: walking, sprinting, jumping, kneeling, swimming and ropes.
+  `pos` is the middle of the body, 0.9 m over the feet. `carried` puts it in someone else's vehicle.
+- `OnFoot` is everything round it: the view, getting in and out, and the empty vehicle left behind.
+  `lift`, `board` and `leave` are filled in by `Multiplayer` for rides with other players.
+- `Hands` (`src/game/hands.ts`) keeps magazines, reloading and spread for the weapons in `src/data/arms.ts`.
+  `Combat` fires them: the rocket is a shell, and the missile uses the same lock as an aircraft's.
+- Your own arms are drawn by `HandsView`. Every other soldier, players too, is a `Figure` in
+  `SquadView.people`, drawn with the squads.
+- Over the network a soldier is a pose like any vehicle's. The one spare number holds the weapon, where
+  they look up or down, kneeling and roped (`packMan`). Someone riding along is sent as if in the menu,
+  so there is only the vehicle to see and hit, and the driver hears of it with `rd`.
+- A long line cannot be tested against the colliders in one go, so aim on foot goes in 150 m stretches.
+
 ## Multiplayer (`src/net`, `relay/`)
 
 - A room is a world seed. Every pilot flies their own aircraft with the full flight model

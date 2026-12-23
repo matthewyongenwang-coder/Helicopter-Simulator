@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VEHICLES } from '../data/vehicles';
+import { isFoot, VEHICLES } from '../data/vehicles';
 import { FORM_RULES, OSPREY_GROUND, type OspreyForm } from '../data/osprey';
 import { OspreyJoints } from '../sim/ospreyJoints';
 import { SurfaceKind, type Environment, type SurfaceHit } from '../sim/types';
@@ -244,7 +244,8 @@ export class Fleet {
   private views = new Set<RemoteAircraft>();
   private types = new Map<string, FleetType>();
   private geoIds = new Map<string, number>();
-  private queue = Object.keys(VEHICLES);
+  /** Types still to build. People on foot are drawn with the squads instead. */
+  private queue = Object.keys(VEHICLES).filter((id) => !isFoot(VEHICLES[id]));
   private wait = 0;
   private far: THREE.BatchedMesh;
   private farIds: number[] = [];

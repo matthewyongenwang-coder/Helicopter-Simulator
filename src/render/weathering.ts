@@ -9,7 +9,9 @@ import * as THREE from 'three';
  * Positions are measured in the vehicle's own axes, so the dirt stays put as it drives,
  * flies and turns its turret.
  */
-export type WeatherKind = 'heli' | 'jet' | 'ground';
+import type { FormKind } from '../data/vehicles';
+
+export type WeatherKind = FormKind;
 
 const AMOUNT: Record<WeatherKind, { mud: number; dust: number; streak: number; soot: number; mottle: number; top: number }> = {
   ground: { mud: 0.5, dust: 0.3, streak: 0.2, soot: 0.25, mottle: 0.08, top: 0.32 },

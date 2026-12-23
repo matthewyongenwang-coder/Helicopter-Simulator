@@ -8,6 +8,8 @@ import { Owner } from './game/combat';
 import { Game, type SpawnLoad } from './game/game';
 import { keyLabel, loadSettings, saveSettings } from './game/settings';
 import { CombatHud } from './ui/combatHud';
+import { FootHud } from './ui/footHud';
+import { SurfaceKind } from './sim/types';
 import { SensorOverlay } from './ui/sensorOverlay';
 import { SENSOR_LABEL } from './render/thermal';
 import { Hud } from './ui/hud';
@@ -17,7 +19,7 @@ import { FireMap } from './ui/fireMap';
 import { Minimap } from './ui/minimap';
 import './ui/styles.css';
 import { randomSeed, seedFromString, seedToString } from './world/rng';
-import { Multiplayer } from './game/multiplayer';
+import { Multiplayer, type Peer } from './game/multiplayer';
 import { NetClient } from './net/netClient';
 import { cleanName, cleanRoom, isLobbyInfo, ROOM_LIMIT, type LobbyInfo } from './net/protocol';
 import { GAME_MODES, matchRoom, parseMatchRoom, type GameModeId } from './data/modes';
@@ -369,6 +371,8 @@ const hud = new Hud(ui, game.world, game.pool, (x, z, r) => game.helipads(x, z, 
 });
 
 const combatHud = new CombatHud(ui, hud.pills);
+const footHud = new FootHud(ui);
+game.foot.say = (text, tone) => combatHud.say(text, tone);
 /** Where a player is (this one or another), for flags carried in capture the flag. */
 const carrierAt = (id: number) => {
   if (mp && id === mp.client.id) return game.sim.body.pos;
@@ -428,6 +432,7 @@ function combatAudio(dt: number): void {
     const pan = 'x' in e ? side(e.x, e.y, e.z) : 0;
     switch (e.type) {
       case 'gunFire': if (gun) audio.gunShot(gun.caliber, gun.rate); break;
+      case 'missileLaunch': if (!e.enemy && !e.remote && c.hands) break; audio.missileLaunch(e.enemy || !!e.remote, dist, pan); break;
       case 'cannonFire': audio.cannonShot(e.remote ? Math.max(12, dist) : 0, pan); break;
       case 'batteryFire': audio.batteryShot(e.size, c.loadout.battery?.[e.gun]?.rate ?? 1); break;
       case 'impact':
@@ -446,8 +451,14 @@ function combatAudio(dt: number): void {
             rifleTimer = 0.045;
           }
         } else audio.enemyShot(e.dist, e.kind === Owner.Aaa, pan); break;
-      case 'missileLaunch': audio.missileLaunch(e.enemy || !!e.remote, dist, pan); break;
       case 'rocketFire': audio.missileLaunch(true, dist, pan); break;
+      case 'handFire': audio.handShot(e.arm.look); break;
+      case 'reload': audio.reload(e.arm.look, e.arm.reload); break;
+      case 'draw': audio.handling(false); break;
+      case 'noLock':
+        audio.handling(true);
+        combatHud.say('No lock · hold the sight on an aircraft', 'warn');
+        break;
       case 'flare': if (!e.remote) audio.flarePop(); break;
       case 'explosion': audio.boom(dist, e.size, pan); break;
       case 'partDestroyed': audio.boom(dist, e.size + 0.5, pan); break;
@@ -471,7 +482,10 @@ function combatAudio(dt: number): void {
         }
         break;
       case 'locked': audio.chime([1760, 1760], 0.07, 0.06); break;
-      case 'empty': audio.tone(260, 0.05, 0.1, 'square'); break;
+      case 'empty':
+        if (c.hands) audio.handling(true);
+        else audio.tone(260, 0.05, 0.1, 'square');
+        break;
       default: break;
     }
   }
@@ -616,6 +630,32 @@ game.onAction = (a) => {
   else if (a === 'freeLook' && !(game.sim.body instanceof Jet && game.sim.body.data.handling.fbwToggle)) game.rig.recenter();
 };
 
+/** Everyone's name shows, but an enemy on foot has to be close and in plain view. */
+const noticed = (p: Peer): boolean => {
+  if (!p.shown) return false;
+  if (p.kind !== 'foot' || !game.match || p.team === game.team) return true;
+  const w = game.rig.world;
+  return Math.hypot(p.x - w.x, p.y - w.y, p.z - w.z) < 180 && game.combat.sight(w.x, w.y, w.z, p.x, p.y + 0.5, p.z);
+};
+
+let footfalls = 0;
+/** The display and sounds of someone on foot. */
+function updateFoot(): void {
+  const b = game.foot.body, c = game.combat, H = c.hands;
+  footHud.show(!!b && !!H, !!game.foot.riding);
+  if (!b || !H) return;
+  if (b.steps !== footfalls) {
+    if (b.steps > footfalls && !game.paused && !game.foot.riding) audio.footstep(b.swimming ? 'water' : b.tel.surfaceKind === SurfaceKind.Terrain ? 'soft' : 'hard', b.sprinting);
+    footfalls = b.steps;
+  }
+  const aimed = game.foot.aim > 0.6, p = c.player, L = c.lock;
+  footHud.update({
+    hands: H, health: b.health, stamina: b.stamina, kneel: b.kneel, aim: game.foot.aim, spread: p ? c.spread(p, aimed) : 0, fov: (game.engine.camera.fov * Math.PI) / 180,
+    range: c.aim.dist, onTarget: c.aim.enemy, lock: L.locked ? 1 : L.progress, locked: L.locked, swimming: b.swimming, prompt: game.foot.riding ? 'Get out' : game.foot.offer?.text ?? null, keys: keyLabels(),
+    alive: !b.destroyed, resting: game.foot.held(b.pos.x, b.pos.z),
+  });
+}
+
 game.onFrame = (dt) => {
   loading.classList.toggle('on', !game.ready);
   if (fireMap.isOpen) {
@@ -656,6 +696,7 @@ game.onFrame = (dt) => {
       combat: combatPills(),
       vehicle: vehicleInstruments(),
     }, dt);
+    updateFoot();
     const cam = game.engine.camera;
     cam.getWorldDirection(camDir);
     const fl = Math.hypot(camDir.x, camDir.z) || 1;
@@ -735,11 +776,11 @@ game.onFrame = (dt) => {
       ].map((q) => ({ x: q.x, z: q.z, color: TEAM_COLORS[q.team === 0 ? 0 : 1] }));
       hud.minimap.supplies = game.supply.sites;
       hud.minimap.runways = game.world.airfieldsNear(h.pos.x, h.pos.z, 40000);
-      hud.minimap.pilots = mp ? [...mp.peers.values()].filter((p) => p.shown).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: game.match ? TEAM_COLORS[p.team] : undefined })) : [];
+      hud.minimap.pilots = mp ? [...mp.peers.values()].filter(noticed).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: game.match ? TEAM_COLORS[p.team] : undefined })) : [];
     }
     if (mp) {
       const me = h.pos;
-      pilotTags.update([...mp.peers.values()].filter((p) => p.shown).map((p) => ({ name: p.name, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed, friend: game.match ? p.team === game.team : undefined })), project);
+      pilotTags.update([...mp.peers.values()].filter((p) => noticed(p) && p.id !== game.foot.riding).map((p) => ({ name: p.name, up: p.kind === 'foot' ? 1.4 : 7, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed, friend: game.match ? p.team === game.team : undefined })), project);
     }
   } else if (matchHud) matchHud.visible = false;
   netNoteTimer -= dt;
@@ -772,9 +813,10 @@ game.onFrame = (dt) => {
   });
   if (t.impactCount !== lastImpacts) {
     lastImpacts = t.impactCount;
-    audio.impact(t.lastImpact);
+    if (!game.foot.body) audio.impact(t.lastImpact);
+    else if (t.lastImpact > 5) audio.footstep(t.surfaceKind === SurfaceKind.Terrain ? 'soft' : 'hard', true);
   }
-  if (h.destroyed && !wasDestroyed) audio.explode();
+  if (h.destroyed && !wasDestroyed && !game.foot.body) audio.explode();
   wasDestroyed = h.destroyed;
 };
 

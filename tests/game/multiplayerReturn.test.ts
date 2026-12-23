@@ -54,6 +54,7 @@ function harness(mode: 'ctf' | 'koth' = 'ctf', buildings = new BuildingDamage(ne
   vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
   const match = new Match(mode, arena);
   const game = {
+    foot: { riding: 0, body: null, stay() {} }, playerRopes: [], squadView: { people: [] },
     combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], extraIncoming: 0, dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {}, takeEvents: () => [] },
     weather: { revision: 0, skip() {} },
     team: 0 as 0 | 1,
@@ -88,6 +89,7 @@ describe('a host returning from a long hidden spell, through Multiplayer.update'
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     const match = new Match('ctf', arena);
     const game = {
+      foot: { riding: 0, body: null, stay() {} }, playerRopes: [], squadView: { people: [] },
       combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], extraIncoming: 0, dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {}, takeEvents: () => [] },
       weather: { revision: 0, skip() {} },
       team: 0,

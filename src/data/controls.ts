@@ -33,7 +33,8 @@ export type GameAction =
   | 'dropBomb'
   | 'switchAmmo'
   | 'zoom'
-  | 'troops';
+  | 'troops'
+  | 'getInOut';
 
 export type Action = FlightAction | GameAction;
 
@@ -71,41 +72,43 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   switchAmmo: ['KeyT'],
   zoom: ['KeyO'],
   troops: ['KeyI'],
+  getInOut: ['Enter'],
 };
 
 export const ACTION_LABELS: Record<Action, string> = {
   engineToggle: 'Engine start / stop',
-  autohoverToggle: 'Autohover · autoland (jets)',
-  collectiveUp: 'Collective up · throttle up · brake (ground)',
-  collectiveDown: 'Collective down · throttle down',
-  pitchDown: 'Pitch nose down · drive forward',
-  pitchUp: 'Pitch nose up · reverse',
-  rollLeft: 'Roll left · steer left',
-  rollRight: 'Roll right · steer right',
+  autohoverToggle: 'Autohover · autoland (jets) · kneel (on foot)',
+  collectiveUp: 'Collective up · throttle up · brake (ground) · jump (on foot)',
+  collectiveDown: 'Collective down · throttle down · sprint (on foot)',
+  pitchDown: 'Pitch nose down · drive or walk forward',
+  pitchUp: 'Pitch nose up · reverse · walk back',
+  rollLeft: 'Roll left · steer left · step left',
+  rollRight: 'Roll right · steer right · step right',
   yawLeft: 'Yaw left',
   yawRight: 'Yaw right',
   wheelBrake: 'Wheel brake / parking brake',
   gearToggle: 'Landing gear (jets)',
   airbrake: 'Airbrake (jets, hold)',
   flyByWireToggle: 'Fly-by-wire on / off (F-22 only)',
-  formHeli: 'Change to helicopter (Osprey)',
-  formJet: 'Change to jet (Osprey)',
-  formGround: 'Change to ground vehicle (Osprey)',
-  cameraNext: 'Next camera · gunner sight',
+  formHeli: 'Change to helicopter (Osprey) · rifle (on foot)',
+  formJet: 'Change to jet (Osprey) · anti-tank (on foot)',
+  formGround: 'Change to ground vehicle (Osprey) · anti-air (on foot)',
+  cameraNext: 'Next camera · gunner sight · over the shoulder (on foot)',
   freeLook: 'Centre view',
   toggleControls: 'Controls overlay',
   toggleMap: 'Minimap zoom · fire map (rocket artillery)',
   landingLight: 'Landing light',
   nightVision: 'Night vision',
-  respawn: 'Respawn at last helipad',
+  respawn: 'Respawn at last helipad · reload (on foot)',
   pause: 'Pause / menu',
   fireGun: 'Fire gun · main gun · rockets (or left click)',
-  fireMissile: 'Fire missile · coax (or right click)',
+  fireMissile: 'Fire missile · coax · aim (on foot) (or right click)',
   flares: 'Release flares',
   dropBomb: 'Drop bomb (jets)',
-  switchAmmo: 'Switch shell (tanks), gun (gunship) or bomb type (bombers)',
+  switchAmmo: 'Switch shell (tanks), gun (gunship), bomb type (bombers) or weapon (on foot)',
   zoom: 'Gunner sight zoom',
   troops: 'Soldiers get in / get out',
+  getInOut: 'You get in / get out',
 };
 
 /** Actions that fire once per key press instead of being held. */
@@ -128,4 +131,5 @@ export const TOGGLE_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'fireMissile',
   'flares',
   'troops',
+  'getInOut',
 ]);

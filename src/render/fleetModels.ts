@@ -177,7 +177,7 @@ export function buildFleetType(spec: VehicleSpec): FleetType {
     return v;
   };
   return {
-    id: spec.id, kind, box, source: src,
+    id: spec.id, kind: kind as WeatherKind, box, source: src,
     model: {
       root, turret: to(src.turret), gun: to(src.gun), gear: to(src.gear), blades: heli ? to(src.blades) : undefined, tailBlades: heli ? to(src.tailBlades) : undefined,
       bladeTilts: heli ? src.bladeTilts.map((t) => movers.get(t)!) : [], droop: src.droop,
@@ -185,7 +185,7 @@ export function buildFleetType(spec: VehicleSpec): FleetType {
       flames: (src.flames ?? []).map((f) => f.material as THREE.MeshBasicMaterial), navLights: src.navLights, beacon: src.beacon, materials: src.materials,
       osprey: osprey && { parts: partsOf(osprey.parts, (o) => movers.get(o)!), blur: osprey.blur, flame: osprey.flame },
     },
-    far: coarse(far, cell, kind), farForms,
+    far: coarse(far, cell, kind as WeatherKind), farForms,
     hubs: osprey ? [-1, 1].map((e) => new THREE.Vector3(e * (OSPREY.hinge.x + OSPREY.wing), OSPREY.hinge.y + OSPREY.hub, OSPREY.hinge.z)) : heli ? [src.rotor.getWorldPosition(new THREE.Vector3())] : [],
     rotorR: osprey ? OSPREY.rotor : heli && 'rotor' in spec ? spec.rotor.diameter / 2 : 0,
     lamps: [...src.navLights, src.beacon].map(lampAt),

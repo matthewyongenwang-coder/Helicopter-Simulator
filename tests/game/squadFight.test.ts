@@ -340,3 +340,30 @@ describe('garrisons', () => {
     expect(shoot(0, true)).toBe(true);
   });
 });
+
+describe('a player on foot', () => {
+  const stand = (f: ReturnType<typeof field>, z: number) => Object.assign(f.p, { x: 0, y: Y + 0.9, z, agl: 0, radius: 0.6, foot: true, fragility: 12 });
+
+  it('is shot at with rifles, which hurt, and never with the launcher', () => {
+    const f = field(3, 'rifleman');
+    stand(f, 110);
+    f.sim.add(1, 0, 0, 0);
+    f.run(14);
+    expect(f.hits.length).toBeGreaterThan(2);
+    expect(f.hits.reduce((a, h) => a + h.amount, 0)).toBeGreaterThan(0.2);
+    expect(f.events.some((e) => e.type === 'rocketFire')).toBe(false);
+  });
+
+  it('is left alone out of rifle range, and by their own side', () => {
+    const far = field(3, 'rifleman');
+    stand(far, FIRE.rifle.range + 40);
+    far.sim.add(1, 0, 0, 0);
+    far.run(10);
+    expect(far.hits).toHaveLength(0);
+    const own = field(3, 'rifleman');
+    stand(own, 60);
+    own.sim.add(0, 0, 0, 0);
+    own.run(10);
+    expect(own.hits).toHaveLength(0);
+  });
+});

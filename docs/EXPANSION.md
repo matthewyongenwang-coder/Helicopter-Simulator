@@ -11,6 +11,7 @@
 | 6 | Bounded arena map + two teams, half-map spawns, neutral resupply zones, no compounds | **Done** (`world/arena.ts`) |
 | 7 | Game modes: Team Deathmatch, King of the Hill, Capture the Flag, Domination | **Done** (`game/match.ts`) |
 | 8 | Infantry, stage 1: AI squads and troop transport | **Done**: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, need rescuing, and hold zones in matches ([INFANTRY.md](INFANTRY.md)) |
+| 9 | Infantry, stage 2: play as a soldier | **Done**: rifle, anti-tank launcher and anti-air missile, getting in and out, riding with team mates, ropes, starts near held zones ([INFANTRY.md](INFANTRY.md)) |
 
 Verified in the browser: tank, IFV and jets driven and flown; a tank's shell killed an
 IFV in a second tab over a local relay and the team score synced; an F-22 took off from

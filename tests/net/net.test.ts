@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { PoseBuffer } from '../../src/net/interp';
 import { VEHICLES } from '../../src/data/vehicles';
 import { BIN_POSES, burstDistance, cleanName, cleanRoom, decodePoses, encodePose, encodePoseBytes, Flag, INTERP_DELAY, isEvent, isPose, MAX_MESSAGE, MAX_SQUADS, POSE_BYTES, POSE_ENTRY, VEHICLE_CODES } from '../../src/net/protocol';
+import { packMan, unpackMan } from '../../src/game/multiplayer';
+import { VEHICLE_ORDER } from '../../src/data/vehicles';
 
 const pose = (x: number, vx = 0, a = 'medium') => encodePose(a, x, 100, 0, 0, 0, 0, 1, vx, 0, 0, 1, 24);
 
@@ -193,6 +195,28 @@ describe('binary poses', () => {
     expect(burstDistance(burst, 2000, 100, 50)).toBeCloseTo(50, 3);
     // Behind the gun: as far as the gun is.
     expect(burstDistance(burst, -500, 100, 0)).toBeCloseTo(500, 3);
+  });
+});
+
+describe('someone on foot', () => {
+  it('fits the pose: weapon, where they look, kneeling and roped all come through', () => {
+    for (const arm of [0, 1, 2, 7]) for (const pitch of [-1.4, -0.2, 0, 0.7, 1.4]) for (const kneel of [false, true]) for (const roped of [false, true]) {
+      // The pose carries its spare number as a 32-bit float.
+      const m = unpackMan(Math.fround(packMan(arm, pitch, kneel, roped)));
+      expect([m.arm, m.kneel, m.roped]).toEqual([arm, kneel, roped]);
+      expect(m.pitch).toBeCloseTo(pitch, 1);
+    }
+  });
+
+  it('has a vehicle code of its own, after all the older ones', () => {
+    expect(VEHICLE_CODES.indexOf('rifleman')).toBe(19);
+    for (const id of VEHICLE_ORDER) expect(VEHICLE_CODES).toContain(id);
+  });
+
+  it('riding along is told to one player', () => {
+    expect(isEvent({ t: 'ev', e: { k: 'rd', to: 3, on: true } })).toBe(true);
+    expect(isEvent({ t: 'ev', e: { k: 'rd', to: 3 } })).toBe(false);
+    expect(isEvent({ t: 'ev', e: { k: 'rd', to: 'me', on: true } })).toBe(false);
   });
 });
 

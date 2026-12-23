@@ -35,6 +35,7 @@ afterEach(() => {
 function fakeGame() {
   const match = new Match('ctf', arena);
   return {
+    foot: { riding: 0, body: null, stay() {} }, playerRopes: [], squadView: { people: [] },
     combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {} },
     weather: { revision: 0 },
     team: 0,

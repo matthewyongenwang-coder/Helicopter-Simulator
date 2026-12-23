@@ -163,6 +163,18 @@ describe('taking and holding a compound', () => {
     expect(t).toBeLessThan(HOLD.take + 1);
   });
 
+  it('a player on foot in the yard takes it alone, and it comes back after they leave', () => {
+    const s = scene(1000, 14);
+    s.sim.takeAway(s.q);
+    s.combat.destroyCompound(s.c);
+    s.holds.man = { x: s.site.x, z: s.site.z };
+    const t = s.run(HOLD.take + 10, () => s.c.held);
+    expect(t).toBeLessThan(HOLD.take + 2);
+    s.holds.man = null;
+    s.run(2);
+    expect(s.c.held).toBe(false);
+  });
+
   it('not while there are enemies about', () => {
     const s = scene(1000, 14);
     s.combat.destroyCompound(s.c);

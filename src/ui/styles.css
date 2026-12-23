@@ -1334,6 +1334,8 @@ kbd {
 
 .banner {
   position: absolute;
+  /* Over the markers. */
+  z-index: 2;
   left: 50%;
   top: 36%;
   transform: translate(-50%, -50%);
@@ -3210,4 +3212,322 @@ kbd {
 }
 @media (prefers-reduced-motion: reduce) {
   .sx-box { transition: none; }
+}
+
+/* ---- On foot ------------------------------------------------------------------- */
+
+.foot-cross,
+.tube-sight,
+.foot-gun,
+.foot-body,
+.foot-prompt {
+  display: none;
+}
+#ui.on-foot .hud-flight,
+#ui.on-foot .hud-engine,
+#ui.on-foot .hud-weapons,
+#ui.on-foot .hud-forms,
+#ui.on-foot .reticle .ring,
+#ui.on-foot .reticle .dot {
+  display: none;
+}
+/* The weapon has the corner; the hints go to the middle, where the flight display is in an aircraft. */
+#ui.on-foot .hud-hint {
+  right: auto;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+}
+#ui.on-foot .hud-hint.old {
+  opacity: 0;
+}
+#ui.on-foot .foot-cross,
+#ui.on-foot .tube-sight {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  opacity: 0;
+  color: #fff;
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.95));
+  transition: opacity 90ms ease-out;
+}
+#ui.on-foot .foot-cross.on,
+#ui.on-foot .tube-sight.on {
+  opacity: 0.95;
+}
+.foot-cross.hot,
+.tube-sight.hot {
+  color: var(--danger) !important;
+}
+.foot-cross i {
+  position: absolute;
+  background: currentColor;
+}
+.foot-cross .n,
+.foot-cross .s {
+  width: 2px;
+  height: 9px;
+  left: -1px;
+}
+.foot-cross .n {
+  bottom: 0;
+}
+.foot-cross .s {
+  top: 0;
+}
+.foot-cross .e,
+.foot-cross .w {
+  width: 9px;
+  height: 2px;
+  top: -1px;
+}
+.foot-cross .e {
+  left: 0;
+}
+.foot-cross .w {
+  right: 0;
+}
+.foot-cross .c {
+  width: 2px;
+  height: 2px;
+  left: -1px;
+  top: -1px;
+}
+/* The launchers' sights: brackets with a post between them; the missile's close in as it locks. */
+.tube-sight i {
+  position: absolute;
+}
+.tube-sight .l,
+.tube-sight .r {
+  width: 13px;
+  height: 64px;
+  top: -32px;
+  border: 2px solid currentColor;
+}
+.tube-sight .l {
+  right: 40px;
+  border-right: 0;
+}
+.tube-sight .r {
+  left: 40px;
+  border-left: 0;
+}
+.tube-sight .p {
+  width: 2px;
+  height: 26px;
+  left: -1px;
+  top: 0;
+  background: currentColor;
+}
+.tube-sight.seeker .p {
+  width: 7px;
+  height: 7px;
+  left: -5px;
+  top: -5px;
+  background: none;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.tube-sight.seeker .l {
+  right: calc(66px - var(--lock, 0) * 34px);
+}
+.tube-sight.seeker .r {
+  left: calc(66px - var(--lock, 0) * 34px);
+}
+.tube-sight.locked {
+  color: var(--ok) !important;
+}
+.tube-sight span {
+  position: absolute;
+  top: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 600 0.8125rem/1 -apple-system, system-ui, sans-serif;
+}
+
+#ui.on-foot .foot-gun {
+  display: block;
+  right: 24px;
+  bottom: 20px;
+  text-align: right;
+}
+.foot-load {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 14px;
+}
+.foot-count {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+.foot-count b {
+  font-size: 3.5rem;
+  font-weight: 650;
+  line-height: 0.82;
+  letter-spacing: -0.045em;
+}
+.foot-count span {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--dim);
+}
+.foot-gun.low .foot-count b {
+  color: var(--warn);
+}
+.mag {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1.5px rgba(8, 8, 6, 0.8));
+}
+.mag-body {
+  fill: rgba(14, 13, 10, 0.62);
+  stroke: rgba(246, 243, 234, 0.8);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+.round {
+  fill: var(--accent);
+}
+.round.gone {
+  fill: rgba(246, 243, 234, 0.13);
+}
+.foot-name {
+  margin-top: 9px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+.foot-state {
+  position: relative;
+  height: 1.1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--warn);
+}
+.foot-state.busy {
+  color: var(--text);
+}
+.foot-state.busy::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  width: 112px;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(var(--p));
+  transform-origin: right;
+}
+.foot-racks {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 7px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.rack {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+}
+.rack.held {
+  color: var(--accent);
+}
+.rack.out {
+  opacity: 0.45;
+}
+
+#ui.on-foot .foot-body {
+  display: flex;
+  left: 22px;
+  bottom: 22px;
+  align-items: flex-end;
+  gap: 12px;
+}
+.foot-man {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 2px rgba(8, 8, 6, 0.8));
+}
+.foot-man circle {
+  fill: var(--text);
+  stroke: none;
+}
+.foot-bars {
+  width: 178px;
+}
+.foot-life {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.foot-life b {
+  font-size: 1.75rem;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.foot-life span {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--dim);
+}
+.foot-bar {
+  height: 5px;
+  margin-top: 6px;
+  background: rgba(10, 9, 6, 0.55);
+  box-shadow: 0 0 0 1px rgba(246, 243, 234, 0.22);
+}
+.foot-bar i {
+  display: block;
+  height: 100%;
+  background: var(--text);
+  transform-origin: left;
+}
+.foot-bar.breath {
+  height: 3px;
+  transition: opacity 300ms ease-out;
+}
+.foot-bar.breath i {
+  background: var(--friend);
+}
+.foot-bar.breath.full {
+  opacity: 0;
+}
+.foot-body.hurt .foot-life b {
+  color: var(--danger);
+}
+.foot-body.hurt .foot-bar.life i {
+  background: var(--danger);
+}
+
+#ui.riding .foot-gun,
+#ui.riding .foot-cross,
+#ui.riding .tube-sight {
+  display: none !important;
+}
+#ui.on-foot .foot-prompt.on {
+  position: absolute;
+  left: 50%;
+  bottom: 21%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  transform: translateX(-50%);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-shadow: var(--halo);
+}
+@media (max-width: 900px) {
+  .foot-racks {
+    display: none;
+  }
 }

@@ -1,5 +1,6 @@
 import { isAdminPassword } from '../data/admin';
-import { canTransform, isAdminVehicle, isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type HeliData, type VehicleKind } from '../data/vehicles';
+import { canTransform, isAdminVehicle, isFoot, isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type HeliData, type VehicleKind } from '../data/vehicles';
+import { ON_FOOT } from '../data/arms';
 import { OSPREY_GROUND, OSPREY_JET } from '../data/osprey';
 import { bombCount, LOADOUTS } from '../data/weapons';
 import { perksOf } from '../data/perks';
@@ -108,7 +109,7 @@ const derived = (id: string) => {
 };
 
 /** Hit points: damage taken scales with fragility, so toughness is its inverse (100 = standard). */
-const health = (id: string) => Math.round(100 / VEHICLES[id].damage.fragility);
+const health = (id: string) => Math.round(100 / (isFoot(VEHICLES[id]) ? ON_FOOT.frail : VEHICLES[id].damage.fragility));
 
 /** The squads of soldiers a vehicle has seats for, as a fact for the details panel. */
 const carries = (squads = 0): [string, string][] => (squads ? [['Carries', `${squads} squad${squads > 1 ? 's' : ''} of soldiers`]] : []);
@@ -136,7 +137,12 @@ const GROUND_STATS: Stat[] = [
   { label: 'Armour', get: (id) => gnd(id).armor.front, show: (v) => `${fmt(v)} mm front` },
   { label: 'Turret', get: (id) => gnd(id).turret.traverse, show: (v) => `${fmt(v)}°/s` },
 ];
-const statsOf = (kind: VehicleKind) => (kind === 'jet' ? JET_STATS : kind === 'ground' ? GROUND_STATS : STATS);
+const man = (id: string) => VEHICLES[id] as import('../data/soldiers').SoldierData;
+const FOOT_STATS: Stat[] = [
+  { label: 'Walk', get: (id) => man(id).move.walk * 3.6, show: (v) => `${fmt(v)} km/h` },
+  { label: 'Sprint', get: (id) => man(id).move.sprint * 3.6, show: (v) => `${fmt(v)} km/h` },
+];
+const statsOf = (kind: VehicleKind) => (kind === 'foot' ? FOOT_STATS : kind === 'jet' ? JET_STATS : kind === 'ground' ? GROUND_STATS : STATS);
 const groupOf = (kind: VehicleKind) => VEHICLE_GROUPS.find((g) => g.kind === kind)!.ids;
 const statMax = (kind: VehicleKind, i: number) => Math.max(...groupOf(kind).map((id) => statsOf(kind)[i].get(id)));
 /** The admin vehicle is off the scale, so it does not set it. */
@@ -147,6 +153,7 @@ const KIND_COPY: Record<VehicleKind, { start: string; supply: string; team: stri
   heli: { start: 'Helipad, or in the air', supply: 'Green-cross supply fields and the helipad you started from. Land and hold still.', team: 'Team helipad' },
   jet: { start: 'Air base runway, or in the air', supply: 'The green arming pad at either end of any runway. Land and stop on it.', team: 'Team runway' },
   ground: { start: 'Motor pool, or the nearest road', supply: 'Motor pools and roadside fuel points. Drive onto the apron and stop.', team: 'Team motor pool' },
+  foot: { start: 'Ground your side holds, a helipad or a motor pool', supply: 'Any supply point, or ground your side holds. Stand still by it.', team: 'Team base' },
 };
 
 // ---- Pages ---------------------------------------------------------------------------
@@ -175,6 +182,8 @@ export class Menu {
   private pageEls = new Map<PageId, HTMLElement>();
   private cards = el('div', { class: 'cards', role: 'listbox', 'aria-label': 'Vehicles' });
   private payloadNode: HTMLElement | null = null;
+  /** Fuel and payload: nothing to set on foot. */
+  private loadPanel = el('div', { class: 'panel' });
   private details = el('aside', { class: 'details', 'aria-live': 'polite', 'aria-label': 'Vehicle details' });
   /** Vehicle whose details are on show (the last one pointed at). */
   private shown: string | null = null;
@@ -284,10 +293,11 @@ export class Menu {
     const payload = this.range('Payload', () => s.payload, (v) => (s.payload = v), (v) => `${fmt(this.payloadKg(v))} kg`);
     this.payloadVal = payload.refresh;
     this.payloadNode = payload.node;
+    this.loadPanel.replaceChildren(el('div', { class: 'panel-title' }, 'Load'), fuel.node, payload.node);
     return el('div', { class: 'deploy' },
       el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Vehicle'), this.chosen),
       el('div', { class: 'panel grow' }, el('div', { class: 'panel-title' }, 'Start location'), this.listPads, this.supplyNote),
-      el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Load'), fuel.node, payload.node),
+      this.loadPanel,
     );
   }
 
@@ -625,7 +635,12 @@ export class Menu {
             ['Crew', `${Math.round(d.mass.crew / 90)}`],
             ...(this.host.squads ? carries(d.squads) : []),
           ]
-          : [];
+          : isFoot(d)
+            ? [
+              ['Carries', 'All three weapons at once'],
+              ['Vehicles', 'Get in and out of any that stands still'],
+            ]
+            : [];
     const main = l?.cannon ? `${l.cannon.name}` : l?.gun ? l.gun.name : 'None';
     const mainSub = l?.cannon ? l.cannon.shells.map((q) => `${q.ammo} ${q.short}`).join(' · ') : l?.gun ? `${fmt(l.gun.ammo)} rounds` : 'Unarmed';
     const missileSub = l?.missile ? (l.missile.guidance === 'saclos' ? 'Wire-guided' : l.missile.guidance === 'air' ? 'Air targets' : 'Lock-on') : 'Unarmed';
@@ -646,7 +661,12 @@ export class Menu {
           el('ul', { class: 'perk-list' }, ...perksOf(id).map((pk) =>
             el('li', { class: 'perk' }, el('span', { class: 'perk-name' }, pk.name), el('span', { class: 'perk-text' }, pk.text)))),
         ),
-        bomber
+        l?.arms
+          ? el('div', { class: 'arms' },
+            tile('health', 'Health', `${hp}`, 'HP'),
+            ...l.arms.map((a) => tile(a.look === 'rifle' ? 'gun' : 'missile', a.short, String(a.mag + a.spare), a.look === 'rifle' ? `rounds, ${a.mag} a magazine` : a.missile ? 'locks on to aircraft' : 'against armour')),
+          )
+          : bomber
           ? el('div', { class: 'arms' },
             tile('health', 'Health', `${hp}`, 'HP'),
             tile('missile', 'Bombs', String(bombCount(l)), `${l.bombs!.length} types`),
@@ -693,12 +713,13 @@ export class Menu {
     const d = VEHICLES[this.aircraft];
     // Payload is a helicopter thing (cargo and passengers).
     if (this.payloadNode) this.payloadNode.style.display = isHeli(d) ? '' : 'none';
+    this.loadPanel.style.display = isFoot(d) ? 'none' : '';
     this.summary.replaceChildren(
       el('span', { class: 'summary-label' }, 'Ready'),
       el('span', { class: 'summary-name' }, d.name),
       el('span', { class: 'summary-pad' }, this.host.session === 'multi'
         // A match starts every vehicle at the team's base.
-        ? KIND_COPY[kindOf(d)].team
+        ? isFoot(d) ? this.start?.name ?? KIND_COPY.foot.team : KIND_COPY[kindOf(d)].team
         : this.start?.name ?? 'No start found'),
     );
   }
