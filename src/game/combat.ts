@@ -5,9 +5,10 @@ import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
 import type { CraterField } from '../world/craters';
 import { newSolidHit, type SolidHit } from './colliders';
-import { ON_FOOT, type HandArm } from '../data/arms';
+import { GRENADES, ON_FOOT, type HandArm } from '../data/arms';
 import { FIRE, GUNS } from '../data/squads';
 import type { FormKind } from '../data/vehicles';
+import { Grenades } from './grenades';
 import { Hands } from './hands';
 import { NO_PERKS, perkEffects, perkLoadout, type PerkEffects } from '../data/perks';
 
@@ -107,6 +108,9 @@ export interface CombatInput {
   artyLaid?: boolean;
   /** On foot: sights up, a fresh pull of the trigger, reload, and a weapon picked by number (−1: the next one). */
   aimed?: boolean;
+  /** On foot: a grenade thrown. */
+  frag?: boolean;
+  smoke?: boolean;
   pull?: boolean;
   reload?: boolean;
   arm?: number;
@@ -445,9 +449,13 @@ export type CombatEvent =
   | { type: 'handFire'; arm: HandArm; x: number; y: number; z: number; dx: number; dy: number; dz: number }
   | { type: 'reload'; arm: HandArm }
   | { type: 'draw'; arm: HandArm }
+  /** A grenade leaves this player's hand, bounces, or a smoke grenade opens. */
+  | { type: 'toss'; x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number; smoke: boolean }
+  | { type: 'clink'; x: number; y: number; z: number }
+  | { type: 'smokeOut'; x: number; y: number; z: number }
   /** The missile in hand has nothing locked. */
   | { type: 'noLock' }
-  | { type: 'empty'; weapon: 'gun' | 'missile' | 'flares' | 'bombs' };
+  | { type: 'empty'; weapon: 'gun' | 'missile' | 'flares' | 'bombs' | 'grenades' };
 
 interface PendingBlast {
   t: number;
@@ -629,7 +637,7 @@ export class Combat {
     this.perk = perkEffects(aircraftId);
     this.loadout = perkLoadout(aircraftId, this.matchRules ? matchLoadout(aircraftId, base) : base);
     this.mountBase = null;
-    this.hands = this.loadout.arms ? new Hands(this.loadout.arms) : null;
+    this.hands = this.loadout.arms ? new Hands(this.loadout.arms, this.loadout.grenades) : null;
     this.takeUp();
     this.flashes.length = 0;
     this.gunAmmo = this.loadout.gun?.ammo ?? 0;
@@ -658,6 +666,7 @@ export class Combat {
     this.chaff.length = 0;
     this.bullets.length = 0;
     this.missiles.length = 0;
+    this.grenades.clear();
     this.flares.length = 0;
     this.pending.length = 0;
     this.events.length = 0;
@@ -724,7 +733,7 @@ export class Combat {
   spread(p: PlayerState, aimed: boolean): number {
     const H = this.hands, a = this.inHand;
     if (!H || !a) return 0;
-    return (aimed ? a.aimed : a.hip * (1 - 0.35 * (p.kneel ?? 0))) * (1 + Math.hypot(p.vx, p.vz) * 0.16) + H.bloom * (aimed ? 0.35 : 1);
+    return (aimed ? a.aimed : a.hip * (1 - 0.35 * (p.kneel ?? 0))) * (a.look === 'machinegun' && (p.kneel ?? 0) > 0.5 ? 0.5 : 1) * (1 + Math.hypot(p.vx, p.vz) * 0.16) + H.bloom * (aimed ? 0.35 : 1);
   }
 
   /** True when every gun, rail and flare bucket is full. */
@@ -867,6 +876,7 @@ export class Combat {
 
   /** True when nothing but air lies between two points. */
   lineOfSight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    if (this.grenades.veiled(ax, ay, az, bx, by, bz)) return false;
     const d = Math.hypot(bx - ax, bz - az);
     const n = Math.max(6, Math.min(36, Math.ceil(d / 70)));
     for (let k = 1; k < n; k++) {
@@ -885,7 +895,7 @@ export class Combat {
       const t = k / n;
       if (ay + (by - ay) * t < this.surface(ax + (bx - ax) * t, az + (bz - az) * t) + 0.2) return false;
     }
-    return !this.blocked(ax, ay, az, bx, by, bz, at);
+    return !this.grenades.veiled(ax, ay, az, bx, by, bz) && !this.blocked(ax, ay, az, bx, by, bz, at);
   }
 
   /** Something solid between two points: a building, a tree, or a compound's walls and what stands inside them. */
@@ -931,6 +941,7 @@ export class Combat {
     this.releaseRounds();
     this.updateBullets(dt, p);
     this.updateMissiles(dt, p);
+    this.updateGrenades(dt);
     this.updatePending(dt);
     this.incoming = this.extraIncoming;
     for (const m of this.missiles) if (chasesPlayer(m)) this.incoming++;
@@ -1498,6 +1509,7 @@ export class Combat {
     const a = this.inHand!;
     if (H.update(dt)) this.takeUp();
     if (!p.alive) return;
+    if (input.frag || input.smoke) this.toss(p, !input.frag, input, H);
     if (input.reload && H.reload()) this.events.push({ type: 'reload', arm: a });
     if (!input.gun || !H.ready) return;
     if (!a.auto && !input.pull) return;
@@ -1526,6 +1538,48 @@ export class Combat {
     if (H.mags[H.i] <= 0 && H.reload()) this.events.push({ type: 'reload', arm: a });
   }
 
+  /** A grenade, thrown the way the player looks and a little up. */
+  private toss(p: PlayerState, smoke: boolean, input: CombatInput, H: Hands): void {
+    if (!input.ray) return;
+    if (!H.toss(smoke, GRENADES.busy)) {
+      if (H.bag[smoke ? 1 : 0] <= 0) this.events.push({ type: 'empty', weapon: 'grenades' });
+      return;
+    }
+    const r = input.ray, k = GRENADES.speed, h = Math.hypot(r.dx, r.dz) || 1;
+    // From beside the head, but never from the far side of a wall in front of it.
+    const ey = p.eyeY ?? p.y + 0.7, sx = p.x - (r.dz / h) * 0.2 + r.dx * 0.35, sy = ey + r.dy * 0.35, sz = p.z + (r.dx / h) * 0.2 + r.dz * 0.35;
+    const shut = this.occluded(p.x, ey, p.z, sx, sy, sz);
+    const g = {
+      x: shut ? p.x : sx, y: shut ? ey : sy, z: shut ? p.z : sz,
+      vx: r.dx * k + p.vx * 0.7, vy: r.dy * k + GRENADES.lift, vz: r.dz * k + p.vz * 0.7, fuse: smoke ? GRENADES.smokeFuse : GRENADES.fuse, smoke,
+    };
+    this.grenades.throw({ ...g, remote: false });
+    this.events.push({ type: 'toss', ...g });
+  }
+
+  /** Another player's grenade: it flies here too, and their game does the harm. */
+  addRemoteGrenade(x: number, y: number, z: number, vx: number, vy: number, vz: number, fuse: number, smoke: boolean): void {
+    this.grenades.throw({ x, y, z, vx, vy, vz, fuse, smoke, remote: true });
+  }
+
+  /** Grenades in the air and on the ground, and smoke. */
+  readonly grenades = new Grenades({
+    surface: (x, z) => this.surface(x, z),
+    wall: (ax, ay, az, bx, by, bz, out) => (this.solids?.test(ax, ay, az, bx, by, bz, out) ? 'face' : this.walled(ax, ay, az, bx, by, bz, true) ? 'across' : null),
+  });
+
+  private updateGrenades(dt: number): void {
+    for (const { type, g } of this.grenades.update(dt)) {
+      if (type === 'clink') this.events.push({ type: 'clink', x: g.x, y: g.y, z: g.z });
+      else if (type === 'smoke') this.events.push({ type: 'smokeOut', x: g.x, y: g.y, z: g.z });
+      else if (!g.remote) {
+        const F = GRENADES.frag;
+        this.events.push({ type: 'explosion', x: g.x, y: g.y + 0.15, z: g.z, size: F.size });
+        this.blastAll({ damage: F.damage, splash: F.radius, pen: F.pen } as Bullet, g.x, g.y + 0.15, g.z);
+      }
+    }
+  }
+
   /** A round from the shoulder toward what the sights are on, allowing for its drop. */
   private fireHand(p: PlayerState, a: HandArm, aimed: boolean, H: Hands): void {
     const ey = p.eyeY ?? p.y + 0.7, t = this.aim;
@@ -1536,8 +1590,9 @@ export class Combat {
     dy += 0.5 * G * tof * tof;
     l = Math.hypot(dx, dy, dz) || 1;
     dx /= l; dy /= l; dz /= l;
-    const s = this.spread(p, aimed);
-    dx += this.gauss() * s; dy += this.gauss() * s; dz += this.gauss() * s;
+    // Shot spreads round the way the barrel points; a single round strays from it.
+    const s = this.spread(p, aimed), stray = a.pellets ? 0 : s, tx = dx, ty = dy, tz = dz;
+    dx += this.gauss() * stray; dy += this.gauss() * stray; dz += this.gauss() * stray;
     l = Math.hypot(dx, dy, dz) || 1;
     dx /= l; dy /= l; dz /= l;
     // From beside the cheek, a little ahead.
@@ -1545,6 +1600,13 @@ export class Combat {
     const x = p.x + rx * 0.1 + dx * 0.55, y = ey - 0.09 + dy * 0.55, z = p.z + rz * 0.1 + dz * 0.55;
     H.shot(a, this.rand);
     const rocket = a.blast !== undefined;
+    for (let n = 1; n < (a.pellets ?? 0); n++) {
+      const qx = tx + this.gauss() * s, qy = ty + this.gauss() * s, qz = tz + this.gauss() * s, ql = (Math.hypot(qx, qy, qz) || 1) / a.speed;
+      const q: Bullet = { x, y, z, vx: qx / ql, vy: qy / ql, vz: qz / ql, life: a.life, owner: Owner.Player, damage: a.damage, splash: 0, pen: a.pen, flesh: a.flesh, tracer: false, nearMissed: true };
+      this.bullets.push(q);
+      // The others see a few of them.
+      if (this.recordShots && n % 3 === 0) this.firedRounds.push(q.x, q.y, q.z, q.vx, q.vy, q.vz, this.time, 0);
+    }
     const b: Bullet = {
       x, y, z, vx: dx * a.speed, vy: dy * a.speed, vz: dz * a.speed,
       life: a.life, owner: Owner.Player, damage: a.damage, splash: a.splash, pen: a.pen, flesh: a.flesh,
@@ -1575,7 +1637,7 @@ export class Combat {
     const p = this.lastP;
     if (p?.foot && p.alive) {
       const k = share(p.x, p.y, p.z, 1.8);
-      if (k >= 0.02) this.hitPlayer(k, 'Caught in your own blast', 0, x, z, false);
+      if (k >= 0.02) this.hitPlayer(k * this.perk.blastTaken, 'Caught in your own blast', 0, x, z, false);
     }
   }
 

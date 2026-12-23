@@ -21,10 +21,14 @@ export class Hands {
   /** Recoil not yet given to the view, radians: the game takes it. */
   kickUp = 0;
   kickSide = 0;
+  /** Grenades left to throw, and how many there are when full: frags, then smoke. */
+  readonly bag: [number, number];
   private wait = 0;
   private acc: number[];
+  private bagAcc = 0;
 
-  constructor(readonly arms: readonly HandArm[]) {
+  constructor(readonly arms: readonly HandArm[], readonly bagFull: readonly [number, number] = [0, 0]) {
+    this.bag = [...bagFull];
     this.mags = arms.map((a) => a.mag);
     this.spares = arms.map((a) => a.spare);
     this.acc = arms.map(() => 0);
@@ -36,7 +40,7 @@ export class Hands {
   }
 
   get full(): boolean {
-    return this.arms.every((a, i) => this.mags[i] >= a.mag && this.spares[i] >= a.spare);
+    return this.bag.every((n, i) => n >= this.bagFull[i]) && this.arms.every((a, i) => this.mags[i] >= a.mag && this.spares[i] >= a.spare);
   }
 
   /** Share of everything carried that is left, by weapon (0 to 1 altogether). */
@@ -85,6 +89,17 @@ export class Hands {
     return true;
   }
 
+  /** Throw a grenade: the weapon goes down and comes up again. False when none is left or the hands are busy. */
+  toss(smoke: boolean, busy: number): boolean {
+    const i = smoke ? 1 : 0;
+    if (this.bag[i] <= 0 || this.drawing > 0.05) return false;
+    this.bag[i]--;
+    this.reloading = 0;
+    this.bloom = 0;
+    this.drawing = Math.max(this.arm.draw, busy);
+    return true;
+  }
+
   /** One round gone. */
   shot(a: HandArm, rand: () => number): void {
     this.mags[this.i]--;
@@ -97,6 +112,11 @@ export class Hands {
 
   /** Give back `share` of everything carried: magazines first. */
   restock(share: number): void {
+    this.bagAcc += share * 3;
+    if (this.bagAcc >= 1) {
+      this.bagAcc = 0;
+      this.bag.forEach((n, i) => (this.bag[i] = Math.min(this.bagFull[i], n + 1)));
+    }
     this.arms.forEach((a, i) => {
       const all = a.mag + a.spare, have = this.mags[i] + this.spares[i];
       if (have >= all) return;

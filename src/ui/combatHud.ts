@@ -267,9 +267,9 @@ export class CombatHud {
         else this.say('Orbit broken off · sensor released', 'info');
       }
       else if (e.type === 'empty') {
-        const msg = e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'bombs' ? 'No bombs left' : e.weapon === 'missile' ? (c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
+        const msg = e.weapon === 'grenades' ? 'No more of those grenades' : e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'bombs' ? 'No bombs left' : e.weapon === 'missile' ? (c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
         // Point the way to a reload, once in a while.
-        const hint = this.emptyHint <= 0 && (e.weapon !== 'missile' || !!c.loadout.missile);
+        const hint = this.emptyHint <= 0 && e.weapon !== 'grenades' && (e.weapon !== 'missile' || !!c.loadout.missile);
         if (hint) this.emptyHint = 20;
         this.say(hint ? `${msg} · ${SUPPLY_TEXT[f.kind].hint}` : msg, 'warn');
       }

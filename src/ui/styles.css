@@ -3509,6 +3509,75 @@ kbd {
   background: var(--danger);
 }
 
+.mag-cap {
+  fill: rgba(246, 243, 234, 0.72);
+}
+.rack.throw:not(.throw ~ .throw) {
+  margin-left: 12px;
+}
+.foot-aid {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  white-space: nowrap;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ok);
+  text-shadow: var(--halo);
+}
+.foot-aid:empty {
+  display: none;
+}
+/* Through the scope: a bright circle in the dark of the tube, its edge soft like glass out of focus. */
+.foot-scope {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, transparent 40.5vh, rgba(3, 4, 4, 0.55) 42vh, #030404 44vh);
+  transition: opacity 70ms ease-out;
+}
+#ui.on-foot .foot-scope.on {
+  visibility: visible;
+  opacity: 1;
+}
+.scope-glass {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 86vh;
+  height: 86vh;
+  transform: translate(-50%, -50%);
+}
+.scope-wires {
+  width: 100%;
+  height: 100%;
+}
+.scope-wires .fine {
+  stroke: rgba(6, 7, 7, 0.92);
+  stroke-width: 0.28;
+}
+.scope-wires .post {
+  stroke: #050606;
+  stroke-width: 1.7;
+}
+.scope-wires .spot {
+  fill: var(--danger);
+}
+.scope-glass span {
+  position: absolute;
+  left: 57%;
+  top: 55%;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #fff;
+  text-shadow: var(--halo);
+}
+.foot-scope.hot span {
+  color: var(--danger);
+}
+
+#ui.riding .foot-scope,
 #ui.riding .foot-gun,
 #ui.riding .foot-cross,
 #ui.riding .tube-sight {

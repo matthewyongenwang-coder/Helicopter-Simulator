@@ -4,6 +4,7 @@ import { canTransform, isFoot, isGround, isGunship, isHeavyAircraft, isHeli, isJ
 import { ON_FOOT } from '../data/arms';
 import { NAV, TRANSPORT } from '../data/squads';
 import { bombCount, MATCH_RULES } from '../data/weapons';
+import { Aid, type Helper } from './aid';
 import { packIds, Trees } from './trees';
 import type { VehicleFeed } from '../render/cockpit';
 import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
@@ -46,8 +47,10 @@ import { Transport, type TransportEvent } from './transport';
 import { WeatherSystem } from './weather';
 import { WorldEnvironment } from './worldEnv';
 import { CraterField } from '../world/craters';
-import { BuildingDamage, type BuildingEvent } from './buildings';
+import { BuildingDamage, buildingId, type BuildingEvent } from './buildings';
 import { BuildingView } from '../render/buildingView';
+import { InteriorView } from '../render/interiorView';
+import { Interiors } from './interiors';
 import { armourFace } from './armour';
 import { SquadNav } from './squadNav';
 import { SquadSim, type Rope } from './squads';
@@ -153,6 +156,10 @@ export class Game {
   /** Trees in the way, and those felled (never to grow back). */
   readonly trees: Trees;
   readonly buildingView: BuildingView;
+  /** Buildings with a way in, open round anyone on foot. */
+  readonly interiors: Interiors;
+  /** Other players on foot (set by Multiplayer): the buildings round them are open here too. */
+  readonly footfall: { x: number; z: number }[] = [];
   /** Infantry: squads on foot, and what they look like. */
   readonly squads: SquadSim;
   readonly squadView: SquadView;
@@ -248,6 +255,10 @@ export class Game {
   onReshape: (() => void) | null = null;
   /** Called each frame after the origin moves and before combat effects are drawn (multiplayer). */
   onNet: ((dt: number) => void) | null = null;
+  /** The other players, for a medic or an engineer among them (set by Multiplayer). */
+  mates: (() => Iterable<Helper>) | null = null;
+  /** Medics and engineers at work on and near this player. */
+  readonly aid = new Aid();
   /** Where everyone else in the match is, so a start can keep clear of them (set by Multiplayer). */
   others: (() => { x: number; y: number; z: number }[]) | null = null;
   /** Events from other pilots' worlds, shown with this frame's combat effects. */
@@ -315,8 +326,12 @@ export class Game {
       onStructures: (key, cell) => {
         this.buildings.restore(key, cell.colliders, cell.x0, cell.z0);
         this.env.colliders.add(key, cell.x0, cell.z0, cell.colliders);
+        this.interiors.addCell(key, cell);
       },
-      onRemove: (key) => this.env.colliders.remove(key),
+      onRemove: (key) => {
+        this.interiors.removeCell(key);
+        this.env.colliders.remove(key);
+      },
       onForest: (cell) => this.trees.addCell(cell),
       onForestRemove: (cx, cz) => this.trees.removeCell(cx, cz),
       isFelled: (key) => this.trees.felled.has(key),
@@ -338,6 +353,7 @@ export class Game {
     };
     this.combatView = new CombatView(this.engine, this.effects, this.combat, (x, z) => this.combat.surface(x, z, 30));
     this.buildingView = new BuildingView(this.engine, this.effects, this.combatView, this.props);
+    this.interiors = new Interiors(this.env.colliders, (x, z) => this.world.height(x, z), (cell, lx, lz) => !!this.buildings.buildings.get(buildingId(cell, lx, lz))?.down, new InteriorView(this.engine, this.props));
     const nav = new SquadNav((tx, tz, done) => {
       // After the world close by (its cells count 0.35 to 1.2 a metre), before the far distance.
       this.pool.submit({ type: 'nav', tx, tz }, () => 600, (res) => res.type === 'nav' && done(res.tile));
@@ -581,7 +597,7 @@ export class Game {
       this.foot.park();
       (this.model as VehicleModel | undefined) = undefined;
     }
-    this.spawn(VEHICLES.rifleman!, at, 0, 0, {});
+    this.spawn(VEHICLES[this.foot.as] ?? VEHICLES.rifleman!, at, 0, 0, {});
     // The world round here is already loaded.
     this.ready = true;
   }
@@ -597,6 +613,19 @@ export class Game {
     this.input.attach(sim, () => this.sim.actions.releaseAll());
     this.fit(data, sim.body.att.heading);
     this.onSpawn?.();
+  }
+
+  /** Open the buildings round everyone on foot. Someone in one that comes down goes with it. */
+  private enterable(events: BuildingEvent[]): void {
+    const me = this.foot.riding ? null : this.foot.body;
+    if (me && !me.destroyed) for (const e of events) {
+      if (e.type !== 'collapsed' || e.quiet) continue;
+      const b = e.b, dx = me.pos.x - b.x, dz = me.pos.z - b.z;
+      if (Math.abs(dx * b.cos + dz * b.sin) < b.hx && Math.abs(-dx * b.sin + dz * b.cos) < b.hz && me.pos.y < b.base + b.height + 3) me.takeHit(2, 'Buried by a falling building');
+    }
+    const near = [...this.footfall];
+    if (me) near.push(me.pos);
+    this.interiors.update(near);
   }
 
   /** Rotors, wheels and lights of an empty vehicle. */
@@ -620,6 +649,7 @@ export class Game {
     this.effects.reset();
     this.combat.matchRules = !!this.match;
     this.env.groundVehicle = isGround(data) || isFoot(data);
+    this.env.colliders.walkIn = isFoot(data);
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
@@ -822,6 +852,7 @@ export class Game {
     this.swaps = S.swaps;
     this.aircraft = specFor(this.aircraft.id, S.bodyForm)!;
     this.env.groundVehicle = isGround(this.aircraft) || isFoot(this.aircraft);
+    this.env.colliders.walkIn = isFoot(this.aircraft);
     this.combat.remount(S.bodyForm);
     this.supply.serve(S.bodyForm, this.match ? this.team : null);
     rig.freeAim = isGround(this.aircraft);
@@ -920,6 +951,10 @@ export class Game {
       this.checkBounds(dt);
       this.supply.update(dt, h, this.combat);
       this.fieldRepair.update(dt, h, this.combat.perk);
+      this.aid.update(dt, {
+        me: h, spec: this.aircraft, team: this.team, riding: !!this.foot.riding, mates: this.match ? this.mates?.() ?? null : null,
+        squads: this.squads.squads, revive: this.match || this.online ? null : (q) => this.squads.revive(q), parked: this.foot.parked,
+      });
     } else {
       this.supply.update(0, h, this.combat);
       // Keys pressed while paused or in the menu still reach the shell (pause, controls…).
@@ -1329,7 +1364,7 @@ export class Game {
     const secondary = live && (this.missileHeld || this.sim.actions.isHeld('fireMissile'));
     const L = c.loadout;
     inp.arm = undefined;
-    inp.reload = false;
+    inp.reload = inp.frag = inp.smoke = false;
     if (man) {
       inp.cannon = inp.missile = inp.missileHeld = false;
       inp.gun = primary;
@@ -1452,6 +1487,7 @@ export class Game {
     // world as everyone else.
     this.dig(this.paused ? this.combatEvents.filter((e) => 'remote' in e && e.remote) : this.combatEvents);
     const bev = this.buildings.takeEvents();
+    this.enterable(bev);
     for (const e of bev) if (e.type === 'collapsed' && !e.remote) this.collapsedHere.push(e.b.id);
     this.buildingEvents = bev;
     if (this.collapsedHere.length > 50) this.collapsedHere.splice(0, this.collapsedHere.length - 50);

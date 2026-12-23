@@ -370,6 +370,11 @@ kills, one player takes a zone, rides in the other's helicopter, goes down a rop
 - Rides are only with players. Getting out in a match sends your own vehicle away; an empty one would have to be shared.
 - Someone riding has nothing to do but look round. Door guns are not built.
 
+- Interiors, classes and grenades: every gun of the five classes fires and reloads in Chromium, and someone on foot walks into a city
+  building and a house and up the stairs in both. In a hilly city most houses stay shut, because the floor would not
+  meet the street; in towns on flat ground 80 to 100% of houses open.
+- Squads do not go into buildings, and grenades do not go through windows of buildings that are shut.
+
 ## Admin Osprey
 
 An Osprey that turns from helicopter to jet to ground vehicle, unlocked by a password in the

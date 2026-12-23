@@ -1,5 +1,5 @@
 import { isHeli, kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
-import type { ArmLook } from '../data/arms';
+import { isTube, type ArmLook } from '../data/arms';
 import type { AircraftVisual } from '../data/aircraftVisual';
 import { Warn } from '../sim/types';
 import type { SynthJob, SynthTake } from './synthWorker';
@@ -30,6 +30,16 @@ export interface AudioFrame {
   /** The Osprey: how hard the motors that change its shape are working, 0–1. */
   servo?: number;
 }
+
+/** How each gun in the hands sounds: the recording, its level and speed, the thump in the shoulder, the action's pitch. */
+const GUN_SOUND = {
+  rifle: ['gun7', 0.6, 1, 0.13, 3400],
+  smg: ['gun7', 0.4, 1.32, 0.07, 4000],
+  pistol: ['gun7', 0.46, 1.18, 0.09, 3700],
+  machinegun: ['gun7', 0.66, 0.9, 0.16, 2700],
+  marksman: ['gun12', 0.62, 1.12, 0.22, 3000],
+  shotgun: ['gun12', 0.72, 0.86, 0.32, 2200],
+} as const;
 
 /**
  * Engine and rotor sound synthesised with Web Audio, no samples.
@@ -673,10 +683,16 @@ export class FlightAudio {
   /** A shot from the weapon in our own hands: rifle, rocket or missile. */
   handShot(look: ArmLook): void {
     if (!this.ctx) return;
-    if (look === 'rifle') {
-      this.shot('gun7', 0.6, { dest: this.boomBus, send: 0.3 });
-      this.thump(0.13, 170, 70, 0.045, 0, this.master);
-      this.noiseHit(0.05, 'bandpass', 3400, 2200, 0.03, 0.035, 2.4, true);
+    if (!isTube(look)) {
+      // Small calibres crack higher and shorter; the shotgun and the marksman's rifle are heavier. Then the action.
+      const [take, level, rate, low, action] = GUN_SOUND[look as keyof typeof GUN_SOUND];
+      this.shot(take, level, { dest: this.boomBus, send: 0.3, rate });
+      this.thump(low, 170 * Math.min(1, rate), 70 * Math.min(1, rate), 0.045 + low * 0.1, 0, this.master);
+      this.noiseHit(0.05, 'bandpass', action, action * 0.65, 0.03, 0.035, 2.4, true);
+      if (look === 'shotgun') {
+        this.noiseHit(0.17, 'bandpass', 1500, 900, 0.05, 0.2, 1.8, true);
+        this.noiseHit(0.2, 'bandpass', 2300, 1500, 0.045, 0.4, 2, true);
+      }
       return;
     }
     this.shot('rocket', 0.85, { dest: this.boomBus, send: 0.3 });
@@ -689,7 +705,11 @@ export class FlightAudio {
       this.noiseHit(level, 'bandpass', f, f * 0.55, 0.035, at, 2.6, true);
       this.noiseHit(level * 0.7, 'lowpass', 520, 180, 0.05, at, 1.2, true);
     };
-    if (look === 'rifle') {
+    if (look === 'shotgun') {
+      // Shells thumbed in one at a time.
+      for (let k = 0; k < 5; k++) clack(time * (0.14 + 0.15 * k), 0.13, 1500 + 90 * k);
+      clack(time * 0.92, 0.22, 2100);
+    } else if (!isTube(look)) {
       clack(time * 0.22, 0.16, 2100);
       this.noiseHit(0.05, 'bandpass', 900, 500, 0.16, time * 0.3, 1, true);
       clack(time * 0.72, 0.22, 1700);
@@ -699,6 +719,23 @@ export class FlightAudio {
       this.noiseHit(0.1, 'lowpass', 700, 200, 0.2, time * 0.12, 1, true);
       clack(time * 0.6, 0.2, 1100);
       clack(time * 0.85, 0.22, 1500);
+    }
+  }
+
+  /** A grenade: its pin and lever, a bounce off something, or smoke hissing out. */
+  grenade(what: 'throw' | 'clink' | 'hiss', dist = 0, pan = 0): void {
+    const k = 1 / (1 + dist / 9);
+    if (k < 0.04) return;
+    if (what === 'throw') {
+      this.noiseHit(0.1, 'bandpass', 4200, 3600, 0.02, 0, 5, true);
+      this.noiseHit(0.09, 'bandpass', 900, 380, 0.16, 0.05, 0.8, true);
+      this.noiseHit(0.07, 'bandpass', 3100, 2500, 0.03, 0.2, 4, true);
+    } else if (what === 'clink') {
+      this.noiseHit(0.22 * k, 'bandpass', 2700 + Math.random() * 700, 2000, 0.045, 0, 6, true);
+      this.noiseHit(0.15 * k, 'lowpass', 500, 200, 0.05, 0, 1, true);
+    } else {
+      this.shot('rocket', 0.1 * k, { distance: dist, pan, rate: 1.7 });
+      this.noiseHit(0.13 * k, 'bandpass', 5200, 3400, 3.2, 0.02, 0.7, true);
     }
   }
 

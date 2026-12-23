@@ -182,6 +182,13 @@ One seed drives everything. All generation is a deterministic function of positi
   they look up or down, kneeling and roped (`packMan`). Someone riding along is sent as if in the menu,
   so there is only the vehicle to see and hit, and the driver hears of it with `rd`.
 - A long line cannot be tested against the colliders in one go, so aim on foot goes in 150 m stretches.
+- `Interiors` (`src/game/interiors.ts`) swaps the solid box of a building near someone on foot for the walls, floors
+  and stairs that `interior()` makes (`src/world/interiors.ts`), and swaps it back when everyone has gone. The same
+  numbers place the doors and windows in the building shaders. `InteriorView` draws one mesh for each open building.
+- Only someone on foot may walk in: `ColliderSet.walkIn` is off for vehicles, which still meet the solid box.
+- `Grenades` (`src/game/grenades.ts`) moves grenades in small fixed steps and answers whether smoke hides one point from
+  another. `Combat.sight` and `lineOfSight` ask it, so everything that looks for a target is blinded alike.
+- `Aid` (`src/game/aid.ts`): medics and engineers. The one who is hurt does the sum.
 
 ## Multiplayer (`src/net`, `relay/`)
 

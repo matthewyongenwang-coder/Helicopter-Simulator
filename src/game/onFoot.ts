@@ -72,9 +72,13 @@ export class OnFoot {
   say: ((text: string, tone: 'info' | 'warn') => void) | null = null;
   /** The vehicle last used of each kind, and the one this soldier got out of. */
   readonly last: Partial<Record<FormKind, string>> = {};
+  /** The soldier last played: who gets out of a vehicle. */
+  as = 'rifleman';
   from: { data: VehicleSpec; pad: SpawnPoint } | null = null;
   private kit: { hands: Hands | null; health: number } | null = null;
   private reload = false;
+  private frag = false;
+  private smoke = false;
   private arm: number | undefined;
   private trigger = false;
   private look = 0;
@@ -160,13 +164,14 @@ export class OnFoot {
     this.offer = null;
     this.offerIn = 0;
     this.deadFor = -1;
-    this.reload = this.trigger = false;
+    this.reload = this.trigger = this.frag = this.smoke = false;
     this.arm = undefined;
     this.g.rig.foot = this.body ? this.cam : null;
     if (!this.body) this.view.hide();
     else this.look = Math.random();
     const d = this.g.aircraft, k = kindOf(d);
     if (k !== 'foot') this.last[k] = d.id;
+    else this.as = d.id;
   }
 
   /** A key that means something else on foot. True when it has been dealt with. */
@@ -182,7 +187,9 @@ export class OnFoot {
     else if (a === 'formJet') this.arm = 1;
     else if (a === 'formGround') this.arm = 2;
     else if (a === 'switchAmmo') this.arm = -1;
-    else if (a === 'landingLight' || a === 'zoom' || a === 'flares' || a === 'dropBomb' || a === 'troops') return true;
+    else if (a === 'fireMissile') this.frag = true;
+    else if (a === 'flares') this.smoke = true;
+    else if (a === 'landingLight' || a === 'zoom' || a === 'dropBomb' || a === 'troops') return true;
     else return false;
     return true;
   }
@@ -191,7 +198,7 @@ export class OnFoot {
   before(dt: number): void {
     const b = this.body, g = this.g;
     if (!b) return;
-    const H = g.combat.hands, up = g.missileHeld || g.sim.actions.isHeld('fireMissile');
+    const H = g.combat.hands, up = g.missileHeld;
     b.lookYaw = g.rig.aimYaw;
     b.lookPitch = g.rig.aimPitch;
     const busy = !H || H.reloading > 0 || H.drawing > 0.12;
@@ -224,7 +231,7 @@ export class OnFoot {
   }
 
   /** What the hands are told to do this frame, for combat. */
-  input(i: { gun: boolean; pull?: boolean; aimed?: boolean; reload?: boolean; arm?: number }, live: boolean): void {
+  input(i: { gun: boolean; pull?: boolean; aimed?: boolean; reload?: boolean; arm?: number; frag?: boolean; smoke?: boolean }, live: boolean): void {
     const b = this.body!, down = i.gun && !b.roped && !b.swimming && !this.riding;
     i.gun = down;
     i.pull = down && !this.trigger;
@@ -232,8 +239,11 @@ export class OnFoot {
     i.aimed = this.aim > 0.6;
     i.reload = live && this.reload;
     i.arm = live ? this.arm : undefined;
+    const free = live && !b.roped && !b.swimming && !this.riding;
+    i.frag = free && this.frag;
+    i.smoke = free && this.smoke;
     if (live) {
-      this.reload = false;
+      this.reload = this.frag = this.smoke = false;
       this.arm = undefined;
     }
   }

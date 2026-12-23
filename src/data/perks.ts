@@ -158,6 +158,22 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Hard to see', text: 'Enemy guns only spot you from 340 m, or 190 m when you kneel, and soldiers open fire 20% closer. Radars never see you.', effects: { spotRange: 0.8 } },
     { name: 'Second wind', text: 'Wounds close by themselves after 6 s without being hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.09, fieldRepairDelay: 6 } },
   ],
+  medic: [
+    { name: 'First aid', text: 'Team mates on foot within 7 m get better, and your own wounds close twice as fast, 4 s after the last hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.18, fieldRepairDelay: 4 } },
+    { name: 'Field surgeon', text: 'Stay with one of your squads, and a fallen soldier gets back up every 7 s (not in online matches). Soldiers open fire on you 20% closer.', effects: { spotRange: 0.8 } },
+  ],
+  engineer: [
+    { name: 'Tool kit', text: 'Friendly vehicles that stand within 7 m of you mend by themselves, all the way. Soldiers open fire on you 20% closer.', effects: { spotRange: 0.8 } },
+    { name: 'Blast suit', text: 'Blasts from missiles, shells and grenades hurt you 35% less. Wounds close after 6 s without being hit.', effects: { blastTaken: 0.65, fieldRepairTo: 1, fieldRepairRate: 0.09, fieldRepairDelay: 6 } },
+  ],
+  marksman: [
+    { name: 'Ghillie', text: 'Soldiers and enemy guns only open fire on you from half as far.', effects: { spotRange: 0.5 } },
+    { name: 'Second wind', text: 'Wounds close by themselves after 6 s without being hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.09, fieldRepairDelay: 6 } },
+  ],
+  gunner: [
+    { name: 'Dug in', text: 'On one knee the machine gun strays half as far and kicks less. Soldiers open fire on you 20% closer.', effects: { spotRange: 0.8 } },
+    { name: 'Second wind', text: 'Wounds close by themselves after 6 s without being hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.09, fieldRepairDelay: 6 } },
+  ],
   // ---- Admin -----------------------------------------------------------------------
   osprey: [
     { name: 'Living hull', text: 'Repairs itself to full health after 4 s without taking a hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.08, fieldRepairDelay: 4 } },

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ArmLook, HandArm } from '../data/arms';
+import { isTube, type ArmLook, type HandArm } from '../data/arms';
 import type { Hands } from '../game/hands';
 import { armGeometry, armModel } from './armModels';
 import type { Engine } from './engine';
@@ -23,15 +23,6 @@ export interface HandsFrame {
   clear: number;
   still: boolean;
 }
-
-/** From the hip: where the grip sits in view, and how the weapon is turned (pitch, yaw, roll). */
-const HIP: Record<ArmLook, { at: [number, number, number]; turn: [number, number, number] }> = {
-  rifle: { at: [0.13, -0.135, -0.33], turn: [0.012, 0.035, 0.03] },
-  launcher: { at: [0.17, -0.09, -0.34], turn: [0.02, 0.03, 0] },
-  seeker: { at: [0.17, -0.07, -0.36], turn: [0.02, 0.03, 0] },
-};
-/** How far ahead of the eye the sight sits when aiming. */
-const RELIEF: Record<ArmLook, number> = { rifle: 0.17, launcher: 0.36, seeker: 0.4 };
 
 /** A value on a spring: smooth, takes a push, never jumps. */
 class Spring {
@@ -61,6 +52,7 @@ export class HandsView {
   private readonly metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.28, side: THREE.DoubleSide });
   private readonly cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
   private readonly dot = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.25, 0.12), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  private readonly black = new THREE.MeshBasicMaterial({ color: 0x0b0c0d, side: THREE.DoubleSide });
   private readonly flash: THREE.Mesh;
   private flashT = 0;
   private shown: HandArm | null = null;
@@ -74,6 +66,8 @@ export class HandsView {
   private readonly wall = new Spring(140, 1);
   private readonly air = new Spring(120, 0.8);
   private clock = 0;
+  /** Seconds since the last shot. */
+  private since = 9;
   /** Where the muzzle is in the scene, once drawn. */
   readonly muzzle = new THREE.Vector3();
 
@@ -108,7 +102,13 @@ export class HandsView {
         const glass = new THREE.Mesh(new THREE.CircleGeometry(m.lens.r, 24), new THREE.MeshBasicMaterial({ color: 0x5f86a0, transparent: true, opacity: 0.09, depthWrite: false }));
         const dot = new THREE.Mesh(new THREE.CircleGeometry(0.00052, 14), this.dot);
         dot.position.z = 0.001;
-        lens.add(glass, dot);
+        // Matt black inside and round the eyepiece: painted metal would shine white seen this flat.
+        // (Inside the tube's flat sides, or its corners would show through.)
+        const R = m.lens.r - 0.0008, sleeve = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.053, 28, 1, true).rotateX(Math.PI / 2), this.black);
+        const rim = new THREE.Mesh(new THREE.RingGeometry(R - 0.0001, R + 0.0054, 28), this.black);
+        sleeve.position.z = 0.008;
+        rim.position.z = 0.0348;
+        lens.add(glass, dot, sleeve, rim);
         lens.position.set(...m.lens.at);
       }
       b = { body, mag, lens };
@@ -131,23 +131,26 @@ export class HandsView {
       for (const o of [b.body, b.mag, b.lens]) if (o) o.visible = true;
       this.fired = h.fired;
     }
-    this.root.visible = f.show;
+    // Through a telescopic sight there is only the picture in it.
+    this.root.visible = f.show && !(a.scope && f.aim > 0.72);
+    this.since += dt;
     if (h.fired < this.fired) this.fired = h.fired;
     if (h.fired > this.fired) {
-      const heavy = a.look === 'rifle' ? 1 : 4;
+      const heavy = armModel(a.look).jump, burst = armModel(a.look).flash;
+      this.since = 0;
       this.back.v += 1.5 * heavy * (1 - 0.35 * f.aim);
-      this.up.v += (a.look === 'rifle' ? 1.7 : 5) * (1 - 0.55 * f.aim);
+      this.up.v += Math.min(5, 1.7 * heavy) * (1 - 0.55 * f.aim);
       this.roll.v += (Math.random() - 0.5) * 3.4 * heavy * (1 - 0.5 * f.aim);
       this.fired = h.fired;
-      this.flashT = a.look === 'seeker' ? 0 : 0.045;
+      this.flashT = burst > 0 ? 0.045 : 0;
       this.flash.rotation.z = Math.random() * Math.PI;
-      this.flash.scale.setScalar(a.look === 'rifle' ? 0.75 + Math.random() * 0.5 : 2.6);
+      this.flash.scale.setScalar(burst * (0.75 + Math.random() * 0.5));
     }
     const back = this.back.step(dt, 0), up = this.up.step(dt, 0), roll = this.roll.step(dt, 0);
     if (!f.show || first) {
       if (!f.show) return;
     }
-    const M = armModel(a.look), hip = HIP[a.look], k = f.aim * f.aim * (3 - 2 * f.aim), free = 1 - k;
+    const M = armModel(a.look), hip = M.hip, k = f.aim * f.aim * (3 - 2 * f.aim), free = 1 - k;
     // The weapon trails the turn of the view a little, and swings with the steps.
     const rate = dt > 0 ? 1 / Math.max(dt, 1 / 120) : 0;
     const lx = this.lagX.step(dt, THREE.MathUtils.clamp(f.turnX * rate * 0.011, -0.055, 0.055)), ly = this.lagY.step(dt, THREE.MathUtils.clamp(f.turnY * rate * 0.011, -0.04, 0.04));
@@ -157,15 +160,15 @@ export class HandsView {
     const breathe = f.still ? 0 : 1 - 0.75 * k;
     const bx = Math.sin(f.gait) * 0.0085 * walk * (1 + run), by = -Math.abs(Math.cos(f.gait)) * 0.0095 * walk * (1 + 0.7 * run) + Math.sin(t * 1.5) * 0.0014 * breathe;
     // Up from below when drawn; down and tilted while reloading.
-    const down = 1 - smooth(0, 1, 1 - h.drawing / a.draw);
+    const down = 1 - smooth(0, 1, Math.max(0, 1 - h.drawing / a.draw));
     const r = h.reloading > 0 ? 1 - h.reloading / a.reload : 1;
     const work = h.reloading > 0 ? smooth(0, 0.16, r) * (1 - smooth(0.84, 1, r)) : 0;
-    const swap = a.look !== 'rifle' && h.reloading > 0 ? Math.sin(Math.PI * THREE.MathUtils.clamp((r - 0.1) / 0.75, 0, 1)) : 0;
+    const swap = isTube(a.look) && h.reloading > 0 ? Math.sin(Math.PI * THREE.MathUtils.clamp((r - 0.1) / 0.75, 0, 1)) : 0;
     const G = this.gun;
     G.position.set(
       THREE.MathUtils.lerp(hip.at[0], -M.sight[0], k) + bx - lx * 0.35 * free - 0.02 * work - 0.05 * run,
       THREE.MathUtils.lerp(hip.at[1], -M.sight[1], k) + by - ly * 0.3 * free - 0.42 * down - 0.025 * work - 0.5 * swap - 0.03 * run - 0.05 * wall + 0.02 * air,
-      THREE.MathUtils.lerp(hip.at[2], -RELIEF[a.look] - M.sight[2], k) + Math.min(0.09, back * 0.55) + 0.16 * wall + 0.05 * run,
+      THREE.MathUtils.lerp(hip.at[2], -M.relief - M.sight[2], k) + Math.min(0.09, back * 0.55) + 0.16 * wall + 0.05 * run,
     );
     G.rotation.set(
       hip.turn[0] * free + up * 0.4 * (1 - 0.7 * k) - 0.9 * down + ly * 0.8 * free + 0.18 * work + 0.55 * wall + 0.1 * air - 0.12 * run + Math.sin(t * 0.9) * 0.0022 * breathe,
@@ -177,15 +180,24 @@ export class HandsView {
     this.right.rotation.set(-0.12, 0, 0);
     const mag = this.body(a.look).mag;
     this.left.position.set(...M.left);
-    this.left.rotation.set(a.look === 'rifle' ? 0.5 : -0.12, a.look === 'rifle' ? 0.3 : 0, a.look === 'rifle' ? -0.5 : 0);
-    if (mag) {
+    this.left.rotation.set(...M.hold);
+    if (mag && M.pump) {
+      // The fore-end back and home again after a shot; shells pushed in one after another.
+      const s = this.since, slide = h.reloading > 0 ? 0 : smooth(0.16, 0.3, s) * (1 - smooth(0.36, 0.52, s));
+      const busy = smooth(0.04, 0.14, r) * (1 - smooth(0.86, 0.96, r)) * (h.reloading > 0 ? 1 : 0), push = 0.5 + 0.5 * Math.cos(r * Math.PI * 2 * 5);
+      mag.position.set(0, 0, 0.085 * slide);
+      this.left.position.z += 0.085 * slide;
+      this.left.position.lerp(this.tmp.set(M.magAt![0], M.magAt![1] - 0.09 * push, M.magAt![2] + 0.05 * push), busy);
+      G.rotation.z += 0.25 * busy;
+      G.position.z += 0.02 * slide;
+    } else if (mag) {
       // Off the handguard to the magazine, out and away with it, back with a full one, slapped home.
       const reach = smooth(0.05, 0.2, r) * (1 - smooth(0.8, 0.97, r)) * (h.reloading > 0 ? 1 : 0);
       const out = h.reloading > 0 ? smooth(0.2, 0.42, r) * (1 - smooth(0.5, 0.74, r)) : 0;
       const slap = h.reloading > 0 ? Math.max(0, 1 - Math.abs(r - 0.76) / 0.045) : 0;
       mag.position.set(-0.05 * out, -0.36 * out + 0.004 * slap, 0.12 * out);
       mag.rotation.set(-0.5 * out, 0, 0.3 * out);
-      this.left.position.lerp(this.tmp.set(-0.012 - 0.05 * out, -0.165 - 0.36 * out, -0.09 + 0.12 * out), reach);
+      this.left.position.lerp(this.tmp.set(M.magAt![0] - 0.05 * out, M.magAt![1] - 0.36 * out, M.magAt![2] + 0.12 * out), reach);
       this.left.rotation.x += 0.35 * reach;
       this.left.rotation.z += 0.3 * reach;
       G.position.y += 0.006 * slap;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ArmLook } from '../data/arms';
+import { isTube, type ArmLook } from '../data/arms';
 import { FIRE, SQUAD } from '../data/squads';
 import { kneels, present, type Soldier, type SquadSim } from '../game/squads';
 import { TEAM_COLORS } from '../game/match';
@@ -39,6 +39,28 @@ const C = {
 const HIP = 0.93, KNEE = 0.5;
 /** Seconds a soldier takes to go down. */
 const FALL = 0.55;
+
+/** Other guns are the rifle drawn longer or shorter, and thicker or thinner. */
+const SHAPES: [look: ArmLook, length: number, girth: number][] = [['smg', 0.66, 0.95], ['shotgun', 1.12, 0.88], ['marksman', 1.32, 1], ['machinegun', 1.2, 1.5], ['pistol', 0.4, 0.72]];
+/** Where the rifle hangs on the figure, and the way it points. */
+const GUN_AT = new THREE.Vector3(0.03, 1.21, -0.28), GUN_TILT = -0.22, GUN_YAW = 0.62;
+const GUN_WAY = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(1, 0, 0), GUN_TILT).applyAxisAngle(new THREE.Vector3(0, 1, 0), GUN_YAW);
+const glsl = (v: THREE.Vector3) => `vec3(${v.toArray().map((q) => q.toFixed(4)).join(', ')})`;
+const GUN_AT_GLSL = glsl(GUN_AT), GUN_WAY_GLSL = glsl(GUN_WAY);
+const GUNS_GLSL = SHAPES.map(([, l, g], i) => (i < SHAPES.length - 1 ? `kind < ${(i + 2.5).toFixed(1)} ? ` : '') + `vec2(${l.toFixed(2)}, ${g.toFixed(2)})`).join(' : ');
+
+/** The figure with another gun in its hands, for the hangar. */
+export function arm(geo: THREE.BufferGeometry, look: ArmLook): void {
+  const s = SHAPES.find((q) => q[0] === look), pos = geo.attributes.position, limb = geo.attributes.limb, v = new THREE.Vector3();
+  if (!s) return;
+  for (let i = 0; i < pos.count; i++) {
+    if (limb.getX(i) !== Limb.Gun) continue;
+    v.fromBufferAttribute(pos, i).sub(GUN_AT);
+    const k = v.dot(GUN_WAY);
+    v.addScaledVector(GUN_WAY, -k).multiplyScalar(s[2]).addScaledVector(GUN_WAY, k * s[1]).add(GUN_AT);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+}
 
 /** One soldier, 1.8 m tall, facing −z, rifle across the chest. About 700 triangles. */
 export function soldierGeometry(): THREE.BufferGeometry {
@@ -95,7 +117,7 @@ export function soldierGeometry(): THREE.BufferGeometry {
     put(new THREE.CylinderGeometry(0.069, 0.066, 0.06, 7, 1, true).rotateZ(a[0] > 0 ? 0.24 : -0.1).translate(a[0] * 1.09, 1.34, -0.03), C.team, Limb.Arms, 1);
   }
   // The rifle points forward and down to the left: butt by the right shoulder.
-  const gun = (g: THREE.BufferGeometry, col: number) => put(g.rotateX(-0.22).rotateY(0.62).translate(0.03, 1.21, -0.28), col, Limb.Gun);
+  const gun = (g: THREE.BufferGeometry, col: number) => put(g.rotateX(GUN_TILT).rotateY(GUN_YAW).translate(GUN_AT.x, GUN_AT.y, GUN_AT.z), col, Limb.Gun);
   gun(box(0.045, 0.08, 0.34, 0, 0, 0), C.gun);
   gun(box(0.04, 0.1, 0.2, 0, -0.02, 0.26), C.gun);
   gun(box(0.05, 0.06, 0.24, 0, 0.005, -0.28), C.gunTan);
@@ -110,7 +132,8 @@ export function soldierGeometry(): THREE.BufferGeometry {
  * (0 standing, about 0.5 walking, 1 running), how far down on one knee, and a number that
  * makes each soldier a little different. `act` is how far the rifle is up to the shoulder, how
  * high it points, and how far gone the soldier is (1: down, and limp; −1: sliding down a rope).
- * With 2 added to the first, a launcher is on the shoulder instead of the rifle (drawn apart).
+ * With 2 added to the first, a launcher is on the shoulder instead of the rifle (drawn apart);
+ * with 4 and more, the gun is another one (SHAPES).
  */
 const MOVE = /* glsl */ `
 attribute float limb;
@@ -130,8 +153,14 @@ void turn(inout vec3 p, inout vec3 n, float a) {
 }
 void soldier(inout vec3 p, inout vec3 n) {
   float ph = gait.x, k = gait.y, kneel = gait.z, id = gait.w;
-  float limp = max(0.0, act.z), rope = max(0.0, -act.z), tube = step(1.5, act.x), aim = (act.x - 2.0 * tube) * (1.0 - limp);
-  if (tube > 0.5 && limb > 5.1 && limb < 5.5) p = vec3(0.0, 1.2, 0.0);
+  float limp = max(0.0, act.z), rope = max(0.0, -act.z), kind = floor(act.x * 0.5), aim = (act.x - 2.0 * kind) * (1.0 - limp);
+  if (kind > 0.5 && limb > 5.1 && limb < 5.5) {
+    // Another gun than the rifle: longer or shorter, slimmer or stouter. On the shoulder: none in the hands.
+    vec2 g = kind < 1.5 ? vec2(0.0) : ${GUNS_GLSL};
+    vec3 o = ${GUN_AT_GLSL}, d = ${GUN_WAY_GLSL};
+    float s = dot(p - o, d);
+    p = o + (p - o - d * s) * g.y + d * s * g.x;
+  }
   float still = (1.0 - min(1.0, k * 3.0)) * (1.0 - max(max(limp, rope), aim));
   if (limb > 0.5 && limb < 4.5) {
     bool right = limb > 3.5 || (limb > 1.5 && limb < 2.5);
@@ -340,8 +369,8 @@ export class SquadView {
       this.mesh.setMatrixAt(n, this.m.compose(this.p, this.q, this.one));
       const v = f.speed, swing = v < 0.2 ? 0 : v <= 3.6 ? (v / 3.6) * 0.6 : 0.6 + Math.min(0.4, ((v - 3.6) / 2.8) * 0.4);
       this.gait.setXYZW(n, f.phase, swing * (1 - 0.6 * f.kneel), f.kneel, f.look);
-      const heavy = f.arm !== 'rifle', aim = heavy ? 1 : f.aim;
-      this.act.setXYZ(n, heavy ? 2 + aim : aim, f.pitch, u > 0 ? u : f.roped ? -1 : 0);
+      const heavy = isTube(f.arm), aim = heavy ? 1 : f.aim, other = SHAPES.findIndex((q) => q[0] === f.arm);
+      this.act.setXYZ(n, heavy ? 2 + aim : other < 0 ? aim : 4 + 2 * other + aim, f.pitch, u > 0 ? u : f.roped ? -1 : 0);
       const c = this.team[f.team];
       this.badge.setXYZ(n, c.r, c.g, c.b);
       n++;

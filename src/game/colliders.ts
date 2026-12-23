@@ -16,6 +16,10 @@ interface Entry {
   cell: CellData;
   /** Offset of the box in the cell's data. */
   o: number;
+  /** This box is hollow just now: its inside stands in for it. */
+  open?: boolean;
+  /** Part of the inside of this box. */
+  of?: Entry;
 }
 
 /** Where a segment first enters a box. */
@@ -41,10 +45,12 @@ export interface SolidHit {
   hz: number;
   cos: number;
   sin: number;
+  /** Hit something inside a hollow building, or its wall from within. */
+  inner: boolean;
 }
 
 export function newSolidHit(): SolidHit {
-  return { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, kind: 0, cell: '', o: 0, cx: 0, cy: 0, cz: 0, hx: 0, hy: 0, hz: 0, cos: 1, sin: 0 };
+  return { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, kind: 0, cell: '', o: 0, cx: 0, cy: 0, cz: 0, hx: 0, hy: 0, hz: 0, cos: 1, sin: 0, inner: false };
 }
 
 /**
@@ -55,6 +61,9 @@ export function newSolidHit(): SolidHit {
 export class ColliderSet {
   private cells = new Map<string, CellData>();
   private buckets = new Map<number, Entry[]>();
+  /** Someone on foot is asking: they walk into hollow buildings, which stop vehicles like any other. */
+  walkIn = false;
+  private inside = new Map<string, CellData>();
   /** Kind of the box that produced the last topAt() result. */
   lastKind = 0;
   count = 0;
@@ -63,6 +72,12 @@ export class ColliderSet {
     this.remove(key);
     const cell: CellData = { key, x0, z0, data, keys: [] };
     this.cells.set(key, cell);
+    this.index(cell);
+    this.count += data.length / COLLIDER_STRIDE;
+  }
+
+  private index(cell: CellData, of?: Entry): void {
+    const { x0, z0, data } = cell;
     for (let o = 0; o < data.length; o += COLLIDER_STRIDE) {
       const cx = x0 + data[o], cz = z0 + data[o + 2];
       // Radius of the box footprint, whatever its rotation.
@@ -73,22 +88,52 @@ export class ColliderSet {
         for (let i = i0; i <= i1; i++) {
           const k = bucketKey(i, j);
           const list = this.buckets.get(k);
-          if (list) list.push({ cell, o });
-          else {
-            this.buckets.set(k, [{ cell, o }]);
-          }
+          if (list) list.push({ cell, o, of });
+          else this.buckets.set(k, [{ cell, o, of }]);
           cell.keys.push(k);
         }
       }
-      this.count++;
     }
+  }
+
+  /**
+   * Hollow out a box: rounds and people on foot meet the boxes in `data` (as in a cell) instead of
+   * it, while vehicles and blasts still find the whole building. False if its cell is not loaded.
+   */
+  hollow(key: string, o: number, data: Float32Array): boolean {
+    const cell = this.cells.get(key);
+    if (!cell) return false;
+    this.fill(key, o);
+    const part: CellData = { key, x0: cell.x0, z0: cell.z0, data, keys: [] };
+    this.inside.set(`${key}~${o}`, part);
+    this.mark(cell, o, true);
+    this.index(part, { cell, o });
+    return true;
+  }
+
+  /** The box is solid again. */
+  fill(key: string, o: number): void {
+    const id = `${key}~${o}`, part = this.inside.get(id), cell = this.cells.get(key);
+    if (!part) return;
+    this.inside.delete(id);
+    this.unindex(part);
+    if (cell) this.mark(cell, o, false);
+  }
+
+  private mark(cell: CellData, o: number, open: boolean): void {
+    for (const k of new Set(cell.keys)) for (const e of this.buckets.get(k) ?? []) if (e.cell === cell && e.o === o) e.open = open;
   }
 
   remove(key: string): void {
     const cell = this.cells.get(key);
     if (!cell) return;
+    for (const id of [...this.inside.keys()]) if (id.startsWith(`${key}~`)) this.fill(key, Number(id.slice(key.length + 1)));
     this.cells.delete(key);
     this.count -= cell.data.length / COLLIDER_STRIDE;
+    this.unindex(cell);
+  }
+
+  private unindex(cell: CellData): void {
     for (const k of new Set(cell.keys)) {
       const list = this.buckets.get(k);
       if (!list) continue;
@@ -100,6 +145,7 @@ export class ColliderSet {
 
   clear(): void {
     this.cells.clear();
+    this.inside.clear();
     this.buckets.clear();
     this.count = 0;
   }
@@ -111,6 +157,7 @@ export class ColliderSet {
     if (!list) return best;
     for (let n = 0; n < list.length; n++) {
       const e = list[n], d = e.cell.data, o = e.o;
+      if (this.walkIn ? e.open : e.of) continue;
       const dx = x - (e.cell.x0 + d[o]), dz = z - (e.cell.z0 + d[o + 2]);
       const cos = d[o + 6], sin = d[o + 7];
       // Trees are never something to stand on.
@@ -151,6 +198,7 @@ export class ColliderSet {
         if (!list) continue;
         for (let n = 0; n < list.length; n++) {
           const e = list[n], d = e.cell.data, o = e.o;
+          if (e.open) continue;
           const cx = e.cell.x0 + d[o], cy = d[o + 1], cz = e.cell.z0 + d[o + 2];
           const hx = d[o + 3], hy = d[o + 4], hz = d[o + 5], cos = d[o + 6], sin = d[o + 7];
           if (hy <= 0.01) continue;
@@ -179,6 +227,16 @@ export class ColliderSet {
           const lnx = axis === 0 ? sign : 0, lny = axis === 1 ? sign : 0, lnz = axis === 2 ? sign : 0;
           out.nx = lnx * cos - lnz * sin; out.ny = lny; out.nz = lnx * sin + lnz * cos;
           out.kind = d[o + 8];
+          out.inner = false;
+          if (e.of) {
+            // The building it is part of; from outside, its wall is the building's own.
+            const w = e.of.cell.data, q = e.of.o, bx = e.cell.x0 + w[q], bz = e.cell.z0 + w[q + 2], X = out.x - bx, Z = out.z - bz;
+            const u = Math.abs(X * cos + Z * sin) / w[q + 3], v = Math.abs(-X * sin + Z * cos) / w[q + 5];
+            out.inner = lny !== 0 || !((u > 0.97 && Math.abs(w[q + 3] * (1 - u)) < 0.05 && lnx * (X * cos + Z * sin) > 0) || (v > 0.97 && Math.abs(w[q + 5] * (1 - v)) < 0.05 && lnz * (-X * sin + Z * cos) > 0));
+            out.cell = e.cell.key; out.o = q;
+            out.cx = bx; out.cy = w[q + 1]; out.cz = bz; out.hx = w[q + 3]; out.hy = w[q + 4]; out.hz = w[q + 5]; out.cos = cos; out.sin = sin;
+            continue;
+          }
           out.cell = e.cell.key; out.o = o;
           out.cx = cx; out.cy = cy; out.cz = cz; out.hx = hx; out.hy = hy; out.hz = hz; out.cos = cos; out.sin = sin;
         }
@@ -195,6 +253,7 @@ export class ColliderSet {
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
         for (const e of this.buckets.get(bucketKey(i, j)) ?? []) {
+          if (e.of) continue;
           const id = e.cell.key + '#' + e.o;
           if (seen.has(id)) continue;
           seen.add(id);
@@ -223,7 +282,7 @@ export class ColliderSet {
         if (!list) continue;
         for (let n = 0; n < list.length; n++) {
           const e = list[n], d = e.cell.data, o = e.o;
-          if (d[o + 4] <= 0.01 || d[o + 8] === skip) continue;
+          if (d[o + 4] <= 0.01 || d[o + 8] === skip || (this.walkIn ? e.open : e.of)) continue;
           if (boxContact(x, y, z, r, e.cell.x0 + d[o], d[o + 1], e.cell.z0 + d[o + 2], d[o + 3], d[o + 4], d[o + 5], d[o + 6], d[o + 7], out)) found = true;
         }
       }

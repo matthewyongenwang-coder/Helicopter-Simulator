@@ -3,7 +3,7 @@
 // and the menus. Fighting other players is in footmatch.mjs. Saves screenshots of each step.
 //
 //   node tests/e2e/soldier.mjs            everything
-//   node tests/e2e/soldier.mjs look       one part (look, seats or menu)
+//   node tests/e2e/soldier.mjs look       one part (look, classes, seats, inside or menu)
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +89,61 @@ try {
     check(await get(() => window.__game.sim.body.kneel > 0.9), 'kneels');
   }
 
+  if (!only || only === 'classes') {
+    // Every class: its guns from the hip and aimed, then grenades and smoke.
+    for (const id of ['medic', 'engineer', 'marksman', 'gunner']) {
+      await start(id);
+      const n = await get(() => window.__game.combat.hands.arms.length);
+      for (let k = 0; k < n; k++) {
+        await page.keyboard.press(`Digit${k + 1}`);
+        await sleep(1100);
+        const look = await get(() => window.__game.combat.hands.arm.look);
+        if (look === 'launcher' || (look === 'pistol' && id !== 'medic')) continue;
+        await snap(`c-${look}-1-hip`);
+        await get(() => { window.__game.missileHeld = true; });
+        await sleep(500);
+        await snap(`c-${look}-2-aim`);
+        await get(() => { window.__game.gunHeld = true; });
+        await sleep(40);
+        await snap(`c-${look}-3-fire`);
+        await sleep(300);
+        const shot = await get(() => { const g = window.__game, H = g.combat.hands; g.missileHeld = g.gunHeld = false; return { fired: H.arm.mag - H.mags[H.i], auto: H.arm.auto, name: H.arm.name }; });
+        check(shot.auto ? shot.fired > 2 : shot.fired === 1, `${id}: ${shot.name} fires`, `${shot.fired} rounds`);
+        await sleep(300);
+        await page.keyboard.press('KeyR');
+        await get(() => { window.__half = false; });
+        await wait(() => { const H = window.__game.combat.hands; return H.reloading > 0 && H.reloading < H.arm.reload * 0.55; }, 8000);
+        await snap(`c-${look}-4-reload`);
+        await wait(() => { const H = window.__game.combat.hands; return H.mags[H.i] === H.arm.mag; }, 9000);
+      }
+      await page.keyboard.press('Digit1');
+      await page.keyboard.press('KeyC');
+      await sleep(900);
+      await snap(`c-${id}-shoulder`);
+    }
+    await start('medic');
+    await get(() => { window.__game.rig.aimPitch = 0.12; window.__seen = []; });
+    await page.keyboard.press('KeyG');
+    await sleep(700);
+    const g1 = await get(() => ({ air: window.__game.combat.grenades.list.length, bag: [...window.__game.combat.hands.bag] }));
+    await snap('g-1-thrown');
+    check(g1.air === 1 && g1.bag[0] === 0, 'throws a grenade', JSON.stringify(g1));
+    await wait(() => window.__game.combat.grenades.list.length === 0, 8000);
+    await sleep(90);
+    await snap('g-2-burst');
+    check(await get(() => window.__game.sim.body.health > 0.99), 'far enough from it');
+    await get(() => { window.__game.rig.aimPitch = -0.1; });
+    await page.keyboard.press('KeyK');
+    await wait(() => window.__game.combat.grenades.clouds.length === 1, 8000);
+    await sleep(1200);
+    await snap('g-3-smoke');
+    await sleep(3500);
+    await snap('g-4-smoke');
+    const hid = await get(() => { const g = window.__game, c = g.combat.grenades.clouds[0], b = g.sim.body, y = c.y + 1.5; return g.combat.grenades.veiled(b.pos.x, y, b.pos.z, 2 * c.x - b.pos.x, y, 2 * c.z - b.pos.z); });
+    check(hid, 'smoke hides what is behind it');
+    check(!errors.length, 'no errors with any class', errors.slice(0, 3).join(' | ').slice(0, 1500));
+  }
+
   if (!only || only === 'seats') {
     await start('medium');
     await wait(() => window.__game.sim.body.tel.onGround);
@@ -105,6 +160,70 @@ try {
     const inside = await get(() => ({ id: window.__game.aircraft.id, foot: !!window.__game.foot.body, parked: window.__game.foot.parked.length, ammo: window.__game.combat.gunAmmo }));
     check(inside.id === 'medium' && !inside.foot && inside.parked === 0, 'gets back in', JSON.stringify(inside));
     await snap('12-in');
+  }
+
+  if (!only || only === 'inside') {
+    // Into a town house and a city building, up its stairs, and a look at both from the street.
+    await start('rifleman');
+    for (const [name, house] of [['city', false], ['house', true]]) {
+      const spot = await get((house) => {
+        // Houses in a town: the big city stands on slopes, where they stay shut.
+        const g = window.__game, S = g.world.settlements.within(0, 0, 14000).sort((a, b) => b.radius - a.radius)[house ? 2 : 0];
+        const b = g.sim.body;
+        window.__town = { x: S.x, z: S.z };
+        b.pos.set(S.x + (house ? S.radius * 0.72 : S.radius * 0.4), 200, S.z);
+        b.vel.set(0, 0, 0);
+        return S.name;
+      }, house);
+      await wait(() => { const b = window.__game.sim.body; b.pos.y = 200; b.vel.set(0, 0, 0); b.health = 1; return window.__game.interiors.open.size > 3; }, 40000);
+      await sleep(2500);
+      const found = await get((house) => {
+        const g = window.__game, b = g.sim.body, c = { depth: 0, nx: 0, ny: 0, nz: 0 };
+        let best = null;
+        for (const h of g.interiors.open.values()) {
+          if (h.shell.house !== house || (h.inside.levels < 2 && !best) === false && h.inside.levels < 2) continue;
+          for (const d of h.inside.doors) {
+            const nx = d.nx * h.cos - d.nz * h.sin, nz = d.nx * h.sin + d.nz * h.cos, x = h.x + d.x * h.cos - d.z * h.sin + nx * 9, z = h.z + d.x * h.sin + d.z * h.cos + nz * 9;
+            if (g.env.collide(x, g.env.ground(x, z) + 1.5, z, 1.2, c)) continue;
+            if (!best || h.inside.levels > best.levels) best = { levels: h.inside.levels, x, z, nx, nz, floors: h.inside.floors, y: h.y, stairs: h.inside.stairs && (() => { const s = h.inside.stairs, p = (u) => { const lx = s.swap ? s.z : u, lz = s.swap ? u : s.z; return { x: h.x + lx * h.cos - lz * h.sin, z: h.z + lx * h.sin + lz * h.cos }; }; return [p(s.x0 - 0.7), p(s.x1 + 0.6)]; })(), cx: h.x, cz: h.z };
+          }
+        }
+        if (!best) return null;
+        b.pos.set(best.x, g.env.ground(best.x, best.z) + 1, best.z);
+        b.vel.set(0, 0, 0);
+        g.rig.aimYaw = Math.atan2(-best.nx, best.nz);
+        g.rig.aimPitch = 0.05;
+        window.__in = best;
+        return best;
+      }, house);
+      check(!!found, `${name}: a building with a way in`, `${spot} ${found?.levels} storeys`);
+      if (!found) continue;
+      await sleep(1500);
+      await snap(`in-${name}-1-street`);
+      await page.keyboard.down('KeyW');
+      await sleep(3300);
+      await page.keyboard.up('KeyW');
+      const inside = await get(() => { const g = window.__game, b = g.sim.body; return { in: !!g.interiors.at(b.pos.x, b.pos.z), feet: b.feet - window.__in.y }; });
+      check(inside.in && Math.abs(inside.feet - found.floors[0]) < 0.1, `${name}: walks in at the door`, JSON.stringify(inside));
+      await snap(`in-${name}-2-room`);
+      await get(() => { window.__game.rig.aimYaw += 1.9; });
+      await sleep(300);
+      await snap(`in-${name}-3-room`);
+      if (found.stairs) {
+        await get((f) => { const g = window.__game, b = g.sim.body, [p, q] = f.stairs; b.pos.set(p.x, f.y + f.floors[0] + b.restHeight, p.z); b.vel.set(0, 0, 0); g.rig.aimYaw = Math.atan2(q.x - p.x, -(q.z - p.z)); g.rig.aimPitch = 0.25; }, found);
+        await sleep(300);
+        await snap(`in-${name}-4-stairs`);
+        await page.keyboard.down('KeyW');
+        await sleep(1700);
+        await page.keyboard.up('KeyW');
+        const up = await get(() => window.__game.sim.body.feet - window.__in.y);
+        check(Math.abs(up - found.floors[1]) < 0.1, `${name}: climbs the stairs`, up.toFixed(2));
+        await get((f) => { const g = window.__game, b = g.sim.body; g.rig.aimPitch = -0.05; g.rig.aimYaw = Math.atan2(f.cx - b.pos.x, -(f.cz - b.pos.z)); }, found);
+        await sleep(300);
+        await snap(`in-${name}-5-upstairs`);
+      }
+    }
+    check(!errors.length, 'no errors inside', errors.slice(0, 3).join(' | ').slice(0, 1500));
   }
 
   if (!only || only === 'menu') {

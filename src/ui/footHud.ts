@@ -1,4 +1,4 @@
-import type { HandArm } from '../data/arms';
+import { isTube, type ArmLook, type HandArm } from '../data/arms';
 import type { Hands } from '../game/hands';
 import { el } from './menu';
 
@@ -25,6 +25,8 @@ export interface FootHudFrame {
   alive: boolean;
   /** Fresh magazines are to be had here. */
   resting: boolean;
+  /** What a medic or engineer is doing, or null. */
+  aid: string | null;
 }
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -33,6 +35,55 @@ const s = (tag: string, a: Record<string, string | number>): SVGElement => {
   for (const [k, v] of Object.entries(a)) n.setAttribute(k, String(v));
   return n;
 };
+
+/** What is loaded, drawn as the thing itself: a magazine, a row of shells, a belt box. */
+function loaded(look: ArmLook, rounds: number, full: number): SVGElement {
+  if (look === 'shotgun') {
+    const v = s('svg', { viewBox: '0 0 80 34', width: 80, height: 34, class: 'mag' });
+    for (let i = 0; i < full; i++) {
+      const x = 2 + i * 11.2, on = i < rounds;
+      v.append(s('path', { d: `M${x} 3h8v20h-8z`, class: on ? 'round' : 'round gone' }), s('path', { d: `M${x - 0.6} 24h9.2v7h-9.2z`, class: on ? 'mag-cap' : 'round gone' }));
+    }
+    return v;
+  }
+  if (look === 'machinegun') {
+    // A box with the belt coming out of it: a round for every four.
+    const v = s('svg', { viewBox: '0 0 86 56', width: 86, height: 56, class: 'mag' });
+    v.append(s('path', { d: 'M4 17h52l4 4v32H4z', class: 'mag-body' }));
+    const n = 25, left = Math.ceil((rounds / full) * n);
+    for (let i = 0; i < n; i++) {
+      const up = i < 7, x = up ? 77 - i * 3.6 : 9.5 + ((i - 7) % 9) * 5.2, y = up ? 6 + i * 1.7 : 23 + Math.floor((i - 7) / 9) * 14;
+      v.append(s('path', { d: `M${x.toFixed(1)} ${(y + 2).toFixed(1)}l1.3-2.4 1.3 2.4v8.6h-2.6z`, class: i < left ? 'round' : 'round gone' }));
+    }
+    return v;
+  }
+  if (look === 'rifle') return magazine(rounds, full);
+  // Straight ones: long and thin for the submachine gun, short and wide for the marksman, slanted for the pistol.
+  const [w, h, rows, lean] = look === 'smg' ? [19, 62, 20, 0] : look === 'pistol' ? [22, 50, 9, 7] : [34, 46, 10, 0];
+  const v = s('svg', { viewBox: `0 0 ${w + lean + 6} ${h}`, width: w + lean + 6, height: h, class: 'mag' });
+  v.append(s('path', { d: `M2 2h${w}l${lean} ${h - 7}h2v4H${lean}v-4z`, class: 'mag-body' }));
+  const left = Math.ceil((rounds / full) * rows);
+  for (let i = 0; i < rows; i++) {
+    const y = 6 + (i / rows) * (h - 13), x = 5 + (lean * (y - 2)) / h, t = ((h - 13) / rows) * 0.62;
+    v.append(s('path', { d: `M${x.toFixed(1)} ${y.toFixed(1)}h${w - 9}l2.4 ${(t / 2).toFixed(2)}-2.4 ${(t / 2).toFixed(2)}H${x.toFixed(1)}z`, class: i < left ? 'round' : 'round gone' }));
+  }
+  return v;
+}
+
+/** The view through a telescopic sight: fine wires, marks for the drop, thick outer posts. */
+function reticle(): SVGElement {
+  const v = s('svg', { viewBox: '-100 -100 200 200', class: 'scope-wires' });
+  const line = (x1: number, y1: number, x2: number, y2: number, c = 'fine') => v.append(s('line', { x1, y1, x2, y2, class: c }));
+  line(-60, 0, -2.6, 0); line(2.6, 0, 60, 0); line(0, -60, 0, -2.6); line(0, 2.6, 0, 60);
+  for (const k of [-1, 1]) {
+    line(k * 60, 0, k * 97, 0, 'post');
+    for (let i = 1; i <= 5; i++) line(k * i * 10, i % 5 ? -1.4 : -2.4, k * i * 10, i % 5 ? 1.4 : 2.4);
+  }
+  line(0, 60, 0, 97, 'post');
+  for (let i = 1; i <= 5; i++) line(i % 5 ? -(6.4 - i) : -4, i * 10, i % 5 ? 6.4 - i : 4, i * 10);
+  v.append(s('circle', { cx: 0, cy: 0, r: 0.55, class: 'spot' }));
+  return v;
+}
 
 /** A curved magazine, seen from the side, with the rounds still in it standing in the window. */
 function magazine(rounds: number, full: number): SVGElement {
@@ -61,6 +112,9 @@ export class FootHud {
   private readonly arms = ['n', 'e', 's', 'w'].map((d) => el('i', { class: d }));
   private readonly tubeSight = el('div', { class: 'tube-sight' });
   private readonly rangeText = el('span', { class: 'num' });
+  private readonly scope = el('div', { class: 'foot-scope' });
+  private readonly scopeText = el('span', { class: 'num' });
+  private readonly aid = el('div', { class: 'foot-aid' });
   private readonly gun = el('div', { class: 'foot-gun hud-panel' });
   private readonly count = el('b', { class: 'num' });
   private readonly spare = el('span', { class: 'num' });
@@ -86,6 +140,11 @@ export class FootHud {
     this.gun.append(el('div', { class: 'foot-load' }, el('div', { class: 'foot-count' }, this.count, this.spare), this.picture), this.name, this.state, this.racks);
     this.man = s('svg', { viewBox: '0 0 30 48', width: 30, height: 48, class: 'foot-man' });
     this.body.append(this.man, el('div', { class: 'foot-bars' }, el('div', { class: 'foot-life' }, this.life, el('span', {}, 'Health')), el('div', { class: 'foot-bar life' }, this.lifeBar), el('div', { class: 'foot-bar breath' }, this.breath)));
+    const glass = el('div', { class: 'scope-glass' });
+    glass.append(reticle(), this.scopeText);
+    this.scope.append(glass);
+    this.body.prepend(this.aid);
+    root.prepend(this.scope);
     root.append(this.cross, this.tubeSight, this.gun, this.body, this.prompt);
     this.show(false);
   }
@@ -100,7 +159,7 @@ export class FootHud {
     const H = f.hands, a = H.arm, i = H.i;
     // The gap between the marks is where nine rounds in ten land.
     const px = Math.min(120, (Math.tan(f.spread * 1.7) / Math.tan(f.fov / 2)) * (window.innerHeight / 2));
-    const rifle = a.look === 'rifle', cross = f.alive && !f.swimming && f.aim < 0.6 && !(H.reloading > 0) && H.drawing <= 0.1;
+    const rifle = !isTube(a.look), cross = f.alive && !f.swimming && f.aim < 0.6 && !(H.reloading > 0) && H.drawing <= 0.1;
     this.cross.classList.toggle('on', cross);
     this.cross.classList.toggle('hot', f.onTarget);
     const gap = Math.max(4, px);
@@ -113,21 +172,33 @@ export class FootHud {
       if (this.rangeText.textContent !== t) this.rangeText.textContent = t;
     }
 
+    const scoped = f.alive && !!a.scope && f.aim > 0.72;
+    this.scope.classList.toggle('on', scoped);
+    if (scoped) {
+      this.scope.classList.toggle('hot', f.onTarget);
+      const t = f.range > 0 ? `${Math.round(f.range)} m` : 'No range';
+      if (this.scopeText.textContent !== t) this.scopeText.textContent = t;
+    }
+    const aid = f.alive ? (f.aid ?? '') : '';
+    if (this.aid.textContent !== aid) this.aid.textContent = aid;
+
     const mag = H.mags[i], spare = H.spares[i], reload = H.reloading > 0 ? Math.round((1 - H.reloading / a.reload) * 20) : -1;
-    const key = `${i}|${mag}|${spare}|${reload}|${H.mags.join()}|${H.spares.join()}|${f.resting && !H.full}|${f.keys.respawn}`;
+    const key = `${i}|${mag}|${spare}|${reload}|${H.mags.join()}|${H.spares.join()}|${H.bag.join()}|${f.resting && !H.full}|${f.keys.respawn}`;
     if (key !== this.lastGun) {
       this.lastGun = key;
       this.count.textContent = String(mag);
       this.spare.textContent = String(spare);
       this.gun.classList.toggle('low', mag <= a.mag * 0.2);
-      this.picture.replaceChildren(rifle ? magazine(mag, a.mag) : tube(mag > 0, a.look === 'seeker'));
+      this.picture.replaceChildren(rifle ? loaded(a.look, mag, a.mag) : tube(mag > 0, a.look === 'seeker'));
       this.name.textContent = a.name;
       const empty = mag === 0 && spare === 0, say = reload >= 0 ? 'Reloading' : f.resting && !H.full ? 'Restocking' : empty ? 'Empty' : mag <= a.mag * 0.2 && spare > 0 && rifle ? `${f.keys.respawn} to reload` : '';
       this.state.textContent = say;
       this.state.style.setProperty('--p', reload >= 0 ? String(reload / 20) : '0');
       this.state.classList.toggle('busy', reload >= 0);
       this.racks.replaceChildren(...H.arms.map((w: HandArm, k) => el('div', { class: `rack${k === i ? ' held' : ''}${H.mags[k] + H.spares[k] ? '' : ' out'}` },
-        el('kbd', {}, f.keys[['formHeli', 'formJet', 'formGround'][k]] ?? f.keys.switchAmmo), el('span', {}, w.short), el('b', { class: 'num' }, String(H.mags[k] + H.spares[k])))));
+        el('kbd', {}, f.keys[['formHeli', 'formJet', 'formGround'][k]] ?? f.keys.switchAmmo), el('span', {}, w.short), el('b', { class: 'num' }, String(H.mags[k] + H.spares[k])))),
+        ...(['Frag', 'Smoke'] as const).filter((_, k) => H.bagFull[k]).map((w, k) => el('div', { class: `rack throw${H.bag[k] ? '' : ' out'}` },
+          el('kbd', {}, f.keys[k ? 'flares' : 'fireMissile']), el('span', {}, w), el('b', { class: 'num' }, String(H.bag[k])))));
     }
 
     const hp = Math.max(0, Math.round(f.health * 100));

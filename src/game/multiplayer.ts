@@ -195,6 +195,7 @@ export class Multiplayer {
     game.combat.recordShots = true;
     game.online = true;
     game.buildings.share = true;
+    game.mates = () => this.mates();
     game.others = () => [...this.peers.values()].filter((p) => p.shown);
     this.weatherRev = game.weather.revision;
     const foot = game.foot;
@@ -583,10 +584,11 @@ export class Multiplayer {
     this.client.close();
     this.clearPeers();
     this.fleet.hide();
-    this.game.others = null;
+    this.game.others = this.game.mates = null;
     const foot = this.game.foot;
     foot.stay();
     this.game.playerRopes.length = 0;
+    this.game.footfall.length = 0;
     foot.lift = foot.board = foot.leave = null;
     this.game.env.colliders.clearMoving();
     const c = this.game.combat;
@@ -694,6 +696,7 @@ export class Multiplayer {
         break;
       }
       case 'flare': g.combat.remoteFlare(from, e.x, e.y, e.z); break;
+      case 'gr': g.combat.addRemoteGrenade(e.x, e.y, e.z, e.vx, e.vy, e.vz, e.t, e.s === 1); break;
       case 'hit': if (e.to === this.client.id) this.takeHit(e, from); break;
       case 'rd':
         if (e.to === this.client.id) this.onNotice?.(`${this.peers.get(from)?.name ?? 'A team mate'} ${e.on ? 'is riding with you' : 'got out'}`, 'info');
@@ -986,6 +989,7 @@ export class Multiplayer {
         case 'compoundDestroyed': if (!e.remote) out = { k: 'cmp', id: e.compound.site.id }; break;
         case 'explosion': if (!e.remote) out = { k: 'boom', x: r1(e.x), y: r1(e.y), z: r1(e.z), s: e.size }; break;
         case 'missileLaunch': if (!e.remote && !e.enemy) out = { k: 'launch', x: r1(e.x), y: r1(e.y), z: r1(e.z), ...(e.at ? { at: e.at } : {}) }; break;
+        case 'toss': out = { k: 'gr', x: r2(e.x), y: r2(e.y), z: r2(e.z), vx: r2(e.vx), vy: r2(e.vy), vz: r2(e.vz), t: r2(e.fuse), s: e.smoke ? 1 : 0 }; break;
         case 'flare': if (!e.remote) out = { k: 'flare', x: r1(e.x), y: r1(e.y), z: r1(e.z) }; break;
         default: break;
       }
@@ -1118,6 +1122,7 @@ export class Multiplayer {
     const speed = p.onGround ? Math.hypot(p.vx, p.vz) : 0;
     m.phase += (speed * dt * Math.PI) / (speed > 5 ? FOOT.sprintStride : FOOT.stride);
     if (dist > MAN_RANGE) return;
+    if (!m.roped) this.game.footfall.push(p);
     const arms = LOADOUTS[p.vehicle]?.arms;
     this.game.squadView.people.push({
       x: p.x, y: p.y - 0.9, z: p.z, heading: p.heading, pitch: m.pitch, phase: m.phase, speed, kneel: m.kneel, aim: speed > 5 ? 0 : 1, roped: m.roped, dead: m.dead,
@@ -1125,7 +1130,13 @@ export class Multiplayer {
     });
   }
 
+  /** Everyone who can be seen, for medics and engineers. */
+  private *mates(): Generator<Peer> {
+    for (const p of this.peers.values()) if (p.shown && p.known) yield p;
+  }
+
   private drawPeersInner(dt: number, t: number): void {
+    this.game.footfall.length = 0;
     const g = this.game, s = this.tmp, pose = this.pose;
     const me = g.renderPos;
     for (const peer of this.peers.values()) {

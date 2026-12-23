@@ -455,6 +455,9 @@ function combatAudio(dt: number): void {
       case 'handFire': audio.handShot(e.arm.look); break;
       case 'reload': audio.reload(e.arm.look, e.arm.reload); break;
       case 'draw': audio.handling(false); break;
+      case 'toss': audio.grenade('throw'); break;
+      case 'clink': audio.grenade('clink', dist, pan); break;
+      case 'smokeOut': audio.grenade('hiss', dist, pan); break;
       case 'noLock':
         audio.handling(true);
         combatHud.say('No lock · hold the sight on an aircraft', 'warn');
@@ -652,7 +655,7 @@ function updateFoot(): void {
   footHud.update({
     hands: H, health: b.health, stamina: b.stamina, kneel: b.kneel, aim: game.foot.aim, spread: p ? c.spread(p, aimed) : 0, fov: (game.engine.camera.fov * Math.PI) / 180,
     range: c.aim.dist, onTarget: c.aim.enemy, lock: L.locked ? 1 : L.progress, locked: L.locked, swimming: b.swimming, prompt: game.foot.riding ? 'Get out' : game.foot.offer?.text ?? null, keys: keyLabels(),
-    alive: !b.destroyed, resting: game.foot.held(b.pos.x, b.pos.z),
+    alive: !b.destroyed, resting: game.foot.held(b.pos.x, b.pos.z), aid: game.aid.text,
   });
 }
 
