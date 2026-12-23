@@ -370,13 +370,25 @@ export class OnFoot {
     }
   }
 
-  /** Step out beside the vehicle. Returns why not, or null. */
-  private out(): string | null {
-    const g = this.g, h = g.sim.body, data = g.aircraft;
-    if (g.sim.shape && kindOf(data) !== 'ground' && !h.tel.onGround) return 'Land first to get out';
-    if (!h.tel.onGround) return isGround(data) ? 'Wait until the wheels are down' : 'Land first to get out';
+  /** Would the get-in key let the player out of the vehicle now? (For the prompt.) */
+  get canLeave(): boolean {
+    const g = this.g;
+    return !this.body && !this.riding && g.mode === 'fly' && !g.sim.body.destroyed && !this.stuck();
+  }
+
+  /** What keeps the player in the vehicle, or null. */
+  private stuck(): string | null {
+    const g = this.g, h = g.sim.body;
+    if (!h.tel.onGround) return isGround(g.aircraft) ? 'Wait until the wheels are down' : 'Land first to get out';
     if (h.vel.len() > SEATS.slow) return 'Stop first to get out';
     if (g.transport.status.moving) return 'Soldiers are still at the door';
+    return null;
+  }
+
+  /** Step out beside the vehicle. Returns why not, or null. */
+  private out(): string | null {
+    const g = this.g, h = g.sim.body, data = g.aircraft, no = this.stuck();
+    if (no) return no;
     const at = this.beside(h.pos, h.att.heading, h.pos.y - h.restHeight, data);
     if (!at) return 'No room to get out here';
     if (!this.from) this.from = { data, pad: g.lastPad };
@@ -413,9 +425,17 @@ export class OnFoot {
   park(): void {
     const g = this.g;
     g.sim.actions.releaseAll();
-    if (g.sim.body.engine !== 'off') g.sim.press('engineToggle');
+    this.start(g.sim, false);
     this.parked.push({ data: g.aircraft, sim: g.sim, model: g.model, arms: g.combat.stow(), aboard: [...g.transport.aboard], age: 0 });
     while (this.parked.length > SEATS.most) this.scrap(this.parked[0]);
+  }
+
+  /** The engine on or off, at once: a tapped key can be lost if the window loses focus first. */
+  private start(sim: Simulation, on: boolean): void {
+    const e = sim.body.engine;
+    if (on ? e !== 'off' : e !== 'running' && e !== 'starting') return;
+    sim.press('engineToggle');
+    sim.tick();
   }
 
   private scrap(p: Parked): void {
@@ -426,16 +446,23 @@ export class OnFoot {
 
   /** Empty vehicles in the way of a fresh start go; all of them, with no place given. */
   clearParked(at: { x: number; z: number } | null): void {
+    const n = this.parked.length;
     for (const p of [...this.parked]) if (!at || Math.hypot(p.sim.body.pos.x - at.x, p.sim.body.pos.z - at.z) < 60) this.scrap(p);
+    // Nothing is left for the next vehicle to start inside of.
+    if (this.parked.length < n) this.standing(0);
   }
 
   private take(p: Parked): void {
     this.parked.splice(this.parked.indexOf(p), 1);
+    // Its empty hull is solid no longer, or it would be thrown out of itself.
+    this.standing(0);
     const g = this.g, pad = this.from?.pad;
     g.takeSeat(p.data, p.sim, p.model);
     g.combat.unstow(p.arms);
     g.transport.aboard.push(...p.aboard);
-    if (g.sim.body.engine === 'off') g.sim.press('engineToggle');
+    // Keys left over from before belong to nobody now.
+    g.sim.actions.releaseAll();
+    this.start(g.sim, true);
     if (pad) g.lastPad = pad;
     this.from = null;
   }

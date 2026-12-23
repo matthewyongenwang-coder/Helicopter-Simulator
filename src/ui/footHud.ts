@@ -128,6 +128,9 @@ export class FootHud {
   private readonly lifeBar = el('i', {});
   private readonly breath = el('i', {});
   private readonly prompt = el('div', { class: 'foot-prompt' });
+  /** In a vehicle that has stopped: how to get out. */
+  private readonly exit = el('div', { class: 'seat-exit' });
+  private lastExit = '';
   private lastGun = '';
   private lastPrompt = '';
   private lastPose = -1;
@@ -145,7 +148,7 @@ export class FootHud {
     this.scope.append(glass);
     this.body.prepend(this.aid);
     root.prepend(this.scope);
-    root.append(this.cross, this.tubeSight, this.gun, this.body, this.prompt);
+    root.append(this.cross, this.tubeSight, this.gun, this.body, this.prompt, this.exit);
     this.show(false);
   }
 
@@ -153,6 +156,15 @@ export class FootHud {
   show(on: boolean, riding = false): void {
     if (on !== this.seen) this.root.classList.toggle('on-foot', (this.seen = on));
     if (riding !== this.along) this.root.classList.toggle('riding', (this.along = riding));
+  }
+
+  /** In a vehicle: the key that gets out, while it would work, or null. */
+  leave(key: string | null): void {
+    const k = key ?? '';
+    if (k === this.lastExit) return;
+    this.lastExit = k;
+    if (k) this.exit.replaceChildren(el('kbd', {}, k), el('span', {}, 'Get out'));
+    this.exit.classList.toggle('on', !!k);
   }
 
   update(f: FootHudFrame): void {

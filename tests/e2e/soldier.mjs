@@ -168,6 +168,20 @@ try {
   if (!only || only === 'seats') {
     await start('medium');
     await wait(() => window.__game.sim.body.tel.onGround);
+    const told = () => get(() => { const e = document.querySelector('.seat-exit'); return e.classList.contains('on') ? e.textContent : ''; });
+    await sleep(900);
+    check(await told() === 'EnterGet out', 'a vehicle that stands still says how to get out');
+    await snap('10-prompt');
+    await get(() => { const g = window.__game, b = g.sim.body; window.__y = b.pos.y; b.pos.y += 40; });
+    await wait(() => !window.__game.sim.body.tel.onGround);
+    await sleep(100);
+    check(await told() === '', 'and says nothing in the air');
+    await page.keyboard.press('Enter');
+    check(await get(() => !window.__game.foot.body), 'where nobody gets out');
+    await sleep(200);
+    await snap('10-air');
+    await start('medium');
+    await wait(() => window.__game.sim.body.tel.onGround);
     await page.keyboard.press('Enter');
     await sleep(900);
     const outside = await get(() => { const g = window.__game; return { foot: !!g.foot.body, parked: g.foot.parked.map((p) => p.data.id), offer: g.foot.offer?.text, y: g.sim.body.tel.onGround }; });
@@ -180,7 +194,45 @@ try {
     await sleep(900);
     const inside = await get(() => ({ id: window.__game.aircraft.id, foot: !!window.__game.foot.body, parked: window.__game.foot.parked.length, ammo: window.__game.combat.gunAmmo }));
     check(inside.id === 'medium' && !inside.foot && inside.parked === 0, 'gets back in', JSON.stringify(inside));
+    check(await get(() => ['starting', 'running'].includes(window.__game.sim.body.engine)), 'with the engine starting');
+    // Straight out and in again, before the engine has run down.
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Enter');
+      await sleep(60);
+    }
+    await sleep(300);
+    check(await get(() => window.__game.aircraft.id === 'medium' && window.__game.sim.body.engine !== 'off'), 'and it still is after hopping out and back');
     await snap('12-in');
+    // On wheels: nothing while driving, the words again once stopped.
+    // Climbing back in does a vehicle no harm.
+    for (const id of ['medium', 'heavy', 'f16', 'mbt']) {
+      if (id !== 'medium') {
+        await start(id);
+        await wait(() => window.__game.sim.body.tel.onGround);
+        for (let i = 0; i < 6; i++) {
+          await page.keyboard.press('Enter');
+          await sleep(i < 2 ? 500 : 60);
+        }
+        await sleep(500);
+      }
+      const b = await get(() => ({ id: window.__game.aircraft.id, health: window.__game.sim.body.health }));
+      check(b.id === id && b.health === 1, `${id}: unhurt by getting in and out`, JSON.stringify(b));
+    }
+    await start('humvee');
+    await page.keyboard.down('KeyW');
+    await wait(() => window.__game.sim.body.vel.len() > 5);
+    await sleep(100);
+    check(await told() === '', 'nothing to say while driving');
+    await page.keyboard.up('KeyW');
+    await page.keyboard.down('Space');
+    await wait(() => window.__game.sim.body.vel.len() < 0.5);
+    await page.keyboard.up('Space');
+    await sleep(900);
+    check(await told() === 'EnterGet out', 'and it says so again when stopped');
+    await snap('12-stopped');
+    await page.keyboard.press('Enter');
+    await sleep(600);
+    check(await get(() => !!window.__game.foot.body && window.__game.foot.parked[0]?.data.id === 'humvee'), 'gets out where they stopped');
   }
 
   if (!only || only === 'inside') {

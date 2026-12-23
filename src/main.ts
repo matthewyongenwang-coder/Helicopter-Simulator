@@ -646,6 +646,7 @@ let footfalls = 0;
 function updateFoot(): void {
   const b = game.foot.body, c = game.combat, H = c.hands;
   footHud.show(!!b && !!H, !!game.foot.riding);
+  footHud.leave(game.foot.canLeave ? keyLabels().getInOut : null);
   if (!b || !H) return;
   if (b.steps !== footfalls) {
     if (b.steps > footfalls && !game.paused && !game.foot.riding) audio.footstep(b.swimming ? 'water' : b.tel.surfaceKind === SurfaceKind.Terrain ? 'soft' : 'hard', b.sprinting);

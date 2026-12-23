@@ -3583,6 +3583,33 @@ kbd {
 #ui.riding .tube-sight {
   display: none !important;
 }
+/* Getting out of a vehicle: comes up once it has stopped for a moment, then steps back. */
+.seat-exit {
+  position: absolute;
+  left: 50%;
+  bottom: 24.5%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 12px 5px 7px;
+  border-radius: 4px;
+  background: rgba(12, 11, 9, 0.62);
+  transform: translateX(-50%);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.seat-exit.on {
+  opacity: 1;
+  transition: opacity 260ms ease-out 500ms;
+  animation: seat-exit-rest 600ms ease-out 9s forwards;
+}
+@keyframes seat-exit-rest {
+  to {
+    opacity: 0.6;
+  }
+}
 #ui.on-foot .foot-prompt.on {
   position: absolute;
   left: 50%;

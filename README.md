@@ -72,6 +72,7 @@ about 60% of the stall angle).
 | **Z** | Airbrake (wheel brakes on the ground) |
 | **B** | Parking brake |
 | **Y** | Drop a bomb |
+| **Enter** | Get out, once you have stopped on the ground |
 
 In singleplayer jets start in the air; in multiplayer on their team's runway (release
 the parking brake, full throttle, pull back at about 280 km/h).
@@ -91,6 +92,7 @@ elevation rates, and a small circle shows where the gun actually points.
 | **T** | Switch shell (tank: armour-piercing / high explosive; costs a reload) |
 | **C** | Gunner's sight; **O** zooms it |
 | **I** | Pick up or drop off a squad (IFV) |
+| **Enter** | Get out, once you have stopped |
 
 Armour is real: rounds carry a penetration figure, and a hit on armour it cannot get
 through does nothing. Tanks are thickest at the front.
@@ -123,7 +125,7 @@ The launcher's rocket drops with distance (the sight shows the range). The missi
 | **K** | Throw smoke: nobody, soldiers and guns included, sees through it for about 25 s |
 | **R** | Reload |
 | **C** | Over the shoulder, or through your own eyes |
-| **Enter** | Get in or out of a vehicle |
+| **Enter** | Get in or out of a vehicle. To get out it has to be stopped on the ground: the screen says when |
 
 - Many buildings can be entered. Walk in at the door: there are rooms, furniture, windows to shoot from, and
   stairs to the upper floors. If the building comes down with you inside, so do you.
@@ -202,6 +204,7 @@ the attitude of the aircraft; all motion comes from where the thrust points.
 | Right click / **G** | Fire a missile (hold to ripple-fire) |
 | **K** | Release flares |
 | **I** | Pick up a squad (on the ground); drop it off (on the ground, or down ropes from a low hover) |
+| **Enter** | Get out, once you have landed |
 | **R** | Respawn at the last helipad you landed on |
 | **Esc** / **P** | Menu (with Resume) |
 | **`** | Debug read-out |
