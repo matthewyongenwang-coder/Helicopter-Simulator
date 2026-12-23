@@ -16,14 +16,20 @@ describe('admin password', () => {
     for (const p of ['', 'claudeontop', 'CLAUDEONTOP', 'Claudeonto', 'admin']) expect(isAdminPassword(p)).toBe(false);
   });
 
-  it('is asked for once, and a saved choice of the Osprey counts only after it', () => {
+  it('is asked for on every load: neither the unlock nor the Osprey is brought back', () => {
     const s = loadSettings();
     expect(s.admin).toBe(false);
-    s.aircraft = OSPREY_ID;
+    Object.assign(s, { admin: true, aircraft: OSPREY_ID, volume: 0.3 });
     saveSettings(s);
-    expect(loadSettings().aircraft).not.toBe(OSPREY_ID);
-    s.admin = true;
-    saveSettings(s);
-    expect(loadSettings()).toMatchObject({ admin: true, aircraft: OSPREY_ID });
+    expect(s.admin).toBe(true);
+    expect([...box.values()].join()).not.toContain('admin');
+    expect(loadSettings()).toMatchObject({ admin: false, aircraft: 'medium', volume: 0.3 });
+  });
+
+  it('ignores an unlock saved by an older version', () => {
+    saveSettings(loadSettings());
+    const [key] = box.keys();
+    box.set(key, JSON.stringify({ admin: true, aircraft: OSPREY_ID }));
+    expect(loadSettings()).toMatchObject({ admin: false, aircraft: 'medium' });
   });
 });

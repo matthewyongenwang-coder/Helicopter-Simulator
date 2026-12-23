@@ -17,7 +17,7 @@ export interface Settings {
   weather: string;
   /** Name other pilots see in multiplayer. */
   callsign: string;
-  /** The admin password has been given in this browser. */
+  /** The admin password has been given since the game loaded. Never saved, so every load asks again. */
   admin: boolean;
 }
 
@@ -45,8 +45,7 @@ export function loadSettings(): Settings {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
     if (raw.quality === 'low' || raw.quality === 'medium' || raw.quality === 'high') s.quality = raw.quality;
     if (typeof raw.volume === 'number') s.volume = Math.min(1, Math.max(0, raw.volume));
-    s.admin = raw.admin === true;
-    if (typeof raw.aircraft === 'string' && Object.hasOwn(VEHICLES, raw.aircraft) && (s.admin || !isAdminVehicle(raw.aircraft))) s.aircraft = raw.aircraft;
+    if (typeof raw.aircraft === 'string' && Object.hasOwn(VEHICLES, raw.aircraft) && !isAdminVehicle(raw.aircraft)) s.aircraft = raw.aircraft;
     if (typeof raw.fuel === 'number') s.fuel = Math.min(1, Math.max(0.1, raw.fuel));
     if (typeof raw.payload === 'number') s.payload = Math.min(1, Math.max(0, raw.payload));
     if (typeof raw.hour === 'number' && raw.hour >= -1 && raw.hour <= 24) s.hour = raw.hour;
@@ -66,7 +65,7 @@ export function loadSettings(): Settings {
 
 export function saveSettings(s: Settings): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    localStorage.setItem(KEY, JSON.stringify({ ...s, admin: undefined }));
   } catch {
     // Private windows may refuse: the game still works, it just forgets.
   }

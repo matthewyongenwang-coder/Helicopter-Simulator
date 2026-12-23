@@ -87,6 +87,16 @@ try {
     await page.waitForFunction(() => window.__settings.aircraft === 'osprey', null, { timeout: 10000 }).catch(() => {});
     const open = await page.evaluate(() => window.__settings.admin && window.__settings.aircraft === 'osprey');
     check(locked && open, 'the Osprey opens to its password only', JSON.stringify({ locked, open }));
+    // Loading the game again locks it again.
+    await page.reload();
+    await page.waitForFunction(() => window.__game && window.__game.ready, null, { timeout: 90000 });
+    await page.waitForSelector('#title.open');
+    await page.click('#title .title-item.sp');
+    await page.waitForSelector('#menu.open');
+    await page.click('#menu #tab-hangar');
+    await (await card(count - 1)).click();
+    const again = await page.evaluate(() => ({ id: window.__game.aircraft.id, admin: window.__settings.admin, asks: !!document.querySelector('#admin-password') }));
+    check(again.id !== 'osprey' && !again.admin && again.asks, 'the Osprey asks for its password again after a reload', JSON.stringify(again));
     await (await card(2)).click();
     await page.click('#menu .go .fly');
     await page.waitForFunction(() => window.__game.mode === 'fly' && window.__game.ready, null, { timeout: 60000 });
