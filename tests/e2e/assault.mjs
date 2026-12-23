@@ -67,7 +67,8 @@ try {
       g.sim.advance = (dt) => { adv(dt); left -= dt; b.health = 1; if (left > 0) go(40); else if (left > -1) go(0.3); };
       return { ...at, half: s.half, clear: best, name: s.name, hp: c.hp, d: Math.hypot(at.x - s.x, at.z - s.z) };
     }, way);
-    await wait(() => window.__game.transport.status.press === 'out', 30000);
+    // Over there and down, not still at home or held above the place.
+    await wait(() => { const g = window.__game, s = window.__c.site, b = g.sim.body; return g.transport.status.press === 'out' && b.tel.onGround && Math.hypot(b.pos.x - s.x, b.pos.z - s.z) < 600; }, 30000);
     // Set down out of nowhere, the ground there may still be on its way.
     await page.waitForTimeout(800);
     await page.keyboard.press('KeyI');

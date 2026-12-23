@@ -10,7 +10,7 @@
 | 5 | Jets: F-16, F-22, F-35 (fly-by-wire fixed-wing model) | **Done** (`sim/jet.ts`) |
 | 6 | Bounded arena map + two teams, half-map spawns, neutral resupply zones, no compounds | **Done** (`world/arena.ts`) |
 | 7 | Game modes: Team Deathmatch, King of the Hill, Capture the Flag, Domination | **Done** (`game/match.ts`) |
-| 8 | Infantry, stage 1: AI squads and troop transport | **Steps 1 to 3 of 6 done**: squads walk, shoot, get shot, ride in helicopters and the Bradley, and attack compounds they are put down near ([INFANTRY.md](INFANTRY.md)) |
+| 8 | Infantry, stage 1: AI squads and troop transport | **Steps 1 to 4 of 6 done**: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, and need rescuing ([INFANTRY.md](INFANTRY.md)) |
 
 Verified in the browser: tank, IFV and jets driven and flown; a tank's shell killed an
 IFV in a second tab over a local relay and the team score synced; an F-22 took off from

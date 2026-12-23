@@ -51,6 +51,9 @@ import { SquadSim } from './squads';
 import { SquadFight } from './squadFight';
 import { Garrisons } from './garrisons';
 import { Assault } from './assault';
+import { Holds } from './holds';
+import { Rescues } from './rescue';
+import { RopeView } from '../render/ropeView';
 import { SquadView } from '../render/squadView';
 
 export interface GameOptions {
@@ -152,6 +155,10 @@ export class Game {
   readonly garrisons: Garrisons;
   /** Friendly squads near a compound attack it (singleplayer). */
   readonly assault: Assault;
+  /** Compounds friendly squads have taken, and squads that need fetching (singleplayer). */
+  readonly holds: Holds;
+  readonly rescues: Rescues;
+  readonly ropeView: RopeView;
   /** Buildings cut through or brought down this frame, for the audio. */
   buildingEvents: BuildingEvent[] = [];
   /** Combat events from this frame, for the HUD and audio. */
@@ -326,6 +333,9 @@ export class Game {
     this.assault = new Assault(this.squads, this.combat);
     this.transport = new Transport(this.squads);
     this.supply = new Resupply(this.world);
+    this.holds = new Holds(this.squads, this.combat);
+    this.rescues = new Rescues(this.squads, this.world, (x, z, range) => this.supply.near(x, z, range));
+    this.ropeView = new RopeView(this.engine, this.transport.ropes);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.airfieldView = new AirfieldView(this.engine, this.world);
     this.weather = new WeatherSystem(opts.seed, opts.weather ?? 'auto', opts.hour ?? -1);
@@ -539,8 +549,10 @@ export class Game {
   private setSquadHome(at: { x: number; z: number; heading: number }): void {
     const s = this.squadHome;
     if (!s || Math.hypot(s.x - at.x, s.z - at.z) > 150) {
-      this.squads.clear();
-      this.garrisons.reset();
+      // Squads out in the field do not follow; those holding a compound, waiting for help or close to the new place stay.
+      for (const q of [...this.squads.squads]) {
+        if (!q.team && !q.stranded && Math.hypot(q.x - at.x, q.z - at.z) > 1500 && !this.holds.has(q)) this.squads.remove(q.id);
+      }
       this.squadHome = { x: at.x, z: at.z, heading: at.heading, placed: false };
     }
   }
@@ -550,11 +562,25 @@ export class Game {
 
   private homeCheck = 0;
 
+  private smokeDue = 0;
+
+  /** Orange smoke beside a squad waiting to be fetched: a thick rag of it at the ground, drawn out by the wind high above. */
+  private markRescue(dt: number): void {
+    const c = this.rescues.status.call, w = this.rig.world;
+    if (!c || c.aboard || Math.hypot(c.x - w.x, c.z - w.z) > 9000) return;
+    this.smokeDue += dt * 7;
+    for (; this.smokeDue >= 1; this.smokeDue--) {
+      const r = Math.random, k = 0.85 + 0.25 * r();
+      this.effects.smoke(c.x + 7 + r() * 0.6, c.y + 0.3, c.z + 7 + r() * 0.6, (r() - 0.5) * 0.8, 3.4 + r() * 2.2, (r() - 0.5) * 0.8, 26 + r() * 14, 0.9, 30 + r() * 16, 1.0 * k, 0.36 * k, 0.05 * k, 0.78, 0.3, 1.25);
+    }
+  }
+
   /** Squads missing at home: two belong there, as long as there are not too many out in the field. */
   private homeWant(h: { x: number; z: number }): number {
-    const ours = this.squads.squads.filter((q) => q.team === 0);
-    const here = ours.filter((q) => Math.hypot(q.x - h.x, q.z - h.z) < 150).length;
-    return Math.min(2 - here, TRANSPORT.most - ours.length - this.transport.aboard.length);
+    const ours = this.squads.squads.filter((q) => q.team === 0 && !q.stranded);
+    const here = ours.filter((q) => Math.hypot(q.x - h.x, q.z - h.z) < 150).length, aboard = this.transport.aboard.length;
+    const free = ours.filter((q) => !this.holds.has(q)).length;
+    return Math.min(2 - here, TRANSPORT.most - free - aboard, TRANSPORT.all - ours.length - aboard);
   }
 
   /** Once in a while, with the player well away or only just started: is home short of a squad? */
@@ -816,11 +842,17 @@ export class Game {
     this.updateEffects(live ? dt : 0, dt);
     if (this.ready) this.placeHomeSquads(live ? dt : 0);
     if (this.ready && !this.match && !this.online) this.garrisons.update(live ? dt : 0, this.renderPos.x, this.renderPos.z);
-    if (live) this.transport.update(dt, h, this.sim.actions.isHeld('troops'), this.combat.perk);
-    if (live && this.ready && !this.match && !this.online) this.assault.update(dt);
-    this.transportEvents = this.transport.takeEvents().concat(this.assault.takeEvents());
+    if (live) this.transport.update(dt, h, this.sim.actions.isHeld('troops'), this.combat.perk, this.supply.status.serving);
+    if (live && this.ready && !this.match && !this.online) {
+      this.assault.update(dt);
+      this.holds.update(dt);
+      this.rescues.update(dt, { x: h.pos.x, z: h.pos.z, can: this.kind === 'heli' && !!this.aircraft.squads, aboard: this.transport.aboard, served: this.supply.status.serving }, this.supply.all);
+      this.markRescue(dt);
+    }
+    this.transportEvents = this.transport.takeEvents().concat(this.assault.takeEvents(), this.holds.takeEvents(), this.rescues.takeEvents());
     this.squads.update(live ? dt : 0);
     this.squadView.update(live ? dt : 0, w);
+    this.ropeView.update();
     this.terrain.update(w.x, w.y, w.z);
     const night = 1 - THREE.MathUtils.smoothstep(this.sky.daylight, 0.12, 0.5);
     this.props.update(w.x, w.y, w.z, night, this.sky.fog.density);

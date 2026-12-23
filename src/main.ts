@@ -473,6 +473,8 @@ function combatAudio(dt: number): void {
   for (const e of game.transportEvents) {
     if (e.type === 'boarded') audio.chime([660, 880], 0.08, 0.05);
     else if (e.type === 'landed') audio.chime([880, 660], 0.08, 0.05);
+    else if (e.type === 'captured' || e.type === 'delivered') audio.chime([660, 880, 1320], 0.1, 0.05);
+    else if (e.type === 'stranded') audio.chime([990, 990, 740], 0.09, 0.05);
     else if (e.type === 'healed') audio.chime([990], 0.08, 0.04);
     else if (e.type === 'refused') audio.tone(260, 0.05, 0.1, 'square');
   }
@@ -575,6 +577,7 @@ const fireMap = new FireMap(overlays, {
     m.supplies = hud.minimap.supplies;
     m.pilots = hud.minimap.pilots;
     m.objectives = hud.minimap.objectives;
+    m.rescue = hud.minimap.rescue;
   },
   onOpenChange: (open) => {
     if (open) releaseMouse();
@@ -663,6 +666,9 @@ game.onFrame = (dt) => {
       supplyEvents: game.supplyEvents,
       troops: game.transport.status,
       troopEvents: game.transportEvents,
+      rescue: game.rescues.status.call,
+      taking: game.holds.near(h.pos.x, h.pos.z, 1500),
+      held: game.holds.count,
       kind: game.kind,
     }, dt);
     {
@@ -710,7 +716,9 @@ game.onFrame = (dt) => {
           }) : []),
         ];
       }
-      hud.minimap.compounds = [...game.combat.compounds.values()].map((c) => ({ x: c.site.x, z: c.site.z, dead: c.destroyed, hot: c.engaged }));
+      hud.minimap.compounds = [...game.combat.compounds.values()].map((c) => ({ x: c.site.x, z: c.site.z, dead: c.destroyed, hot: c.engaged, held: c.held }));
+      const call = game.rescues.status.call;
+      hud.minimap.rescue = call && !call.aboard ? { x: call.x, z: call.z } : null;
       hud.minimap.supplies = game.supply.sites;
       hud.minimap.runways = game.world.airfieldsNear(h.pos.x, h.pos.z, 40000);
       hud.minimap.pilots = mp ? [...mp.peers.values()].filter((p) => p.shown).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: game.match ? TEAM_COLORS[p.team] : undefined })) : [];

@@ -15,6 +15,8 @@ const enum Limb {
   /** Arms and rifle, held together. */
   Arms = 5,
   Head = 6,
+  /** The rifle: with the arms, but slung on the chest when they need both hands. */
+  Gun = 5.25,
 }
 
 const C = {
@@ -91,7 +93,7 @@ function soldierGeometry(): THREE.BufferGeometry {
     put(new THREE.CylinderGeometry(0.069, 0.066, 0.06, 7, 1, true).rotateZ(a[0] > 0 ? 0.24 : -0.1).translate(a[0] * 1.09, 1.34, -0.03), C.team, Limb.Arms, 1);
   }
   // The rifle points forward and down to the left: butt by the right shoulder.
-  const gun = (g: THREE.BufferGeometry, col: number) => put(g.rotateX(-0.22).rotateY(0.62).translate(0.03, 1.21, -0.28), col, Limb.Arms);
+  const gun = (g: THREE.BufferGeometry, col: number) => put(g.rotateX(-0.22).rotateY(0.62).translate(0.03, 1.21, -0.28), col, Limb.Gun);
   gun(box(0.045, 0.08, 0.34, 0, 0, 0), C.gun);
   gun(box(0.04, 0.1, 0.2, 0, -0.02, 0.26), C.gun);
   gun(box(0.05, 0.06, 0.24, 0, 0.005, -0.28), C.gunTan);
@@ -105,7 +107,7 @@ function soldierGeometry(): THREE.BufferGeometry {
  * The walk, worked out for each vertex. `gait` is the stride phase, how far the legs swing
  * (0 standing, about 0.5 walking, 1 running), how far down on one knee, and a number that
  * makes each soldier a little different. `act` is how far the rifle is up to the shoulder, how
- * high it points, and how far gone the soldier is (1: down, and limp).
+ * high it points, and how far gone the soldier is (1: down, and limp; −1: sliding down a rope).
  */
 const MOVE = /* glsl */ `
 attribute float limb;
@@ -125,8 +127,8 @@ void turn(inout vec3 p, inout vec3 n, float a) {
 }
 void soldier(inout vec3 p, inout vec3 n) {
   float ph = gait.x, k = gait.y, kneel = gait.z, id = gait.w;
-  float limp = act.z, aim = act.x * (1.0 - limp);
-  float still = (1.0 - min(1.0, k * 3.0)) * (1.0 - max(limp, aim));
+  float limp = max(0.0, act.z), rope = max(0.0, -act.z), aim = act.x * (1.0 - limp);
+  float still = (1.0 - min(1.0, k * 3.0)) * (1.0 - max(max(limp, rope), aim));
   if (limb > 0.5 && limb < 4.5) {
     bool right = limb > 3.5 || (limb > 1.5 && limb < 2.5);
     float a = ph + (right ? 3.14159 : 0.0);
@@ -138,8 +140,12 @@ void soldier(inout vec3 p, inout vec3 n) {
     // Down: one leg a little drawn up, the other straight.
     hip = mix(hip, right ? 0.05 : 0.38 + 0.2 * id, limp);
     fold = mix(fold, right ? 0.12 : 0.75, limp);
+    // On a rope: knees up, boots together round it.
+    hip = mix(hip, 0.95 + 0.12 * id, rope);
+    fold = mix(fold, 0.95, rope);
     if (limb > 2.5) bend(p, n, -fold, ${KNEE.toFixed(2)}, 0.0);
     bend(p, n, hip, ${HIP.toFixed(2)}, 0.0);
+    p.x *= 1.0 - 0.45 * rope * smoothstep(0.1, 0.5, -p.z);
   } else {
     if (limb > 5.5) turn(p, n, still * 0.55 * sin(uTime * 0.37 + id * 9.0) * sin(uTime * 0.23 + id * 4.0));
     if (limb > 4.5 && limb < 5.5) bend(p, n, 0.05 * k * sin(ph * 2.0) - 0.06 * still * (0.5 + 0.5 * sin(uTime * 0.6 + id * 5.0)), 1.42, 0.0);
@@ -147,6 +153,12 @@ void soldier(inout vec3 p, inout vec3 n) {
       // Rifle to the shoulder: the muzzle comes up level, then to the target. Limp, the arms drop.
       bend(p, n, aim * (0.2 + act.y) - 0.5 * limp, 1.42, 0.0);
       p.y += aim * 0.17 * smoothstep(0.02, 0.22, -p.z);
+      // Both hands up on the rope, one above the other.
+      if (limb < 5.1) {
+        bend(p, n, 1.95 * rope, 1.42, 0.0);
+        p.x *= 1.0 - 0.7 * rope * smoothstep(1.5, 1.72, p.y);
+        p.y += rope * (p.x > 0.0 ? 0.07 : -0.05) * smoothstep(1.5, 1.72, p.y);
+      }
     }
     // Side on to the target, looking along the barrel.
     if (limb < 5.5) turn(p, n, -0.62 * aim * smoothstep(0.95, 1.2, p.y));
@@ -235,7 +247,7 @@ export class SquadView {
         aim += (up - aim) * Math.min(1, dt * 6);
         this.aims.set(m, aim);
         const pitch = t ? Math.max(-0.5, Math.min(1.2, Math.atan2(t.y - m.y - FIRE.eye, Math.hypot(t.x - m.x, t.z - m.z)))) : 0;
-        this.act.setXYZ(n, aim, pitch, 0);
+        this.act.setXYZ(n, aim, pitch, s.roped & (1 << k) ? -1 : 0);
         this.engine.toScene(m.x, m.y, m.z, this.p);
         this.q.setFromAxisAngle(this.up, -m.heading);
         this.mesh.setMatrixAt(n, this.m.compose(this.p, this.q, this.one));
@@ -252,7 +264,8 @@ export class SquadView {
       if (Math.hypot(f.x - cam.x, f.y - cam.y, f.z - cam.z) > SQUAD.drawRange) continue;
       const u = Math.min(1, f.age / FALL), go = u * u, slide = 1 - (1 - u) * (1 - u);
       const sink = Math.max(0, f.age - (FIRE.bodyTime - 4)) * 0.12;
-      this.engine.toScene(f.x + f.dx * slide, f.y + 0.17 * go - sink, f.z + f.dz * slide, this.p);
+      const above = Math.max(0, f.drop - 4.9 * f.age * f.age);
+      this.engine.toScene(f.x + f.dx * slide, f.y + above + 0.17 * go - sink, f.z + f.dz * slide, this.p);
       this.q.setFromAxisAngle(this.up, -f.heading).multiply(this.tip.setFromAxisAngle(this.side, f.way * go * (Math.PI / 2 - Math.atan2(f.slope, 1.7))));
       this.mesh.setMatrixAt(n, this.m.compose(this.p, this.q, this.one));
       this.gait.setXYZW(n, f.phase, 0, 0, f.look);

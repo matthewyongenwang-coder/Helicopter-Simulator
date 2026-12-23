@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COMPOUNDS } from '../data/weapons';
 import { Owner, type Combat, type CombatEvent, type CompoundState, type PartState } from '../game/combat';
+import { TEAM_COLORS } from '../game/match';
 import { PartKind } from '../world/compounds';
 import type { Effects } from './effects';
 import type { Engine } from './engine';
@@ -163,7 +164,7 @@ interface CompoundView {
   parts: PartView[];
   walls: THREE.Mesh;
   flag: THREE.Group;
-  cloth: THREE.Object3D;
+  cloth: THREE.Mesh;
   dead: boolean;
 }
 
@@ -319,6 +320,7 @@ export class CombatView {
   private poleMat = new THREE.MeshStandardMaterial({ color: 0x8a8d90, roughness: 0.5, metalness: 0.5 });
   private charMat = new THREE.MeshStandardMaterial({ color: 0x1b1816, roughness: 1, metalness: 0 });
   private flagMat = new THREE.MeshStandardMaterial({ color: C.red, roughness: 0.8, side: THREE.DoubleSide });
+  private friendMat = new THREE.MeshStandardMaterial({ color: TEAM_COLORS[0], roughness: 0.8, side: THREE.DoubleSide });
   private poleGeo = new THREE.CylinderGeometry(0.06, 0.08, 10, 6).translate(0, 5, 0);
   private clothGeo = new THREE.PlaneGeometry(2.6, 1.6, 6, 2).translate(1.3, 0, 0);
 
@@ -561,6 +563,13 @@ export class CombatView {
       }
       v.group.position.set(s.x - o.x, 0, s.z - o.z);
       if (v.state.destroyed && !v.dead) this.ruin(v, true);
+      if (v.dead) {
+        // A friendly squad taking the place runs its own flag up the pole.
+        const up = v.state.held ? 1 : v.state.taking;
+        v.flag.visible = up > 0;
+        v.cloth.material = this.friendMat;
+        v.cloth.position.y = 1.6 + 7.5 * up;
+      }
       // Turn the guns and launchers, flutter the flag, spin the radar.
       const near = d < 2500;
       for (const pv of v.parts) {
@@ -578,7 +587,7 @@ export class CombatView {
           }
         }
       }
-      if (near && !v.dead) v.cloth.rotation.y = Math.sin(this.time * 2.3 + s.x) * 0.35 + 0.4;
+      if (near && v.flag.visible) v.cloth.rotation.y = Math.sin(this.time * 2.3 + s.x) * 0.35 + 0.4;
     }
   }
 

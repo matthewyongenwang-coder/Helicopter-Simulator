@@ -155,6 +155,12 @@ One seed drives everything. All generation is a deterministic function of positi
   (`Body.cargo`). It hands `SquadSim` a `Cabin`, which knows the doors, and the soldiers do the rest.
   A squad aboard is taken out of `SquadSim` and put back when it gets out. While a squad is half in,
   its `inside` mask hides those soldiers: use `present(q)`, not `q.alive`, for who can be seen or hit.
+- Ropes are part of `Transport` too: it moves the `Rope`s with the helicopter and `RopeView` draws them.
+  `SquadSim.descend` slides the soldiers down. Those on a rope are in the squad's `roped` mask: they can be
+  seen and shot, but the formation leaves them alone. `cutLoose` splits off whoever is still in the cabin.
+- `Holds` (`src/game/holds.ts`) sets `taking` and `held` on a fallen compound, and `Combat` rebuilds neither.
+- `Rescues` (`src/game/rescue.ts`) runs one stranded squad at a time and brings squads at supply points
+  back to strength. `stranded` squads get no orders from `Assault`.
 - `SquadView` draws all soldiers, standing and fallen, as one instanced mesh, posed in the vertex shader.
 
 ## Multiplayer (`src/net`, `relay/`)

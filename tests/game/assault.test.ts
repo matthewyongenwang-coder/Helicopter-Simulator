@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ASSAULT, GARRISON, GUNS } from '../../src/data/squads';
+import { ASSAULT, GARRISON, GUNS, HOLD } from '../../src/data/squads';
 import { Assault } from '../../src/game/assault';
 import { Combat, type PlayerState } from '../../src/game/combat';
 import { Garrisons } from '../../src/game/garrisons';
+import { Holds, inYard } from '../../src/game/holds';
 import { count, SquadFight } from '../../src/game/squadFight';
 import type { TransportEvent } from '../../src/game/transport';
+import { COMPOUNDS } from '../../src/data/weapons';
 import { compoundsNear } from '../../src/world/compounds';
 import { rng } from '../../src/world/rng';
 import { World } from '../../src/world/world';
@@ -23,7 +25,7 @@ function scene(seed: number, out: number, guarded: boolean | 'guns' = false) {
   combat.arm('utility');
   const fight = (combat.troops = new SquadFight(sim, combat, rng(seed + 6))), rake = fight.rake.bind(fight);
   fight.rake = (...a) => guarded && rake(...a);
-  const guard = new Garrisons(sim, combat), assault = new Assault(sim, combat);
+  const guard = new Garrisons(sim, combat), assault = new Assault(sim, combat), holds = new Holds(sim, combat);
   // The player watches from high up and out of the fight.
   const p: PlayerState = { x: site.x, y: 900, z: site.z + 1500, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, radius: 4, agl: 900, alive: false, fragility: 1 };
   let a = seed, x = 0, z = 0;
@@ -41,14 +43,15 @@ function scene(seed: number, out: number, guarded: boolean | 'guns' = false) {
       combat.update(DT, p, IDLE, true);
       if (guarded === true) guard.update(DT, p.x, p.z);
       assault.update(DT);
+      holds.update(DT);
       sim.update(DT);
       combat.takeEvents();
-      said.push(...assault.takeEvents());
+      said.push(...assault.takeEvents(), ...holds.takeEvents());
     }
     return t;
   };
   const from = () => Math.hypot(q.x - site.x, q.z - site.z);
-  return { sim, combat, site, c, q, p, hits, said, run, from };
+  return { sim, combat, holds, site, c, q, p, hits, said, run, from };
 }
 
 describe('squads attack compounds', () => {
@@ -128,6 +131,77 @@ describe('squads attack compounds', () => {
     expect(s.sim.squads.filter((o) => o.team === 1).every((o) => o.skill === GARRISON.skill)).toBe(true);
     expect(s.c.destroyed).toBe(true);
     expect(count(s.q.alive)).toBeLessThan(6);
+  });
+});
+
+describe('taking and holding a compound', () => {
+  const kinds = (s: ReturnType<typeof scene>) => s.said.map((e) => e.type);
+
+  it('from the first shot to the flag: they bring it down, go in and take it', () => {
+    const s = scene(8919, 440);
+    s.run(500, () => s.c.held);
+    expect(s.c.held).toBe(true);
+    expect(inYard(s.c, s.q.x, s.q.z)).toBe(true);
+    expect(kinds(s)[0]).toBe('attacking');
+    expect(kinds(s).at(-1)).toBe('captured');
+    expect(s.holds.count).toBe(1);
+    // And there they stay, once they have reached the middle.
+    s.run(30);
+    const x = s.q.x, z = s.q.z;
+    s.run(60);
+    expect(Math.hypot(s.q.x - x, s.q.z - z)).toBeLessThan(5);
+  });
+
+  it('a squad put down by a ruin takes it, in the time it should', () => {
+    const s = scene(1000, 90);
+    s.combat.destroyCompound(s.c);
+    s.run(120, () => s.c.taking > 0);
+    expect(kinds(s)).toEqual(['securing']);
+    expect(s.holds.near(s.site.x, s.site.z, 100)).toBe(s.c);
+    const t = s.run(60, () => s.c.held);
+    expect(t).toBeGreaterThan(HOLD.take - 1);
+    expect(t).toBeLessThan(HOLD.take + 1);
+  });
+
+  it('not while there are enemies about', () => {
+    const s = scene(1000, 14);
+    s.combat.destroyCompound(s.c);
+    const foe = s.sim.add(1, ...open(s), 0);
+    s.sim.patrol(foe.id, []);
+    s.combat.sight = () => false;
+    s.run(HOLD.take * 2);
+    expect(s.c.held).toBe(false);
+    foe.alive = 0;
+    // They had gone out after them, and walk back in.
+    s.run(150, () => s.c.held);
+    expect(s.c.held).toBe(true);
+  });
+
+  it('the enemy stays away while it is held, and comes back the usual time after they leave', () => {
+    const s = scene(1000, 14);
+    s.combat.destroyCompound(s.c);
+    s.run(60, () => s.c.held);
+    // The player goes off, and keeps far enough away for it to be rebuilt.
+    s.p.z = s.site.z + 4000;
+    s.run(COMPOUNDS.respawnTime + 20);
+    expect(s.c.destroyed).toBe(true);
+    s.sim.takeAway(s.q);
+    s.run(COMPOUNDS.respawnTime - 5);
+    expect(kinds(s).at(-1)).toBe('abandoned');
+    expect(s.c.destroyed).toBe(true);
+    s.run(10);
+    expect(s.c.destroyed).toBe(false);
+    expect(s.c.taking).toBe(0);
+  });
+
+  it('dead or picked up before it is done, and it starts over', () => {
+    const s = scene(1000, 14);
+    s.combat.destroyCompound(s.c);
+    s.run(60, () => s.c.taking > 0.5);
+    s.sim.takeAway(s.q);
+    s.run(1);
+    expect(s.c.taking).toBe(0);
+    expect(s.holds.count).toBe(0);
   });
 });
 

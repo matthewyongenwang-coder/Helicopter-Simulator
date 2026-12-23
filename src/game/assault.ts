@@ -1,8 +1,11 @@
 import { ASSAULT, FIRE, NAV } from '../data/squads';
 import type { Combat, CompoundState, PartState } from './combat';
 import { aimAt } from './squadFight';
+import { inYard } from './holds';
 import type { Squad, SquadSim } from './squads';
 import type { TransportEvent } from './transport';
+
+type Goal = PartState | Squad | CompoundState;
 
 interface Plan {
   /** Doing nothing for this long. */
@@ -12,15 +15,15 @@ interface Plan {
   /** Compounds there is no way to on foot from where they were put down. */
   shut: Set<string>;
   /** What it was last sent to deal with, and what it could not get at (until when). */
-  goal: PartState | Squad | null;
-  tried: Map<PartState | Squad, number>;
+  goal: Goal | null;
+  tried: Map<Goal, number>;
 }
 
 /**
  * Friendly squads near a live compound attack it without being told. This only says where to go
  * next: from one gun to the next, then the buildings, until the compound falls, then after
- * whoever is left of the garrison. The shooting is SquadFight's, and they stop for it by
- * themselves. A squad with something else to do (a beat, a ride to catch) is left alone.
+ * whoever is left of the garrison, then into the yard to take it. The shooting is
+ * SquadFight's, and they stop for it by themselves. A squad with something else to do (a beat, a ride to catch) is left alone.
  */
 export class Assault {
   private plans = new Map<number, Plan>();
@@ -43,7 +46,7 @@ export class Assault {
     this.timer = 0;
     for (const id of this.plans.keys()) if (!this.sim.get(id)) this.plans.delete(id);
     for (const q of this.sim.squads) {
-      if (q.team !== this.combat.side || !q.alive) continue;
+      if (q.team !== this.combat.side || !q.alive || q.stranded) continue;
       let p = this.plans.get(q.id);
       if (!p) this.plans.set(q.id, (p = { idle: 0, told: '', shut: new Set(), goal: null, tried: new Map() }));
       const c = this.nearest(q, p);
@@ -69,12 +72,17 @@ export class Assault {
     }
   }
 
-  /** The compound this squad is close enough to go for: one still standing, or a ruin with enemies left in it. */
+  /**
+   * The compound this squad is close enough to go for: one still standing, a ruin with enemies left
+   * in it, or one nobody has taken yet. Whoever holds one stays there.
+   */
   private nearest(q: Squad, p: Plan): CompoundState | null {
     let best: CompoundState | null = null, d: number = ASSAULT.reach;
+    const mine = this.combat.active.find((c) => c.held && inYard(c, q.x, q.z));
+    if (mine) return this.holdouts(mine).length ? mine : null;
     for (const c of this.combat.active) {
       const e = Math.hypot(c.site.x - q.x, c.site.z - q.z) - c.site.half;
-      if (e < d && !p.shut.has(c.site.id) && (!c.destroyed || this.holdouts(c).length)) {
+      if (e < d && !p.shut.has(c.site.id) && (!c.destroyed || !c.held || this.holdouts(c).length)) {
         d = e;
         best = c;
       }
@@ -91,8 +99,8 @@ export class Assault {
     if (p.goal) p.tried.set(p.goal, this.time + ASSAULT.retry);
     p.goal = null;
     const far = (x: number, z: number) => Math.hypot(x - q.x, z - q.z);
-    const open = (k: PartState | Squad) => (p.tried.get(k) ?? 0) <= this.time;
-    const go = (goal: PartState | Squad, x: number, z: number) => {
+    const open = (k: Goal) => (p.tried.get(k) ?? 0) <= this.time;
+    const go = (goal: Goal, x: number, z: number) => {
       p.goal = goal;
       p.idle = 0;
       this.sim.order(q.id, x, z, false, true);
@@ -100,6 +108,13 @@ export class Assault {
     if (c.destroyed) {
       const left = this.holdouts(c).filter(open).sort((a, b) => far(a.x, a.z) - far(b.x, b.z))[0];
       if (left) go(left, left.x, left.z);
+      else if (!c.held && !inYard(c, q.x, q.z) && open(c)) {
+        const at = this.yard(c);
+        if (!at) return;
+        go(c, at.x, at.z);
+        if (p.told !== `${c.site.id} yard`) this.events.push({ type: 'securing', name: c.site.name });
+        p.told = `${c.site.id} yard`;
+      }
       return;
     }
     const parts = c.parts.filter((k) => !k.dead && open(k)).sort((a, b) => +!a.type.weapon - +!b.type.weapon || far(a.cx, a.cz) - far(b.cx, b.cz));
@@ -113,6 +128,21 @@ export class Assault {
       }
       p.tried.set(k, this.time + ASSAULT.retry);
     }
+  }
+
+  /** Open ground nearest the middle of a compound; null while it is not known, or there is none. */
+  private yard(c: CompoundState): { x: number; z: number } | null {
+    const ix = Math.floor(c.site.x / NAV.cell), iz = Math.floor(c.site.z / NAV.cell), most = Math.floor((c.site.half * 0.7) / NAV.cell);
+    let best: { x: number; z: number } | null = null, d = Infinity;
+    for (let j = -most; j <= most; j++) for (let i = -most; i <= most; i++) {
+      const o = this.sim.nav.open(ix + i, iz + j), e = Math.hypot(i, j);
+      if (o < 0) return null;
+      if (o && e < d) {
+        d = e;
+        best = { x: (ix + i + 0.5) * NAV.cell, z: (iz + j + 0.5) * NAV.cell };
+      }
+    }
+    return best;
   }
 
   /** The nearest open ground with a clear view of a target. */

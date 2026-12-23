@@ -1725,12 +1725,16 @@ kbd {
   background: var(--danger);
   transition: background-color 240ms ease-out;
 }
-.target-card.secured .status {
+.target-card.down .status {
   color: #04210d;
   background: var(--ok);
 }
-.target-card.secured .bar {
+.target-card.down .bar {
   visibility: hidden;
+}
+.target-card.ours .status {
+  color: #04202c;
+  background: var(--friend);
 }
 .target-card .name {
   font-size: 0.8125rem;
@@ -1743,6 +1747,8 @@ kbd {
   margin-bottom: 6px;
 }
 .target-card .bar {
+  /* Not the Hangar's grid of the same name. */
+  display: block;
   height: 4px;
   border-radius: 2px;
   background: var(--fill-strong);
@@ -1759,6 +1765,9 @@ kbd {
 }
 .target-card .bar i.low {
   background: var(--ok);
+}
+.target-card.ours .bar i[class] {
+  background: var(--friend);
 }
 
 /* Supply points: green, to read as "help" against the red of the compounds. */
@@ -1813,6 +1822,7 @@ kbd {
   margin-bottom: 6px;
 }
 .supply-card .bar {
+  display: block;
   height: 4px;
   border-radius: 2px;
   background: var(--fill-strong);
@@ -1895,6 +1905,30 @@ kbd {
 .marker.squad .soldier path {
   fill: var(--friend);
   stroke: rgba(0, 0, 0, 0.55);
+}
+
+/* A squad to fetch: the orange of its smoke. */
+.marker.rescue {
+  margin-top: -13px;
+  color: #ffd9ae;
+}
+.marker.rescue b {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  transform: none;
+  border: none;
+  border-radius: 50%;
+  background: #ff8a1f;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55), 0 0 0 4px rgba(255, 138, 31, 0.28);
+}
+.marker.rescue .soldier path {
+  fill: #231102;
+  stroke: none;
+}
+.marker.rescue.edge {
+  opacity: 0.92;
 }
 
 .hud-weapons {
