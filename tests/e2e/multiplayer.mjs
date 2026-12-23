@@ -1,6 +1,7 @@
 // Multiplayer end-to-end: two pilots in separate browsers on the same seed, through a relay
 // running locally (`npm run dev` in relay/). Checks they see each other, that a building brought
-// down by one falls for the other, that a late joiner finds it down, and saves a screenshot of one aircraft seen from the other.
+// down by one falls for the other, that holes and lost top floors are the same for both, that a
+// late joiner finds all of it as it is, and saves a screenshot of one aircraft seen from the other.
 //
 //   RELAY=ws://localhost:8787 node tests/e2e/multiplayer.mjs
 import { mkdirSync } from 'node:fs';
@@ -115,10 +116,69 @@ try {
   const fallen = (p) => p.page.waitForFunction((id) => window.__game.buildings.buildings.get(id)?.down, site.id, { timeout: 15000 }).then(() => true, () => false);
   check(await fallen(b), 'Bravo sees the building fall');
 
+  // Damage short of that is shared too. Alpha puts a few rounds and a blast into the
+  // biggest tall building about.
+  const tower = await a.page.evaluate(async (down) => {
+    const g = window.__game, p = g.sim.heli.pos;
+    let best = null;
+    g.env.colliders.near(p.x, 0, p.z, 3000, (cell, o, data, x0, z0) => {
+      const h = data[o + 4] * 2;
+      if (data[o + 8] !== 0 || h < 14) return;
+      const x = x0 + data[o], z = z0 + data[o + 2], d = Math.hypot(x - down.x, z - down.z);
+      const size = h * data[o + 3] * data[o + 5];
+      if (d > 60 && (!best || size > best.size)) best = { x, z, size, h, y: data[o + 1], hz: data[o + 5], cos: data[o + 6], sin: data[o + 7] };
+    });
+    if (!best) return null;
+    // Its front, straight out along its own axis.
+    const at = (out, up) => ({ x: best.x - best.sin * (best.hz + out), y: best.y - best.h / 2 + up, z: best.z + best.cos * (best.hz + out) });
+    const from = at(1, 8), to = at(-2, 8), hit = {};
+    g.env.colliders.segment(from.x, from.y, from.z, to.x, to.y, to.z, hit);
+    for (let i = 0; i < 6; i++) g.combat.solids.hit({ ...hit, y: hit.y + i * 0.7 }, 20);
+    const boom = at(0.5, 7);
+    const built = () => [...g.buildings.buildings.values()].find((q) => Math.hypot(q.x - best.x, q.z - best.z) < 0.5);
+    // A blast that takes a fifth or so of its strength.
+    g.injected.push({ type: 'explosion', ...boom, size: built().maxHp / 4500 });
+    await new Promise((r) => setTimeout(r, 600));
+    const b = built();
+    return b && { id: b.id, x: b.x, z: b.z, front: at(70, best.h * 0.6), base: at(0.5, 7), max: b.maxHp };
+  }, site);
+  check(!!tower, 'Alpha damages a tall building', tower?.id);
+  const state = (p) => p.page.evaluate((id) => {
+    const g = window.__game, b = g.buildings.buildings.get(id), v = g.buildingView;
+    return b ? { hp: b.hp, cut: b.cut ?? null, down: b.down, pocks: v.holeList.filter((h) => h.id === id).length, breaches: v.breaches.list.filter((h) => h.id === id).map((h) => [h.x, h.y, h.z].map((n) => Math.round(n * 5) / 5).join()).join(' ') } : null;
+  }, tower.id);
+  const same = async (p, label) => {
+    let sa, sp;
+    for (let i = 0; i < 40; i++) {
+      [sa, sp] = [await state(a), await state(p)];
+      if (JSON.stringify(sa) === JSON.stringify(sp)) break;
+      await p.page.waitForTimeout(250);
+    }
+    check(sa && JSON.stringify(sa) === JSON.stringify(sp), label, JSON.stringify(sa) === JSON.stringify(sp) ? JSON.stringify(sa) : `${JSON.stringify(sa)} vs ${JSON.stringify(sp)}`);
+    return sa;
+  };
+  const first = await same(b, 'Bravo has the same holes in it, and it is as weak');
+  check(first?.pocks === 6 && !!first?.breaches, 'bullet strikes and a breach both show');
+  // Both shoot at it: the damage adds up to the same for both, and the top floors go.
+  for (let i = 0; i < 40 && (await state(a)).cut === null; i++) {
+    for (const p of [a, b]) await p.page.evaluate((t) => window.__game.injected.push({ type: 'explosion', x: t.base.x, y: t.base.y + Math.random() * 3, z: t.base.z, size: t.max / 12000 }), tower);
+    await a.page.waitForTimeout(250);
+  }
+  const cut = await same(b, 'shot at by both, it ends the same for both');
+  check(cut?.cut !== null && !cut?.down, 'its top floors are gone for both', `${cut?.cut?.toFixed(1)} m left`);
+
   // A late joiner gets the wrecks on arrival.
   const c = await pilot('Charlie');
   await c.page.evaluate((s) => window.__game.setPose(s.x - 300, s.z + 600, 150, 0, 0), site);
   check(await fallen(c), 'late joiner finds the building already down');
+  await same(c, 'and the damaged one with the same holes and floors missing');
+  const before = await a.page.evaluate(() => { const p = window.__game.sim.heli.pos; return { x: p.x, z: p.z }; });
+  for (const [p, name] of [[a, 'alpha'], [c, 'charlie']]) {
+    await p.page.evaluate((t) => { const g = window.__game; g.setPose(t.front.x, t.front.z, t.front.y, (Math.atan2(t.x - t.front.x, -(t.z - t.front.z)) * 180) / Math.PI, 0); }, tower);
+    await p.page.waitForTimeout(1200);
+    await p.page.screenshot({ path: join(out, `mp-damage-${name}.png`) });
+  }
+  await a.page.evaluate((s) => window.__game.setPose(s.x, s.z, 150, 0, 0), before);
   check((await peers(c)).length === 2, 'late joiner sees both pilots');
 
   // ---- Pilot against pilot --------------------------------------------------------

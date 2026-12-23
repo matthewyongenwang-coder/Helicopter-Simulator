@@ -110,7 +110,7 @@ One seed drives everything. All generation is a deterministic function of positi
 - Trees (`foliage*.ts`, `treeLod.ts`) have three levels of detail with a dithered change
   between them; grass and shrubs (`groundCover.ts`) follow the camera.
 - Building damage: `game/buildings.ts` decides (holes, `sheared` top floors, `collapsed`),
-  `buildingView.ts` and `wallHoles.ts` draw it. Only collapses are shared online.
+  `buildingView.ts` and `wallHoles.ts` draw it. All of it is shared online (see Multiplayer).
 - Wrecks (`wreck.ts`): the model is cut into parts at the moment it is destroyed. Each part has
   a strength in m/s; an impact above it tears the part off to run its own simple physics.
 - `dynamicResolution.ts` lowers the internal resolution when frames run long.
@@ -176,6 +176,15 @@ One seed drives everything. All generation is a deterministic function of positi
   the room empties. A part wrecked by
   someone else blows up locally but sets off no secondary blasts: the wrecking pilot's world
   sends its own chain. Wrecks for compounds not yet loaded wait and apply silently on load.
+- Damage to buildings travels as `bld` events carrying `DamageRecord`s (10 a second at most):
+  how much one player has done to one building in all, in tenths, and the holes that go with it.
+  A building's strength is what it began with less everyone's totals, so every game comes to the
+  same answer in any order, and a record that arrives twice changes nothing. Only the game whose
+  player did the damage works it out; a `remote` explosion digs the ground but leaves buildings
+  to the record. The player running the match sends the lot, marked `q`, to anyone who joins,
+  and again 8 s later; it is then simply there, with no dust or noise. Records for buildings not
+  yet loaded wait for them. The relay passes a `bld` on whatever else is in it, so relays from
+  before this work too. Craters from before a player joined are not sent.
 - Explosions, missile launches and flares from others are injected into the local combat
   event stream marked `remote`, so effects and sounds play and nothing is sent back.
 - Every round a pilot fires goes out in `shot` batches (10 a second). Others queue each round

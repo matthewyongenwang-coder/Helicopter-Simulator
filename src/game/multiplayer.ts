@@ -1,6 +1,6 @@
 import { PoseBuffer } from '../net/interp';
 import type { Incoming, NetClient } from '../net/netClient';
-import { cleanName, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
+import { cleanName, DAMAGE_ID, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, packDamage, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
 import { PVP } from '../data/weapons';
 import { isGround, kindOf, specFor, VEHICLES, type VehicleKind } from '../data/vehicles';
@@ -110,7 +110,9 @@ const DRAW_RANGE = 6000;
 const SOLID_RANGE = 400;
 /** Seconds without a pose before a player counts as away (a hidden tab), for who runs the match. */
 const HOST_AWAY = 3;
-/** Seconds after a join before the collapses are sent a second time. */
+/** Damage to buildings goes out this often, s. */
+const DAMAGE_SEND = 0.1;
+/** Seconds after a join before the collapses and damage are sent a second time. */
 const REPLAY_AGAIN = 8;
 /** Rounds and missile tracks go out this often, s. */
 const SHOT_SEND = 0.1;
@@ -163,7 +165,12 @@ export class Multiplayer {
   private collapsed = new Set<string>();
   /** Collapses waiting to go out, a few a frame. */
   private collapseOut: string[] = [];
-  /** When the collapses go out once more after a join (0: not due). */
+  /** Of those, the ones sent only because someone joined. */
+  private oldNews = new Set<string>();
+  /** Earlier damage to buildings waiting to go out to someone who joined. */
+  private damageOut: GameEvent[] = [];
+  private damageTimer = 0;
+  /** When the collapses and damage go out once more after a join (0: not due). */
   private replayAgainAt = 0;
   /** Auto-balance put this player on a team. */
   onTeam: (() => void) | null = null;
@@ -176,6 +183,7 @@ export class Multiplayer {
   constructor(private game: Game, readonly client: NetClient) {
     game.combat.recordShots = true;
     game.online = true;
+    game.buildings.share = true;
     game.others = () => [...this.peers.values()].filter((p) => p.shown);
     this.weatherRev = game.weather.revision;
   }
@@ -269,6 +277,7 @@ export class Multiplayer {
     this.pickTeam(dt);
     this.runMatch(dt);
     this.sendCollapses();
+    this.sendDamage(dt);
   }
 
   /** Shortly after joining, take the smaller team (the menu can change it). */
@@ -375,16 +384,40 @@ export class Multiplayer {
     // happened changes nothing).
     if (this.replayAgainAt && performance.now() / 1000 >= this.replayAgainAt) {
       this.replayAgainAt = 0;
-      if (this.hosting) this.replayCollapses(false);
+      if (this.hosting) this.replayBuildings(false);
     }
     // Paced to what the relay allows each second, after the game's own events; the rest wait.
-    for (const id of this.collapseOut.splice(0, this.client.spareEvents)) this.client.send({ t: 'ev', e: { k: 'bld', id } });
+    for (const id of this.collapseOut.splice(0, this.client.spareEvents)) this.client.send({ t: 'ev', e: { k: 'bld', id, ...(this.oldNews.delete(id) ? { q: true } : {}) } });
   }
 
-  /** Queue every collapse of the match to go out (those not already waiting). */
-  private replayCollapses(again: boolean): void {
+  /** Holes this player made and how far each building has gone: everyone else's go the same way. */
+  private sendDamage(dt: number): void {
+    const B = this.game.buildings;
+    this.damageTimer -= dt;
+    // With nobody to tell, or no link, it is let go: whoever joins is sent the lot.
+    if (!this.peers.size || this.client.status !== 'online') {
+      B.takeShared();
+      this.damageOut.length = 0;
+      return;
+    }
+    if (this.damageTimer <= 0 && this.client.spareEvents > 0) {
+      this.damageTimer = DAMAGE_SEND;
+      for (const e of packDamage(B.takeShared())) this.client.send({ t: 'ev', e });
+    }
+    for (const e of this.damageOut.splice(0, this.client.spareEvents)) this.client.send({ t: 'ev', e });
+  }
+
+  /** Queue every collapse of the match, and the damage to what still stands, to go out. */
+  private replayBuildings(again: boolean): void {
+    // Some that others brought down may be known only from the damage adding up.
+    for (const b of this.game.buildings.fallen()) this.collapsed.add(b.id);
     const waiting = new Set(this.collapseOut);
-    for (const id of this.collapsed) if (!waiting.has(id)) this.collapseOut.push(id);
+    for (const id of this.collapsed) {
+      if (waiting.has(id)) continue;
+      this.collapseOut.push(id);
+      this.oldNews.add(id);
+    }
+    this.damageOut = packDamage(this.game.buildings.allShared(), true);
     if (again) this.replayAgainAt = performance.now() / 1000 + REPLAY_AGAIN;
   }
 
@@ -424,6 +457,8 @@ export class Multiplayer {
           if (k > 0 && Number.isInteger(i)) c.applyRemotePart(key.slice(0, k), i);
         }
         msg.cmps.forEach((id, k) => c.applyRemoteCompound(id, Number(msg.ages?.[k]) || 0));
+        // Back after a lost link: what this player did meanwhile, nobody here has heard.
+        if (msg.peers.length) this.damageOut.push(...packDamage(this.game.buildings.allShared(true), true));
         const others = msg.peers.length;
         this.onNotice?.(others ? `Online · ${others} other pilot${others === 1 ? '' : 's'} here` : 'Online · waiting for other pilots', 'ok');
         break;
@@ -523,10 +558,12 @@ export class Multiplayer {
         }
         break;
       case 'bld':
+        if (e.d) for (const r of e.d) g.buildings.takeRecord(r, e.q === true);
+        if (e.id === DAMAGE_ID) break;
         this.collapsed.add(e.id);
         // Felled trees ride on collapse events (see trees.ts packIds).
         if (e.id.startsWith(TREE_ID)) g.trees.fellRemote(e.id);
-        else g.buildings.collapse(e.id);
+        else g.buildings.collapse(e.id, e.q === true);
         break;
     }
   }
@@ -730,8 +767,8 @@ export class Multiplayer {
       team: 0, known: false, poseAt: -Infinity, vehicle: 'medium', kind: 'heli',
     };
     this.peers.set(p.id, peer);
-    // Someone new: the player running the match tells them which buildings are already down.
-    if (this.hosting) this.replayCollapses(true);
+    // Someone new: the player running the match tells them what has become of the buildings.
+    if (this.hosting) this.replayBuildings(true);
     return peer;
   }
 
