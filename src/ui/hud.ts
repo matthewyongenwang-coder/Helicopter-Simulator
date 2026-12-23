@@ -255,7 +255,7 @@ export class Hud {
     let hint: [string, string][];
     const kind = kindOf(s.aircraft);
     if (s.destroyed) hint = [[k.respawn, 'Respawn'], [k.pause, 'Menu']];
-    else if (kind === 'foot') hint = !s.mouseLook ? [['Click', 'Look around'], [k.toggleControls, 'Controls']] : [[`${k.pitchDown} ${k.rollLeft} ${k.pitchUp} ${k.rollRight}`, 'Walk'], [k.collectiveDown, 'Sprint'], [k.autohoverToggle, 'Kneel'], ['Right click', 'Aim'], [k.cameraNext, 'Camera']];
+    else if (kind === 'foot') hint = !s.mouseLook ? [['Click', 'Look around'], [k.toggleControls, 'Controls']] : [[`${k.pitchDown} ${k.rollLeft} ${k.pitchUp} ${k.rollRight}`, 'Walk'], [k.collectiveDown, 'Sprint'], [k.autohoverToggle, 'Kneel'], [k.yawLeft, 'Aim'], [k.cameraNext, 'Camera']];
     else if (kind === 'ground' && isGround(s.aircraft) && s.aircraft.class === 'mlrs') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], [`${k.toggleMap} or ${k.fireGun}`, 'Fire map'], [k.toggleControls, 'Controls']];
     else if (kind === 'ground') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], ['Mouse', 'Aim'], [k.cameraNext, 'Sight'], [k.toggleControls, 'Controls']];
     else if (kind === 'jet' && s.tel.onGround && s.tel.airspeed < 5) hint = [[k.collectiveUp, 'Throttle up'], [k.wheelBrake, s.brake ? 'Release brake' : 'Parking brake'], [k.toggleControls, 'Controls']];

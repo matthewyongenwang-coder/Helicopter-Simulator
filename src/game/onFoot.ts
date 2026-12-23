@@ -1,3 +1,4 @@
+import { AimKey } from './aimKey';
 import * as THREE from 'three';
 import { isGround, isHeli, kindOf, VEHICLES, type FormKind, type VehicleSpec } from '../data/vehicles';
 import type { FootView } from '../render/cameras';
@@ -76,6 +77,7 @@ export class OnFoot {
   as = 'rifleman';
   from: { data: VehicleSpec; pad: SpawnPoint } | null = null;
   private kit: { hands: Hands | null; health: number } | null = null;
+  private readonly aimKey = new AimKey();
   private reload = false;
   private frag = false;
   private smoke = false;
@@ -129,6 +131,7 @@ export class OnFoot {
   ride(id: number): void {
     this.riding = id;
     this.aim = 0;
+    this.aimKey.clear();
     this.offer = null;
   }
 
@@ -161,6 +164,7 @@ export class OnFoot {
   /** The vehicle in use has changed. */
   changed(): void {
     this.aim = 0;
+    this.aimKey.clear();
     this.offer = null;
     this.offerIn = 0;
     this.deadFor = -1;
@@ -182,7 +186,10 @@ export class OnFoot {
       return true;
     }
     if (!b) return false;
-    if (a === 'respawn' && !b.destroyed) this.reload = true;
+    // Shift, to run, puts the sights down.
+    if (a === 'collectiveDown') this.aimKey.drop();
+    if (a === 'yawLeft') this.aimKey.press();
+    else if (a === 'respawn' && !b.destroyed) this.reload = true;
     else if (a === 'formHeli') this.arm = 0;
     else if (a === 'formJet') this.arm = 1;
     else if (a === 'formGround') this.arm = 2;
@@ -198,7 +205,10 @@ export class OnFoot {
   before(dt: number): void {
     const b = this.body, g = this.g;
     if (!b) return;
-    const H = g.combat.hands, up = g.missileHeld;
+    if (b.destroyed) this.aimKey.clear();
+    // Another hand on the right button takes over from the key.
+    if (g.missileHeld) this.aimKey.drop();
+    const H = g.combat.hands, up = this.aimKey.update(dt, g.sim.actions.isHeld('yawLeft')) || g.missileHeld;
     b.lookYaw = g.rig.aimYaw;
     b.lookPitch = g.rig.aimPitch;
     const busy = !H || H.reloading > 0 || H.drawing > 0.12;

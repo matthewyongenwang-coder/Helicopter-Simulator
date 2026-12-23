@@ -260,6 +260,7 @@ the other, takes a zone, rides, goes down a rope, and goes down with the helicop
   |---|---|---|
   | `gr` | Whoever throws | Where from, how fast, the fuse, and frag or smoke |
 
+- **Q** aims as well as the right mouse button, because most people play on a trackpad (`src/game/aimKey.ts`). Hold it, or tap it to keep the sights up.
 - Smoke blocks the sight of squads, compound guns and missile locks. It lasts about 25 s.
 
 Result: `soldier.mjs classes` fires every gun, `soldier.mjs inside` walks into a city building and a house and up the stairs,

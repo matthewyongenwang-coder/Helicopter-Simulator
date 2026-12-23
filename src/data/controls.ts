@@ -84,7 +84,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   pitchUp: 'Pitch nose up · reverse · walk back',
   rollLeft: 'Roll left · steer left · step left',
   rollRight: 'Roll right · steer right · step right',
-  yawLeft: 'Yaw left',
+  yawLeft: 'Yaw left · aim (on foot, or right click)',
   yawRight: 'Yaw right',
   wheelBrake: 'Wheel brake / parking brake',
   gearToggle: 'Landing gear (jets)',
