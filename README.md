@@ -116,8 +116,8 @@ The launcher's rocket drops with distance (the sight shows the range). The missi
 | **Shift** | Sprint, while your stamina lasts |
 | **Space** | Jump |
 | **X** | Kneel: steadier, smaller, and harder to spot |
-| Left click | Fire |
-| Right click | Aim through the sights |
+| Left click / **F** | Fire |
+| **Q** / Right click | Aim through the sights: hold, or tap **Q** to keep them up until you tap it again or sprint |
 | **1** **2** **3** or **T** | Choose a weapon |
 | **G** | Throw a grenade: it goes off after about 3 s, so mind the bounce |
 | **K** | Throw smoke: nobody, soldiers and guns included, sees through it for about 25 s |
