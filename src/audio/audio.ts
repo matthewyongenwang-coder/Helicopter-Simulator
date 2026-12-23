@@ -213,6 +213,7 @@ export class FlightAudio {
 
   setMuted(m: boolean): void {
     this.muted = m;
+    if (m) window.speechSynthesis?.cancel();
     this.setVolume(this.volume);
   }
 
@@ -511,6 +512,46 @@ export class FlightAudio {
       o.stop(t + each + 0.2);
       t += each;
     }
+  }
+
+  /** One soldier through the door: two boots on the cabin floor and a rattle of kit, or gloves on a rope. */
+  boots(rope: boolean): void {
+    if (rope) {
+      this.noiseHit(0.1, 'bandpass', 1500, 700, 0.5, 0, 1.2, true);
+      return;
+    }
+    for (const at of [0, 0.15]) {
+      this.noiseHit(0.32, 'lowpass', 420, 110, 0.09, at, 1.4, true);
+      this.noiseHit(0.05, 'bandpass', 2600, 1900, 0.04, at + 0.02, 3, true);
+    }
+  }
+
+  /**
+   * A short call over the radio: the key opens, the browser's own voice says the words (if it has
+   * one; it cannot be put through the radio's filter), and the key closes. A new call cuts off the last.
+   */
+  radio(text: string): void {
+    if (!this.ctx || this.muted || this.volume <= 0) return;
+    const key = (delay: number) => {
+      this.noiseHit(0.09, 'bandpass', 2100, 1700, 0.09, delay, 1.6, true);
+      this.noiseHit(0.05, 'highpass', 3200, 2600, 0.03, delay, 0.8, true);
+    };
+    key(0);
+    const S = window.speechSynthesis;
+    const voices = S?.getVoices().filter((v) => v.localService && /^en/i.test(v.lang)) ?? [];
+    if (!voices.length) {
+      key(0.22);
+      return;
+    }
+    S.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = voices.find((v) => /daniel|david|mark|alex|aaron|tom\b/i.test(v.name)) ?? voices[0];
+    u.lang = u.voice.lang;
+    u.rate = 1.2;
+    u.pitch = 0.9;
+    u.volume = Math.min(1, this.volume * 0.75);
+    u.onend = () => key(0);
+    S.speak(u);
   }
 
   /** Filtered noise with a sweeping cutoff: gunfire, whooshes, cracks. */

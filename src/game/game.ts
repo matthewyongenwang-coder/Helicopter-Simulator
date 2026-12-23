@@ -39,6 +39,8 @@ import { Match, type Team } from './match';
 import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './combat';
 import { KeyboardInput } from './input';
 import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
+import { Spotting } from './spotting';
+import { SquadMatch } from './squadMatch';
 import { Transport, type TransportEvent } from './transport';
 import { WeatherSystem } from './weather';
 import { WorldEnvironment } from './worldEnv';
@@ -158,6 +160,8 @@ export class Game {
   /** Compounds friendly squads have taken, and squads that need fetching (singleplayer). */
   readonly holds: Holds;
   readonly rescues: Rescues;
+  /** Enemy squads in view, marked on the screen and the map. */
+  readonly spotting: Spotting;
   readonly ropeView: RopeView;
   /** Buildings cut through or brought down this frame, for the audio. */
   buildingEvents: BuildingEvent[] = [];
@@ -220,6 +224,8 @@ export class Game {
   /** Multiplayer: this player's team, the match, and buildings this game brought down (to tell the others). */
   team: Team = 0;
   match: Match | null = null;
+  /** The match's squads, in the modes that have them. */
+  squadMatch: SquadMatch | null = null;
   readonly collapsedHere: string[] = [];
   /** Seconds spent outside the battlefield; at OUT_OF_BOUNDS the vehicle is lost. */
   outside = 0;
@@ -335,7 +341,8 @@ export class Game {
     this.supply = new Resupply(this.world);
     this.holds = new Holds(this.squads, this.combat);
     this.rescues = new Rescues(this.squads, this.world, (x, z, range) => this.supply.near(x, z, range));
-    this.ropeView = new RopeView(this.engine, this.transport.ropes);
+    this.spotting = new Spotting(this.squads, this.combat);
+    this.ropeView = new RopeView(this.engine, () => (this.squadMatch ? [this.transport.ropes, ...this.squadMatch.ropes()] : [this.transport.ropes]));
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.airfieldView = new AirfieldView(this.engine, this.world);
     this.weather = new WeatherSystem(opts.seed, opts.weather ?? 'auto', opts.hour ?? -1);
@@ -513,7 +520,7 @@ export class Game {
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
-    this.transport.serve(data, !this.match);
+    this.transport.serve(data, !this.match || !!this.squadMatch);
     this.homeCheck = 0;
     // The crew serve this kind of vehicle only (and, in a match, this team).
     this.supply.serve(kindOf(data), this.match ? this.team : null);
@@ -713,6 +720,18 @@ export class Game {
     this.onReshape?.();
   }
 
+  /** Play this match from now on. */
+  startMatch(m: Match): void {
+    this.match = m;
+    if (SquadMatch.in(m)) {
+      const s = (this.squadMatch = new SquadMatch(this.squads, this.squadFight, this.transport, m));
+      this.transport.whole = true;
+      this.transport.closed = (x, z) => s.closed(this.team, x, z);
+    }
+    // Start again now the match exists: at this team's base, the way this vehicle starts there.
+    this.deploy(this.aircraft, this.findSpawn());
+  }
+
   setBindings(b: Bindings): void {
     this.bindings = b;
     this.sim.actions.setBindings(b);
@@ -840,7 +859,7 @@ export class Game {
     // Online, the clock is the room's: pausing does not stop it.
     this.updateWeather(live || this.mode === 'menu' || this.onNet ? dt : 0, w.y);
     this.updateEffects(live ? dt : 0, dt);
-    if (this.ready) this.placeHomeSquads(live ? dt : 0);
+    if (this.ready && !this.match) this.placeHomeSquads(live ? dt : 0);
     if (this.ready && !this.match && !this.online) this.garrisons.update(live ? dt : 0, this.renderPos.x, this.renderPos.z);
     if (live) this.transport.update(dt, h, this.sim.actions.isHeld('troops'), this.combat.perk, this.supply.status.serving);
     if (live && this.ready && !this.match && !this.online) {
@@ -850,8 +869,10 @@ export class Game {
       this.markRescue(dt);
     }
     this.transportEvents = this.transport.takeEvents().concat(this.assault.takeEvents(), this.holds.takeEvents(), this.rescues.takeEvents());
-    this.squads.update(live ? dt : 0);
-    this.squadView.update(live ? dt : 0, w);
+    // A match's squads carry on whatever this player is doing.
+    this.squads.update(live || this.squadMatch ? dt : 0);
+    if (this.mode === 'fly') this.spotting.update(dt, this.player.x, this.player.y, this.player.z, this.player.alive);
+    this.squadView.update(live || this.squadMatch ? dt : 0, w);
     this.ropeView.update();
     this.terrain.update(w.x, w.y, w.z);
     const night = 1 - THREE.MathUtils.smoothstep(this.sky.daylight, 0.12, 0.5);
@@ -1255,7 +1276,7 @@ export class Game {
       this.barrelMark.on = false;
     }
     if (live) c.update(dt, p, inp, true);
-    else if (this.mode === 'menu' && dt > 0) c.update(dt, p, inp, false);
+    else if ((this.mode === 'menu' || this.squadMatch) && dt > 0) c.update(dt, p, inp, false);
     this.combatEvents = c.takeEvents();
     for (const e of this.combatEvents) {
       if (e.type === 'bombRelease') this.bayTimer = 4;
@@ -1753,7 +1774,7 @@ export class Game {
     else if (a === 'flares') this.releaseFlares();
     else if (a === 'dropBomb') this.bombQueued = true;
     else if (a === 'switchAmmo') this.switchQueued = true;
-    else if (a === 'troops' && !this.match && this.mode === 'fly' && !this.paused) this.transport.press();
+    else if (a === 'troops' && (!this.match || this.squadMatch) && this.mode === 'fly' && !this.paused) this.transport.press();
     else if (a === 'zoom' && this.rig.gunship && this.mode === 'fly') {
       // From outside or the flight deck, zoom goes to the sensor; there it steps the field of view.
       if (this.rig.sensor) this.rig.zoomSensor(1);

@@ -2,11 +2,13 @@ import { PoseBuffer } from '../net/interp';
 import type { Incoming, NetClient } from '../net/netClient';
 import { cleanName, DAMAGE_ID, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, packDamage, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
+import { MATCH_SQUADS } from '../data/squads';
 import { PVP } from '../data/weapons';
 import { isGround, kindOf, specFor, VEHICLES, type VehicleKind } from '../data/vehicles';
 import { GroundVehicle } from '../sim/ground';
 import { Jet } from '../sim/jet';
 import { TEAM_NAMES, type MatchPlayer, type Team } from './match';
+import type { Carrier } from './squadMatch';
 import type { TrailState } from '../render/effects';
 import { Fleet, RemoteAircraft, type RemotePose } from '../render/remoteView';
 import { BOMB_CODE, BOMB_KINDS, type PilotTarget } from './combat';
@@ -159,6 +161,8 @@ export class Multiplayer {
   /** A team has been picked for this player (automatically, or from the menu). */
   teamPicked = false;
   private matchTimer = 0;
+  private squadTimer = 0;
+  private squadSent = -Infinity;
   /** Players who have left, until their id joins again (the relay reuses ids). */
   private departed = new Set<number>();
   /** Buildings down in this match, by anyone: a player who joins later is told about them. */
@@ -222,6 +226,14 @@ export class Multiplayer {
   }
 
 
+
+  /**
+   * A message from the player running the match, or from the one who stood in for this game
+   * while its tab was away (it takes up the match where they left it).
+   */
+  private fromHost(from: number, at: number): boolean {
+    return (!this.hosting && from === this.hostId) || (at >= this.awayFrom && at <= this.awayTo && from === this.standInAt(at, from));
+  }
 
   private active(p: Peer, now = performance.now() / 1000): boolean {
     return running(this.client.heardFrom(p.id), now);
@@ -332,10 +344,47 @@ export class Multiplayer {
     this.onTeam?.();
   }
 
+  /** A player as the squads see them; null when they are not out in the match. */
+  private carrier(id: number): Carrier | null {
+    const g = this.game;
+    if (id === this.client.id) {
+      if (g.mode !== 'fly') return null;
+      const b = g.sim.body;
+      return { x: b.pos.x, y: b.pos.y, z: b.pos.z, heading: b.att.heading, spec: g.aircraft, team: g.team, speed: b.vel.len(), agl: b.tel.radarAlt, onGround: b.tel.onGround, heli: b.kind === 'heli', alive: !b.destroyed, stale: false };
+    }
+    const p = this.peers.get(id);
+    if (!p) return null;
+    const fresh = running(p.poseAt, performance.now() / 1000);
+    if (fresh && !p.shown) return null;
+    const spec = specFor(p.vehicle, p.kind) ?? AIRCRAFT.medium;
+    return { x: p.x, y: p.y, z: p.z, heading: p.heading, spec, team: p.team, speed: Math.hypot(p.vx, p.vy, p.vz), agl: p.y - Math.max(0, g.env.ground(p.x, p.z)) - 2, onGround: p.onGround, heli: p.kind === 'heli', alive: fresh ? !p.destroyed : true, stale: !fresh };
+  }
+
+  /** The squads: this game's own part in them, and the list from whoever runs the match. */
+  private runSquads(dt: number): void {
+    const S = this.game.squadMatch;
+    if (!S || this.client.status !== 'online') return;
+    const now = performance.now() / 1000, hosting = this.hosting;
+    // This player's fire spares their own side's squads.
+    this.game.combat.side = this.game.team;
+    S.update(dt, now, this.client.id, this.game.team, hosting, (id) => this.carrier(id), this.matchGap);
+    if (!hosting) {
+      for (const e of S.asks.splice(0)) this.client.send({ t: 'ev', e });
+      return;
+    }
+    this.squadTimer -= dt;
+    if ((!S.dirty && this.squadTimer > 0) || now - this.squadSent < MATCH_SQUADS.burst) return;
+    S.dirty = false;
+    this.squadSent = now;
+    this.squadTimer = MATCH_SQUADS.every;
+    if (this.peers.size) this.client.send({ t: 'ev', e: { k: 'sq', s: S.pack() } });
+  }
+
   /** The host runs the match and sends it out; everyone else follows. */
   private runMatch(dt: number): void {
     const m = this.game.match;
     if (!m) return;
+    this.runSquads(dt);
     if (!this.hosting) {
       m.clientUpdate(dt);
       return;
@@ -362,7 +411,7 @@ export class Multiplayer {
       const from = Math.max(this.gapFrom, this.snapshotAt);
       m.catchUp(Math.min(1800, Math.max(0, this.gapFrom + this.matchGap - from)));
     }
-    m.hostUpdate(dt, players);
+    m.hostUpdate(dt, g.squadMatch ? players.concat(g.squadMatch.holders()) : players);
     this.matchTimer -= dt;
     if ((m.dirty || this.matchTimer <= 0) && this.client.status === 'online') {
       m.dirty = false;
@@ -475,6 +524,7 @@ export class Multiplayer {
         if (this.keepsWeather) {
           this.weatherTimer = 0;
           this.matchTimer = 0;
+          this.squadTimer = 0;
         }
         break;
       case 'leave': {
@@ -549,10 +599,15 @@ export class Multiplayer {
         if (this.hosting) this.game.match?.kill(this.teamOf(e.by), this.teamOf(from), killer, victim);
         break;
       }
+      case 'sq':
+        if (this.game.squadMatch && this.fromHost(from, at)) this.game.squadMatch.unpack(e.s);
+        break;
+      case 'sqb':
+      case 'sqh':
+        if (this.hosting) this.game.squadMatch?.hear(e, from);
+        break;
       case 'match':
-        // Only from the player running the match, or from the one who stood in for this
-        // game while its tab was away (it takes up the match where they left it).
-        if (this.game.match && ((!this.hosting && from === this.hostId) || (at >= this.awayFrom && at <= this.awayTo && from === this.standInAt(at, from)))) {
+        if (this.game.match && this.fromHost(from, at)) {
           this.game.match.unpack(e.m);
           this.snapshotAt = at;
         }

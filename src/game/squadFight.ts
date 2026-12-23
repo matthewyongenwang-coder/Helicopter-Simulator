@@ -45,6 +45,13 @@ interface Fighter {
 export class SquadFight implements Troops {
   private fighters = new Map<number, Fighter>();
   private rounds = 0;
+  /**
+   * In a match one game decides how squads wear each other down (the one running the match);
+   * in the others the shooting between them is only for show.
+   */
+  referee = true;
+  /** Soldiers the player here has hit since these were last taken: squad and a mask of them. */
+  readonly hits = new Map<number, number>();
 
   constructor(private sim: SquadSim, private combat: Combat, private rand: () => number = Math.random) {}
 
@@ -197,6 +204,7 @@ export class SquadFight implements Troops {
       q.target = null;
       return;
     }
+    if (!this.referee) return;
     const d = Math.hypot(foe.x - q.x, foe.z - q.z), S = FIRE.squad;
     const near = Math.max(0, Math.min(1, (FIRE.rifle.range - d) / (FIRE.rifle.range - S.near)));
     f.harm += count(present(q)) * q.skill * S.kills * near * (foe.state === 'hold' ? S.dugIn : 1) * dt;
@@ -389,7 +397,10 @@ export class SquadFight implements Troops {
   private down(q: Squad, k: number, fromX: number, fromZ: number, push: number, byPlayer: boolean): void {
     if (!this.sim.kill(q, k, fromX, fromZ, push)) return;
     const m = q.soldiers[k];
-    if (byPlayer) this.combat.events.push({ type: 'hitConfirm', kill: true });
+    if (byPlayer) {
+      this.combat.events.push({ type: 'hitConfirm', kill: true });
+      this.hits.set(q.id, (this.hits.get(q.id) ?? 0) | (1 << k));
+    }
     this.combat.events.push({ type: 'soldierDown', x: m.x, y: m.y, z: m.z, team: q.team, byPlayer, last: !q.alive });
   }
 

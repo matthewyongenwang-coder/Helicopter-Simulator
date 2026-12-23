@@ -31,6 +31,8 @@ export interface MenuHost {
   seed: number;
   /** Singleplayer (open world) or a multiplayer match. */
   session: 'single' | 'multi';
+  /** There are squads of soldiers to carry in this session. */
+  squads: boolean;
   /** Match line for the Match page, e.g. "Team Deathmatch · TDM-37M2-QX9". */
   matchName?: string;
   /** Back to the title screen (leaves the match in multiplayer). */
@@ -601,7 +603,7 @@ export class Menu {
         ['Rotor', d.rotor.pair ? `2 × ${fmt(d.rotor.pair.diameter, 1)} m, ${d.rotor.blades / 2} blades each` : `${fmt(d.rotor.diameter, 1)} m, ${d.rotor.blades} blades`],
         ['Fuel', `${fmt(d.fuel.capacity)} kg`],
         ['Gear', d.gear.type === 'skids' ? 'Skids' : 'Wheels'],
-        ...(this.host.session === 'single' ? carries(d.squads) : []),
+        ...(this.host.squads ? carries(d.squads) : []),
         ...(canTransform(id) ? [
           ['As a jet', `${fmt(OSPREY_JET.perf.topSpeedKmh)} km/h`],
           ['On the ground', `${fmt(OSPREY_GROUND.perf.topSpeedKmh)} km/h, ${OSPREY_GROUND.armor.front} mm front`],
@@ -621,7 +623,7 @@ export class Menu {
             ['Armour', `${d.armor.front} / ${d.armor.side} / ${d.armor.rear} mm`],
             ['Drive', d.tracked ? 'Tracks' : 'Wheels'],
             ['Crew', `${Math.round(d.mass.crew / 90)}`],
-            ...(this.host.session === 'single' ? carries(d.squads) : []),
+            ...(this.host.squads ? carries(d.squads) : []),
           ]
           : [];
     const main = l?.cannon ? `${l.cannon.name}` : l?.gun ? l.gun.name : 'None';

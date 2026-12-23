@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PoseBuffer } from '../../src/net/interp';
 import { VEHICLES } from '../../src/data/vehicles';
-import { BIN_POSES, burstDistance, cleanName, cleanRoom, decodePoses, encodePose, encodePoseBytes, Flag, INTERP_DELAY, isEvent, isPose, POSE_BYTES, POSE_ENTRY, VEHICLE_CODES } from '../../src/net/protocol';
+import { BIN_POSES, burstDistance, cleanName, cleanRoom, decodePoses, encodePose, encodePoseBytes, Flag, INTERP_DELAY, isEvent, isPose, MAX_MESSAGE, MAX_SQUADS, POSE_BYTES, POSE_ENTRY, VEHICLE_CODES } from '../../src/net/protocol';
 
 const pose = (x: number, vx = 0, a = 'medium') => encodePose(a, x, 100, 0, 0, 0, 0, 1, vx, 0, 0, 1, 24);
 
@@ -97,6 +97,20 @@ describe('messages', () => {
     expect(isEvent({ t: 'ev', e: { k: 'kill', by: 'x' } })).toBe(false);
     expect(isEvent({ t: 'ev', e: { k: 'launch', x: 0, y: 0, z: 0, at: 4 } })).toBe(true);
     expect(isEvent({ t: 'ev', e: { k: 'launch', x: 0, y: 0, z: 0, at: -1 } })).toBe(false);
+  });
+
+  it('accepts squads, what pilots do with them and hits on them, and nothing malformed', () => {
+    const ev = (e: object) => isEvent({ t: 'ev', e });
+    const one = [1, 0, 1, -2860.5, 210, 1.57, 63, 0];
+    expect(ev({ k: 'sq', s: one })).toBe(true);
+    expect(ev({ k: 'sq', s: new Array(8).fill(one).flat() })).toBe(true);
+    expect(JSON.stringify({ t: 'ev', e: { k: 'sq', s: new Array(MAX_SQUADS).fill(one).flat() } }).length).toBeLessThan(MAX_MESSAGE);
+    for (const s of [[], one.slice(1), new Array(MAX_SQUADS + 1).fill(one).flat(), [...one.slice(0, 7), null], 'x']) expect(ev({ k: 'sq', s })).toBe(false);
+    const ask = { k: 'sqb', s: 3, a: 2, m: 63, x: 1, z: 2, h: 0.5 };
+    expect(ev(ask)).toBe(true);
+    for (const bad of [{ s: 0 }, { s: 99 }, { s: 1.5 }, { a: 4 }, { a: -1 }, { m: 256 }, { m: -1 }, { x: null }, { h: 'n' }]) expect(ev({ ...ask, ...bad })).toBe(false);
+    expect(ev({ k: 'sqh', s: 3, m: 5 })).toBe(true);
+    for (const bad of [{ s: 3, m: 0 }, { s: 3 }, { m: 5 }, { s: 3, m: 1000 }]) expect(ev({ k: 'sqh', ...bad })).toBe(false);
   });
 
   it('cleans callsigns and room codes', () => {

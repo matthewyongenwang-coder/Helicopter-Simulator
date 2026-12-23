@@ -86,6 +86,9 @@ export const MAX_RECORDS = 24;
 export const MAX_STRIKES = 32;
 /** Longest a damage event is made, in characters, well inside MAX_MESSAGE. */
 const DAMAGE_CHARS = 1700;
+/** Numbers per squad in a `sq` event: id, team, state, x, z, heading, who is alive (one bit each), carrier (0 none); and most squads in one. */
+export const SQUAD_STRIDE = 8;
+export const MAX_SQUADS = 16;
 /** Most rounds in one `shot` event, and most missiles in one `msl` event. */
 export const MAX_SHOTS = 16;
 export const MAX_TRACKS = 16;
@@ -148,6 +151,15 @@ export type GameEvent =
   | { k: 'msl'; m: number[] }
   /** The match as the host runs it (see Match.pack). */
   | { k: 'match'; m: number[] }
+  /** The squads as the host runs them, SQUAD_STRIDE numbers each (see SquadMatch.pack). */
+  | { k: 'sq'; s: number[] }
+  /**
+   * What has become of a squad in the sender's vehicle, for the host to allow or not. `a`: 0 on
+   * the ground at (x, z) facing h, 1 lost with the vehicle, 2 getting in, 3 aboard; `m`: who is alive.
+   */
+  | { k: 'sqb'; s: number; a: number; m: number; x: number; z: number; h: number }
+  /** Soldiers of squad `s` the sender hit, one bit each. */
+  | { k: 'sqh'; s: number; m: number }
   /**
    * A building the sender's shots brought down. With `d` (and DAMAGE_ID for an id) it is damage
    * to buildings instead: a relay from before that passes it on all the same. `q`: news of
@@ -366,6 +378,8 @@ const isRecord = (v: unknown): v is DamageRecord => {
   return !!r && typeof r.i === 'string' && r.i.length > 0 && r.i.length < 48 && typeof r.s === 'string' && r.s.length > 0 && r.s.length < 12
     && Number.isInteger(r.t) && r.t >= 0 && r.t < 1e7 && isNums(r.h, STRIKE_STRIDE, MAX_STRIKES) && r.h.every((n) => Number.isInteger(n) && Math.abs(n) < 1e7);
 };
+const isSquad = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) <= MAX_SQUADS;
+const isMask = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 256;
 const isKey = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length < 16;
 
 /** True when a decoded message is a well-formed game event. */
@@ -382,6 +396,9 @@ export function isEvent(m: unknown): m is EventMsg {
       && (e.p === undefined || (Number.isFinite(e.p) && e.p >= 0 && e.p < 5000))
       && (e.fx === undefined || Number.isFinite(e.fx)) && (e.fz === undefined || Number.isFinite(e.fz));
     case 'match': return isNums(e.m, 1, 64);
+    case 'sq': return isNums(e.s, SQUAD_STRIDE, MAX_SQUADS) && e.s.length > 0;
+    case 'sqb': return isSquad(e.s) && Number.isInteger(e.a) && e.a >= 0 && e.a <= 3 && isMask(e.m) && [e.x, e.z, e.h].every(Number.isFinite);
+    case 'sqh': return isSquad(e.s) && isMask(e.m) && e.m > 0;
     case 'bld': return typeof e.id === 'string' && e.id.length < 48 && (e.q === undefined || typeof e.q === 'boolean')
       && (e.d === undefined || (Array.isArray(e.d) && e.d.length <= MAX_RECORDS && e.d.every(isRecord)));
     case 'kill': return isId(e.by);

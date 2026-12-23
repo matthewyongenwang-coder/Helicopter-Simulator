@@ -210,6 +210,11 @@ export class Arena {
     return false;
   }
 
+  /** Inside this team's base, airfield or motor pool? (Each stands on its own side of the map.) */
+  inSpawnOf(team: 0 | 1, x: number, z: number): boolean {
+    return this.sideOf(x) === team && this.inSpawnZone(x, z);
+  }
+
   /** The areas where vehicles start (x0, z0, x1, z1), for the map. */
   get spawnZones(): readonly (readonly [number, number, number, number])[] {
     return this.spawnRects;

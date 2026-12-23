@@ -161,6 +161,11 @@ One seed drives everything. All generation is a deterministic function of positi
 - `Holds` (`src/game/holds.ts`) sets `taking` and `held` on a fallen compound, and `Combat` rebuilds neither.
 - `Rescues` (`src/game/rescue.ts`) runs one stranded squad at a time and brings squads at supply points
   back to strength. `stranded` squads get no orders from `Assault`.
+- `SquadMatch` (`src/game/squadMatch.ts`) shares eight squads in Domination and King of the Hill. The player
+  running the match keeps the list (`sq`); the others ask (`sqb`) and report hits (`sqh`). Each game moves its
+  own copies by the same rules, so only orders and losses travel. A pilot's own squad answers at once; if the
+  list still disagrees after 2 s, the list wins. `cabin.ts` gives other players' vehicles doors and ropes.
+- `Spotting` (`src/game/spotting.ts`) keeps the enemy squads the player can see, for the markers and the map.
 - `SquadView` draws all soldiers, standing and fallen, as one instanced mesh, posed in the vertex shader.
 
 ## Multiplayer (`src/net`, `relay/`)

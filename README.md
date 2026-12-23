@@ -129,6 +129,11 @@ battlefield gives a ten-second warning, then the vehicle is lost.
 | Capture the Flag | Take the enemy flag home while yours is at base; 3 captures |
 | Domination | Hold capture points A, B and C; 400 points |
 
+In King of the Hill and Domination each side also has four squads of soldiers: two by the helipads and
+two at the motor pool. Pick one up with **I** and let it out within 350 m of a zone: it walks in and
+holds it, counting as one player for as long as three of the six are left. A squad that is wiped out is
+back at base after 45 s. You cannot let one out in the enemy base.
+
 The player who has been in the match longest runs the scores and objectives; every
 other game follows them.
 
@@ -266,6 +271,9 @@ Now and then, while you fly a helicopter with seats, a squad is **stranded** 3 t
 three to five soldiers left. An orange marker shows the way and orange smoke marks the spot. Land by
 them, press **I**, and take them to any supply point. Any friendly squad at a supply point, aboard or on
 the ground beside it, gets its lost soldiers back one by one.
+
+Every friendly squad is on the minimap in blue. An enemy squad within 600 m that you can see is marked in
+red, on the map and on the screen.
 
 **Supply points** (a green cross on a painted apron, crates and a blinking green beacon;
 green tiles on the minimap, and a green marker on screen for the nearest) stand in open
@@ -437,7 +445,8 @@ covers what was verified, the design decisions and the known issues.
   building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
   into the city and through compound gates on 20 seeds, and shooting: hits, blasts, cover,
   friendly fire, squad against squad, compound garrisons, and squads riding in
-  vehicles, going down ropes, attacking and holding compounds, and being rescued.
+  vehicles, going down ropes, attacking and holding compounds, being rescued, and shared between
+  the players of a match.
 - `node tests/e2e/squads.mjs` walks squads about in a real browser and checks what they cost.
 - `node tests/e2e/firefight.mjs` has squads fight each other and a garrison fire at a hovering
   helicopter, checks what it costs, and saves screenshots.
@@ -447,6 +456,8 @@ covers what was verified, the design decisions and the known issues.
   and checks that they attack by themselves. Add `inside` or `outside` for just one.
 - `node tests/e2e/rappel.mjs` sends squads down ropes, takes a fallen compound and rescues a stranded
   squad. Add `ropes`, `atlas`, `capture` or `rescue` for just one.
+- `node tests/e2e/matchsquads.mjs` has two players share the squads of one Domination match, through a
+  relay running locally (`RELAY=ws://localhost:8787`).
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is
   engaged, dodges a SAM with flares, destroys the compound with guns and missiles, and
   saves screenshots of the explosion to `tests/e2e/out/`.

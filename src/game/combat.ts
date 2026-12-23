@@ -739,6 +739,8 @@ export class Combat {
   /** Soldiers on the ground, and the side this vehicle is on (its fire never hurts its own). */
   troops: Troops | null = null;
   side: 0 | 1 = 0;
+  /** The player as squads in a match see them while they are in the menu: not there. */
+  private nobody = {} as PlayerState;
   /** The vehicle as of the last update. */
   get player(): PlayerState | null {
     return this.lastP;
@@ -848,7 +850,7 @@ export class Combat {
       this.updatePlayerWeapons(dt, p, input);
       this.updateEnemies(dt, p);
       this.troops?.update(dt, p);
-    }
+    } else if (this.matchRules) this.troops?.update(dt, Object.assign(this.nobody, p, { alive: false }));
     this.bombTimer -= dt;
     this.updateBombSight(dt, p, live);
     this.updateFlares(dt);

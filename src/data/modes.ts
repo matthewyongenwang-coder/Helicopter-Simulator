@@ -26,7 +26,7 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
   },
   koth: {
     id: 'koth', code: 'KOTH', name: 'King of the Hill',
-    blurb: 'Hold the zone in the town centre. Points tick while only your team is in it.',
+    blurb: 'Hold the zone in the town centre. Points tick while only your team is in it. Squads of soldiers can hold it for you.',
     scoreLimit: 300, timeLimit: 15 * 60,
   },
   ctf: {
@@ -36,7 +36,7 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
   },
   dom: {
     id: 'dom', code: 'DOM', name: 'Domination',
-    blurb: 'Three capture points. Hold more than the enemy to drain their tickets.',
+    blurb: 'Three capture points. Hold more than the enemy to drain their tickets. Fly squads of soldiers in to hold them.',
     scoreLimit: 400, timeLimit: 20 * 60,
   },
 };

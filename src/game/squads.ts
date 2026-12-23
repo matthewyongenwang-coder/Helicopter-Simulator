@@ -210,6 +210,15 @@ export class SquadSim {
     return true;
   }
 
+  /** These soldiers are on their feet after all (another player's game knows better). */
+  restore(q: Squad, mask: number): void {
+    q.soldiers.forEach((m, k) => {
+      if (!(mask & ~q.alive & (1 << k))) return;
+      q.alive |= 1 << k;
+      Object.assign(m, { x: q.x, y: this.stand(q.x, q.z), z: q.z, speed: 0, filed: false, s: 0 });
+    });
+  }
+
   remove(id: number): void {
     const w = this.walks.get(id);
     if (w?.job) w.job.cancelled = true;
@@ -330,7 +339,7 @@ export class SquadSim {
 
   /** A squad that was aboard gets out, one soldier after another, and forms up round (x, z). */
   putOut(q: Squad, x: number, z: number, heading: number, cabin: Cabin): void {
-    Object.assign(q, { x, y: this.stand(x, z), z, heading, state: 'hold', run: true, goal: null, blocked: false, target: null, inside: q.alive });
+    Object.assign(q, { x, y: this.stand(x, z), z, heading, state: 'hold', run: true, goal: null, blocked: false, target: null, inside: q.alive, roped: 0 });
     q.ride = { way: 'out', cabin, wait: 0 };
     this.squads.push(q);
     this.walks.set(q.id, freshWalk(x, z));
@@ -412,7 +421,11 @@ export class SquadSim {
       q.alive &= ~q.inside;
       q.inside = 0;
     }
-    for (let k = 0; k < q.soldiers.length; k++) if (q.inside & (1 << k)) this.stepOut(q, k, q.ride.cabin);
+    q.soldiers.forEach((m, k) => {
+      if (q.inside & (1 << k)) this.stepOut(q, k, q.ride!.cabin);
+      else if (q.roped & (1 << k)) m.y = this.stand(m.x, m.z);
+    });
+    q.roped = 0;
     q.ride = null;
     const w = this.walks.get(q.id);
     if (w) w.ring.length = 0;
