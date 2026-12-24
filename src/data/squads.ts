@@ -20,6 +20,13 @@ export const SQUAD = {
   drawRange: 900,
 } as const;
 
+/**
+ * Who is who in a squad, by place in the file: the leader in front, then the machine gun, and the medic in the
+ * middle. A squad that loses someone loses what they did, until they are back on their feet.
+ */
+const PLACES = ['rifleman', 'gunner', 'medic', 'marksman', 'engineer', 'rifleman'] as const;
+export const roleIn = (k: number): (typeof PLACES)[number] => PLACES[k % PLACES.length];
+
 /** Marking enemy squads for the player. Distances in metres, times in seconds. */
 export const SPOT = {
   /** Seen from this far with nothing in between; looked for this often, and marked for this long after losing sight. */
@@ -43,6 +50,12 @@ export const FIRE = {
   kneelHeight: 1.35,
   /** Rifles, against aircraft (and for show against squads). `damage` is a share of the airframe, before its fragility. */
   rifle: { range: 400, speed: 880, rate: 9, burstMin: 3, burstMax: 5, pauseMin: 1, pauseMax: 2.6, damage: 0.004, spread: 0.018, bias: 0.022, biasPerSpeed: 0.00022, pen: 7, tracerEvery: 3 },
+  /** The machine gunner fires long bursts that scatter; the marksman single rounds that do not. Over a minute, each does about as much as a rifle. */
+  by: {
+    rifleman: {}, medic: {}, engineer: {},
+    gunner: { rate: 12, burstMin: 7, burstMax: 11, pauseMin: 1.6, pauseMax: 3.4, spread: 0.024, bias: 0.026 },
+    marksman: { burstMin: 1, burstMax: 1, pauseMin: 1.4, pauseMax: 2.8, damage: 0.0075, spread: 0.008, bias: 0.015 },
+  },
   /** One soldier carries a launcher: unguided rockets, only at ground vehicles. `aim` is the wait before the first shot. */
   launcher: { range: 200, speed: 165, reload: 12, aim: 2.2, damage: 0.45, spread: 0.014, pen: 300, life: 4, blast: 0.4 },
   /**

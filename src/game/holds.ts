@@ -63,10 +63,12 @@ export class Holds {
       if (!c.destroyed) continue;
       const s = c.site;
       // The player on foot counts like a squad.
-      let ours = !!this.man && inYard(c, this.man.x, this.man.z), theirs = false;
+      let ours = !!this.man && inYard(c, this.man.x, this.man.z), theirs = false, squad = 0;
       for (const q of this.sim.squads) {
         if (!present(q)) continue;
-        if (q.team === this.combat.side) ours ||= inYard(c, q.x, q.z);
+        if (q.team === this.combat.side) {
+          if (inYard(c, q.x, q.z)) ours = !!(squad = q.id);
+        }
         else theirs ||= Math.hypot(q.x - s.x, q.z - s.z) < s.half * 1.5 + 20;
       }
       if (c.held) {
@@ -79,7 +81,7 @@ export class Holds {
       } else if (!ours) c.taking = 0;
       else if (!theirs && (c.taking = Math.min(1, c.taking + step / HOLD.take)) >= 1) {
         c.held = true;
-        this.events.push({ type: 'captured', name: s.name });
+        this.events.push({ type: 'captured', name: s.name, squad });
       }
     }
   }

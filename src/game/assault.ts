@@ -65,10 +65,10 @@ export class Assault {
       this.sim.halt(q.id);
       p.goal = null;
       p.shut.add(c.site.id);
-      this.events.push({ type: 'cutOff', name: c.site.name });
+      this.events.push({ type: 'cutOff', name: c.site.name, squad: q.id });
     } else if (p.told !== c.site.id && !c.destroyed) {
       p.told = c.site.id;
-      this.events.push({ type: 'attacking', name: c.site.name });
+      this.events.push({ type: 'attacking', name: c.site.name, squad: q.id });
     }
   }
 
@@ -112,7 +112,7 @@ export class Assault {
         const at = this.yard(c);
         if (!at) return;
         go(c, at.x, at.z);
-        if (p.told !== `${c.site.id} yard`) this.events.push({ type: 'securing', name: c.site.name });
+        if (p.told !== `${c.site.id} yard`) this.events.push({ type: 'securing', name: c.site.name, squad: q.id });
         p.told = `${c.site.id} yard`;
       }
       return;

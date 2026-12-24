@@ -34,7 +34,8 @@ export type GameAction =
   | 'switchAmmo'
   | 'zoom'
   | 'troops'
-  | 'getInOut';
+  | 'getInOut'
+  | 'chat';
 
 export type Action = FlightAction | GameAction;
 
@@ -73,6 +74,7 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   zoom: ['KeyO'],
   troops: ['KeyI'],
   getInOut: ['Enter'],
+  chat: ['Slash'],
 };
 
 export const ACTION_LABELS: Record<Action, string> = {
@@ -109,6 +111,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   zoom: 'Gunner sight zoom',
   troops: 'Soldiers get in / get out',
   getInOut: 'You get in / get out',
+  chat: 'Chat (multiplayer)',
 };
 
 /** Actions that fire once per key press instead of being held. */
@@ -132,4 +135,5 @@ export const TOGGLE_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   'flares',
   'troops',
   'getInOut',
+  'chat',
 ]);

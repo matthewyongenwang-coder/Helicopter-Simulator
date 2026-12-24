@@ -25,25 +25,36 @@ export interface HandArm {
   mag: number;
   /** Rounds carried besides the loaded magazine. */
   spare: number;
+  /** Changing the magazine with a round still in the chamber (or loading one shell), and what it takes on top once empty: the bolt. */
   reload: number;
-  /** Time to bring it up after switching to it. */
+  rack: number;
+  /** Loaded a shell at a time: firing stops it, and what is in stays in. */
+  shells?: boolean;
+  /** Time to bring it up after switching to it, and to get the sights up to the eye. */
   draw: number;
+  raise: number;
   speed: number;
+  /** How fast the air slows a round: share of its speed lost per metre. */
+  drag: number;
   /** Seconds a round flies before it is spent. */
   life: number;
   /** Hit points against compounds and vehicles, armour gone through (mm), burst radius. */
   damage: number;
   pen: number;
   splash: number;
-  /** Share of a soldier's health one round takes. */
+  /** Share of a soldier's health one round takes to the body. */
   flesh: number;
+  /** All of that out to the first distance; at the second and beyond, only this share of it is left. */
+  reach: [near: number, far: number, left: number];
   /** Dispersion from the hip and through the sights, and how much each shot adds until it settles. */
   hip: number;
   aimed: number;
   bloom: number;
-  /** How far a shot throws the muzzle up, and to the side at most. */
+  /** How far a shot throws the muzzle up, and to the side at most. Held down, a gun climbs hardest at first and wanders sideways the same way every time. */
   kick: number;
   sway: number;
+  /** How far the sights drift with the soldier's breathing, standing. */
+  wander: number;
   /** Field of view with the sights up, degrees. */
   fov: number;
   tracerEvery: number;
@@ -58,51 +69,51 @@ export interface HandArm {
 }
 
 const carbine: HandArm = {
-  id: 'carbine', name: 'M4 carbine', short: 'M4', look: 'rifle', caliber: 5.56, auto: true, rate: 12.5, mag: 30, spare: 180, reload: 2.3, draw: 0.45,
-  speed: 880, life: 1.6, damage: 2.4, pen: 6, splash: 0, flesh: 0.27,
-  hip: 0.02, aimed: 0.0016, bloom: 0.0022, kick: 0.0062, sway: 0.0028, fov: 40, tracerEvery: 3,
+  id: 'carbine', name: 'M4 carbine', short: 'M4', look: 'rifle', caliber: 5.56, auto: true, rate: 13, mag: 30, spare: 180, reload: 2.1, rack: 0.6, draw: 0.45, raise: 0.19,
+  speed: 880, drag: 0.0011, life: 1.6, damage: 2.4, pen: 6, splash: 0, flesh: 0.27, reach: [90, 350, 0.65],
+  hip: 0.022, aimed: 0.0014, bloom: 0.0021, kick: 0.0064, sway: 0.0032, wander: 0.0012, fov: 40, tracerEvery: 3,
 };
 
 const smg: HandArm = {
-  id: 'smg', name: 'MP7 submachine gun', short: 'MP7', look: 'smg', caliber: 4.6, auto: true, rate: 15.8, mag: 40, spare: 240, reload: 1.9, draw: 0.35,
-  speed: 690, life: 1.1, damage: 1.6, pen: 4, splash: 0, flesh: 0.19,
-  hip: 0.013, aimed: 0.0034, bloom: 0.0014, kick: 0.0042, sway: 0.0026, fov: 46, tracerEvery: 4,
+  id: 'smg', name: 'MP7 submachine gun', short: 'MP7', look: 'smg', caliber: 4.6, auto: true, rate: 15.8, mag: 40, spare: 240, reload: 1.7, rack: 0.45, draw: 0.32, raise: 0.14,
+  speed: 690, drag: 0.0019, life: 1.1, damage: 1.6, pen: 5, splash: 0, flesh: 0.21, reach: [30, 140, 0.45],
+  hip: 0.012, aimed: 0.0034, bloom: 0.0011, kick: 0.0034, sway: 0.0024, wander: 0.0014, fov: 48, tracerEvery: 4,
 };
 
 const shotgun: HandArm = {
-  id: 'shotgun', name: 'M870 shotgun', short: 'M870', look: 'shotgun', caliber: 18.5, auto: false, rate: 1.35, mag: 7, spare: 42, reload: 3.6, draw: 0.5,
-  speed: 400, life: 0.35, damage: 1.2, pen: 2, splash: 0, flesh: 0.17, pellets: 9,
-  hip: 0.03, aimed: 0.018, bloom: 0, kick: 0.034, sway: 0.009, fov: 48, tracerEvery: 99,
+  id: 'shotgun', name: 'M870 shotgun', short: 'M870', look: 'shotgun', caliber: 18.5, auto: false, rate: 1.3, mag: 7, spare: 42, reload: 0.55, rack: 0.5, shells: true, draw: 0.5, raise: 0.2,
+  speed: 400, drag: 0.006, life: 0.45, damage: 1.2, pen: 2, splash: 0, flesh: 0.17, reach: [14, 45, 0.3], pellets: 9,
+  hip: 0.022, aimed: 0.017, bloom: 0, kick: 0.036, sway: 0.009, wander: 0.0014, fov: 50, tracerEvery: 99,
 };
 
 const marksman: HandArm = {
-  id: 'marksman', name: 'M110 marksman rifle', short: 'M110', look: 'marksman', caliber: 7.62, auto: false, rate: 4.2, mag: 20, spare: 100, reload: 2.7, draw: 0.6,
-  speed: 800, life: 2.2, damage: 6, pen: 12, splash: 0, flesh: 0.55,
-  hip: 0.045, aimed: 0.0003, bloom: 0.004, kick: 0.014, sway: 0.005, fov: 9, tracerEvery: 99, scope: true,
+  id: 'marksman', name: 'M110 marksman rifle', short: 'M110', look: 'marksman', caliber: 7.62, auto: false, rate: 4, mag: 20, spare: 100, reload: 2.6, rack: 0.7, draw: 0.65, raise: 0.3,
+  speed: 780, drag: 0.0007, life: 2.4, damage: 6, pen: 12, splash: 0, flesh: 0.55, reach: [450, 900, 0.8],
+  hip: 0.05, aimed: 0.0003, bloom: 0.005, kick: 0.016, sway: 0.005, wander: 0.0019, fov: 9, tracerEvery: 99, scope: true,
 };
 
 const machinegun: HandArm = {
-  id: 'machinegun', name: 'M249 machine gun', short: 'M249', look: 'machinegun', caliber: 5.56, auto: true, rate: 13.5, mag: 100, spare: 300, reload: 5.2, draw: 0.8,
-  speed: 900, life: 1.8, damage: 2.6, pen: 7, splash: 0, flesh: 0.26,
-  hip: 0.034, aimed: 0.0028, bloom: 0.0012, kick: 0.0052, sway: 0.0036, fov: 42, tracerEvery: 4,
+  id: 'machinegun', name: 'M249 machine gun', short: 'M249', look: 'machinegun', caliber: 5.56, auto: true, rate: 13.5, mag: 100, spare: 300, reload: 4.6, rack: 0.9, draw: 0.85, raise: 0.36,
+  speed: 915, drag: 0.0011, life: 1.8, damage: 2.6, pen: 7, splash: 0, flesh: 0.26, reach: [120, 450, 0.7],
+  hip: 0.036, aimed: 0.0026, bloom: 0.001, kick: 0.005, sway: 0.004, wander: 0.0016, fov: 44, tracerEvery: 4,
 };
 
 const pistol: HandArm = {
-  id: 'pistol', name: 'M17 pistol', short: 'M17', look: 'pistol', caliber: 9, auto: false, rate: 7.5, mag: 17, spare: 68, reload: 1.5, draw: 0.25,
-  speed: 370, life: 1, damage: 1.4, pen: 2, splash: 0, flesh: 0.21,
-  hip: 0.016, aimed: 0.0038, bloom: 0.004, kick: 0.012, sway: 0.004, fov: 50, tracerEvery: 99,
+  id: 'pistol', name: 'M17 pistol', short: 'M17', look: 'pistol', caliber: 9, auto: false, rate: 7, mag: 17, spare: 68, reload: 1.35, rack: 0.3, draw: 0.22, raise: 0.13,
+  speed: 370, drag: 0.0014, life: 1, damage: 1.4, pen: 2, splash: 0, flesh: 0.23, reach: [25, 90, 0.5],
+  hip: 0.015, aimed: 0.0036, bloom: 0.0045, kick: 0.013, sway: 0.004, wander: 0.0018, fov: 52, tracerEvery: 99,
 };
 
 const at4: HandArm = {
-  id: 'at4', name: 'Anti-tank launcher', short: 'Anti-tank', look: 'launcher', caliber: 84, auto: false, rate: 1, mag: 1, spare: 3, reload: 3.4, draw: 0.8,
-  speed: 270, life: 5, damage: 900, pen: 460, splash: 6, flesh: 3,
-  hip: 0.02, aimed: 0.0025, bloom: 0, kick: 0.03, sway: 0.008, fov: 38, tracerEvery: 1, blast: 1,
+  id: 'at4', name: 'Anti-tank launcher', short: 'Anti-tank', look: 'launcher', caliber: 84, auto: false, rate: 1, mag: 1, spare: 3, reload: 3.4, rack: 0, draw: 0.8, raise: 0.28,
+  speed: 270, drag: 0, life: 5, damage: 900, pen: 460, splash: 6, flesh: 3, reach: [1e4, 1e4, 1],
+  hip: 0.02, aimed: 0.0025, bloom: 0, kick: 0.03, sway: 0.008, wander: 0.0018, fov: 38, tracerEvery: 1, blast: 1,
 };
 
 const stinger: HandArm = {
-  id: 'stinger', name: 'Anti-air missile', short: 'Anti-air', look: 'seeker', caliber: 70, auto: false, rate: 1, mag: 1, spare: 2, reload: 4, draw: 0.9,
-  speed: 640, life: 9, damage: 500, pen: 60, splash: 5, flesh: 2,
-  hip: 0, aimed: 0, bloom: 0, kick: 0.02, sway: 0.006, fov: 40, tracerEvery: 1,
+  id: 'stinger', name: 'Anti-air missile', short: 'Anti-air', look: 'seeker', caliber: 70, auto: false, rate: 1, mag: 1, spare: 2, reload: 4, rack: 0, draw: 0.9, raise: 0.28,
+  speed: 640, drag: 0, life: 9, damage: 500, pen: 60, splash: 5, flesh: 2, reach: [1e4, 1e4, 1],
+  hip: 0, aimed: 0, bloom: 0, kick: 0.02, sway: 0.006, wander: 0.0018, fov: 40, tracerEvery: 1,
   missile: {
     name: 'Stinger', rails: [[0.22, 0.62, -0.7]], speed: 620, accel: 420, burn: 2, turn: 200, life: 9, damage: 500, radius: 5, reload: 0.5,
     lockTime: 1.6, lockRange: 2600, lockCone: 9, guidance: 'air', pen: 60, pvpScale: 1.05,
@@ -110,6 +121,19 @@ const stinger: HandArm = {
 };
 
 export const ARMS = { carbine, smg, shotgun, marksman, machinegun, pistol, at4, stinger } satisfies Record<string, HandArm>;
+
+/** What is left of a round's harm to a person after it has flown this far (a share). */
+export function fade(reach: HandArm['reach'], flown: number): number {
+  const [near, far, left] = reach;
+  return flown <= near ? 1 : flown >= far ? left : 1 - ((1 - left) * (flown - near)) / (far - near);
+}
+
+/** How far a round fired level has fallen after `dist` metres, the air slowing it all the way. */
+export function dropAt(a: Pick<HandArm, 'speed' | 'drag'>, dist: number, g: number): number {
+  const k = a.drag, l = Math.min(dist, k ? 3 / k : dist);
+  if (k * l < 1e-3) return 0.5 * g * (l / a.speed) ** 2;
+  return (g / (2 * (k * a.speed) ** 2)) * ((Math.exp(2 * k * l) - 1) / 2 - k * l);
+}
 
 /** Thrown by hand. Distances in metres, times in seconds. */
 export const GRENADES = {
@@ -150,6 +174,10 @@ export const ON_FOOT = {
   frail: 12,
   /** A hit to the head does this much more. */
   head: 2.6,
+  /** And one to the legs, this much of it. */
+  legs: 0.75,
+  /** The soldiers of a squad have this much of a player's health: a good hit from a rifle leaves them standing, two do not. */
+  squadHealth: 0.5,
   /** Vehicles' guns: share of health a round takes, by its hit points. */
   fleshPerDamage: 0.075,
   /** Bursts reach this much further against someone on foot than against armour, and kill at this many hit points. */

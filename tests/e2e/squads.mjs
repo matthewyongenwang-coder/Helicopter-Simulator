@@ -40,7 +40,7 @@ try {
   await page.waitForTimeout(1500);
   await shot('close', 0, 0, 3.4, 1.5, 0.6);
   await shot('ring', 0, 0, 13, 4, 0.9);
-  const drawn = await page.evaluate(() => ({ n: window.__game.squadView.mesh.count, on: window.__game.squadView.mesh.visible }));
+  const drawn = await page.evaluate(() => { const m = Object.values(window.__game.squadView.bodies).map((b) => b.mesh); return { n: m.reduce((n, b) => n + b.count, 0), on: m.some((b) => b.visible) }; });
   check(drawn.on && drawn.n === 12, 'all twelve soldiers are drawn', JSON.stringify(drawn));
 
   await page.waitForFunction(() => window.__game.squads.squads[1].state === 'move' && window.__game.squads.squads[1].soldiers.every((m) => m.filed), null, { timeout: 40000 });

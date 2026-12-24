@@ -38,6 +38,11 @@ export const SHOT_RANGE = 3000;
 export const MAX_MESSAGE = 2048;
 /** Longest callsign. */
 export const NAME_MAX = 16;
+/** Longest chat message. */
+export const CHAT_MAX = 120;
+/** Chat messages a player may send at once, and the seconds it takes to earn each one back. */
+export const CHAT_BURST = 5;
+export const CHAT_REFILL = 1.5;
 /**
  * Seconds a fallen compound stays down before it is rebuilt. Must match
  * COMPOUNDS.respawnTime (a test checks); the relay forgets a compound's wreck after this.
@@ -169,7 +174,9 @@ export type GameEvent =
    * to buildings instead: a relay from before that passes it on all the same. `q`: news of
    * something earlier, for a player who has just joined, so it is shown without the dust.
    */
-  | { k: 'bld'; id: string; d?: DamageRecord[]; q?: boolean };
+  | { k: 'bld'; id: string; d?: DamageRecord[]; q?: boolean }
+  /** Typed in the chat, for everyone in the room (already through cleanChat). */
+  | { k: 'say'; s: string };
 
 /** What one player has done to one building. */
 export interface DamageRecord {
@@ -265,6 +272,29 @@ export function isLobbyInfo(v: unknown): v is LobbyInfo {
 export function cleanName(name: unknown): string {
   const s = typeof name === 'string' ? name.replace(/[^\p{L}\p{N} _.\-]/gu, '').trim().slice(0, NAME_MAX) : '';
   return s || 'Pilot';
+}
+
+/** One line of plain text: no control characters, none that are invisible or turn the text round, and no pile of accents. */
+export function cleanChat(text: unknown): string {
+  if (typeof text !== 'string') return '';
+  const s = text.slice(0, CHAT_MAX * 4).replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Cs}\p{Co}\p{Cn}\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu, '').replace(/(\p{M}{3})\p{M}+/gu, '$1');
+  // Cut between whole characters, and tidy again what the cut leaves behind.
+  let out = '';
+  for (const c of s.replace(/ +/g, ' ').trim()) if (out.length + c.length <= CHAT_MAX) out += c; else break;
+  return out.trim();
+}
+
+/** How many chat messages someone may still send: `left` of them at time `at`, s. */
+export class ChatAllowance {
+  private left = CHAT_BURST;
+  private at = 0;
+  take(now: number): boolean {
+    this.left = Math.min(CHAT_BURST, this.left + Math.max(0, now - this.at) / CHAT_REFILL);
+    this.at = now;
+    if (this.left < 1) return false;
+    this.left--;
+    return true;
+  }
 }
 
 /** Room codes are the world seed as shown in the menu ("K7M2-QX9"). */
@@ -412,6 +442,7 @@ export function isEvent(m: unknown): m is EventMsg {
         && isNums(e.fr, WX_MIX, 1) && e.fr.length === WX_MIX && isNums(e.to, WX_MIX, 1) && e.to.length === WX_MIX
         && (e.set === undefined || typeof e.set === 'boolean');
     case 'gr': return [e.x, e.y, e.z, e.vx, e.vy, e.vz].every(Number.isFinite) && Number.isFinite(e.t) && e.t >= 0 && e.t < 20 && (e.s === 0 || e.s === 1);
+    case 'say': return typeof e.s === 'string' && e.s.length > 0 && e.s.length <= CHAT_MAX && cleanChat(e.s) === e.s;
     case 'rd': return isId(e.to) && typeof e.on === 'boolean';
     case 'shot': return isNums(e.b, SHOT_STRIDE, MAX_SHOTS) && e.b.length > 0;
     case 'msl': return isNums(e.m, MSL_STRIDE, MAX_TRACKS);

@@ -66,7 +66,7 @@ These all go in `src/data/squads.ts` and will be tuned by playing.
 | Down ropes | From a hover below 30 m, under 3 m/s; 6.5 m/s down, one soldier every 0.6 s |
 | Taking a compound | 15 s alone in the yard |
 | Rifle range, against squads and aircraft | 400 m |
-| Rifle damage to aircraft | 0.004 per hit (a compound machine gun does 0.011) |
+| Rifle damage to aircraft | 0.004 per hit (a compound machine gun does 0.011); the marksman's 0.0075, but one shot at a time |
 | Launcher, against ground vehicles and compounds | 200 m range, one shot every 12 s, unguided |
 | Squad against squad | 0.055 kills per second per soldier within 150 m, falling to 0 at 400 m |
 | Garrison soldiers against squads | 0.7 of that rate |
@@ -225,7 +225,7 @@ games against each other over a line with a delay. Eight squads cost the host un
 ### 6. Polish and documentation (done)
 
 - Squads are on the minimap in their side's colour. Enemy ones show there, and are marked on screen, only within 600 m and in line of sight, and for 2 s after (`src/game/spotting.ts`).
-- Boots on the cabin floor as each soldier gets in or out, and short radio calls (`src/audio/radio.ts`). The words are spoken by the browser's own voice, so they sound different on each computer. With no voice there is only the click of the radio key.
+- Boots on the cabin floor as each soldier gets in or out, and short messages in the chat (`src/data/squadLines.ts`), with a bubble over the squad if it is in view. They used to be spoken by the browser's own voice.
 
 ## Stage 2: play as a soldier (done)
 
@@ -267,17 +267,37 @@ the other, takes a zone, rides, goes down a rope, and goes down with the helicop
 Result: `soldier.mjs classes` fires every gun, `soldier.mjs inside` walks into a city building and a house and up the stairs,
 and `footmatch.mjs` has a medic heal another player.
 
+## Stage 4: looks, gunplay and chat (done)
+
+- **Soldiers** (`src/render/soldierModel.ts`). Each class has its own kit, so you can tell them apart at a distance: the medic's aid
+  bag with a white cross on green, the engineer's shovel and cutters, the marksman's hat and scarf, the gunner's big pack and belts.
+  A squad has a rifleman, gunner, medic, marksman, engineer and a second rifleman (`roleIn`), each with their own gun.
+- **Guns** (`src/data/arms.ts`). Damage falls off with range, the air slows rounds, legs take less, and each gun takes its own
+  time to reach the shoulder. A held trigger climbs hardest at first, then drifts the same way every time.
+- **Reloads** (`src/game/hands.ts`). Quicker with a round in the chamber. The shotgun loads shell by shell, and firing breaks it off.
+- **Squad soldiers take wounds** from hand-held guns: half a player's health. The shooter's game keeps count and only tells others
+  when one goes down. Anything mounted on a vehicle still kills with one hit.
+- **How squads shoot** depends on the soldier (`FIRE.by`): long loose bursts from the gunner, single accurate rounds from the marksman.
+- **Chat** (`src/ui/chat.ts`). `/` opens it, Return sends. It goes to everyone in the room.
+
+  | Event | Sent by | Contents |
+  |---|---|---|
+  | `say` | Whoever types | One line, 120 characters at most, cleaned by `cleanChat` |
+
+- The relay checks each line and lets a player send five at once, then one every 1.5 s. Mutes are kept by the reader's own game, until the page closes.
+- There is no word filter.
+
 ## Checks
 
 - **New tests:** `squads.test.ts`, `squadNav.test.ts`, `transport.test.ts` and `squadMatch.test.ts` in `tests/game/`, plus new cases in `tests/net/net.test.ts`.
 - **All existing tests still pass.** `hostUpdate` keeps working without squads, so the match tests do not change.
-- **Speed:** 60 fps on medium and low. Squads add at most 0.5 ms of main-thread time per frame and three draw calls.
+- **Speed:** 60 fps on medium and low. Squads add at most 0.5 ms of main-thread time per frame. Draw calls: one for each class and each kind of gun in view (13 at most), and as many again for shadows.
 - **Network:** squads add under 2 KB/s from the host.
 - **By eye:** screenshots of a squad on the ground, boarding, in a compound and in the city, by day and at night.
 
 ## Release
 
-1. Deploy the relay (`npm run deploy` in `relay/`). Older game versions ignore the new events.
+1. Deploy the relay (`npm run deploy` in `relay/`). Older game versions ignore the new events. An older relay drops the ones it does not know, so chat (`say`) needs the new relay.
 2. Then release the game.
 
 Both steps need the owner's go-ahead at the time.

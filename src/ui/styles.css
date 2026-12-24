@@ -2294,6 +2294,153 @@ kbd {
   color: var(--warn);
 }
 
+/* ---- Chat ------------------------------------------------------------------ */
+
+/* Bare text on the view, like the rest of the display; typing puts a panel behind it. */
+.chat {
+  position: absolute;
+  left: 12px;
+  top: 92px;
+  width: min(340px, 30vw);
+  padding: 6px 4px 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  pointer-events: none;
+  transition: background 160ms ease-out, border-color 160ms ease-out;
+}
+#ui:has(.match-hud) .chat {
+  top: 104px;
+}
+.chat-log {
+  max-height: min(148px, 22vh);
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stroke) transparent;
+  overscroll-behavior: contain;
+}
+.chat-line {
+  margin: 0;
+  padding: 1.5px 6px 1.5px 0;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+  text-shadow: var(--halo);
+  animation: chat-in 260ms var(--spring);
+  transition: opacity 900ms ease-out;
+}
+@keyframes chat-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.chat-line b {
+  font-weight: 720;
+}
+.chat-line.me b { color: var(--accent); }
+.chat-line.friend b { color: var(--friend); }
+.chat-line.enemy b { color: #ff8478; }
+.chat-line.squad b { color: #b9d68a; }
+.chat-line.note { color: var(--dim); }
+.chat:not(.on) .chat-line.old {
+  opacity: 0;
+}
+.chat-entry {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 6px 2px 0;
+}
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0.6rem;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--text);
+  background: var(--fill);
+  border: 1px solid var(--stroke);
+  border-radius: 5px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.chat-input:focus,
+.chat-input:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+.chat-input::placeholder {
+  color: var(--dim);
+}
+.chat.on {
+  pointer-events: auto;
+  background: var(--glass-heavy);
+  border-color: var(--stroke);
+}
+.chat.on .chat-log {
+  max-height: min(230px, 32vh);
+  overflow-y: auto;
+}
+.chat.on .chat-entry {
+  display: flex;
+}
+
+/* Over whoever spoke. The point it hangs from is the speaker's name tag, so it sits clear of that. */
+.chat-bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  pointer-events: none;
+  transition: opacity 260ms ease-out;
+}
+.chat-bubble span {
+  position: absolute;
+  left: 0;
+  bottom: 18px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 220px;
+  padding: 5px 10px 6px;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: #1b1810;
+  background: rgba(250, 247, 238, 0.94);
+  border-radius: 9px;
+  transform-origin: 50% 100%;
+  animation: bubble-in 280ms var(--spring);
+}
+/* Players have a name tag there, soldiers of a squad do not. */
+.chat-bubble:not(.squad) span {
+  bottom: 40px;
+}
+.chat-bubble span::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  border: 5px solid transparent;
+  border-bottom: 0;
+  border-top-color: rgba(250, 247, 238, 0.94);
+  margin-left: -5px;
+}
+@keyframes bubble-in {
+  from { opacity: 0; transform: translateX(-50%) scale(0.85); }
+}
+.chat-bubble.going {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-line,
+  .chat-bubble span { animation: none; }
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .chat.on { background: #14100b; }
+  .chat-bubble span { background: #faf7ee; }
+}
+
 .screen-flash,
 .hit-vignette {
   position: absolute;

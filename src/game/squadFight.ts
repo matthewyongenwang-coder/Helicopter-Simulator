@@ -1,7 +1,8 @@
-import { ASSAULT, FIRE, SQUAD } from '../data/squads';
+import { ON_FOOT } from '../data/arms';
+import { ASSAULT, FIRE, roleIn, SQUAD } from '../data/squads';
 import { PartKind } from '../world/compounds';
-import { Owner, type Combat, type CompoundState, type PartState, type PlayerState, type Struck, type Troops } from './combat';
-import { kneels, present, type Squad, type SquadSim } from './squads';
+import { Owner, struckAt, type Combat, type CompoundState, type PartState, type PlayerState, type Struck, type Troops } from './combat';
+import { kneels, present, type Soldier, type Squad, type SquadSim } from './squads';
 
 /**
  * Squads in the shooting war. They pick something to shoot at, their rifles and the
@@ -11,6 +12,9 @@ import { kneels, present, type Squad, type SquadSim } from './squads';
  */
 
 const G = 9.81;
+
+/** How each soldier of a squad shoots, by their place in it. */
+const RIFLES = Array.from({ length: SQUAD.size }, (_, k) => ({ ...FIRE.rifle, ...FIRE.by[roleIn(k)] }));
 
 interface SoldierGun {
   cool: number;
@@ -52,6 +56,8 @@ export class SquadFight implements Troops {
   referee = true;
   /** Soldiers the player here has hit since these were last taken: squad and a mask of them. */
   readonly hits = new Map<number, number>();
+  /** What the player's rounds have done so far to soldiers still standing. */
+  private wounds = new WeakMap<Soldier, number>();
 
   constructor(private sim: SquadSim, private combat: Combat, private rand: () => number = Math.random) {}
 
@@ -256,11 +262,10 @@ export class SquadFight implements Troops {
 
   /** Everyone who has settled and faces the target fires in short bursts. `at`: a real target to lead and hit; null for show. */
   private rifles(q: Squad, f: Fighter, dt: number, tx: number, ty: number, tz: number, at: PlayerState | null, me: PlayerState): void {
-    const R = FIRE.rifle;
     if (!at && Math.hypot(q.x - me.x, q.z - me.z) > FIRE.showRange) return;
     for (let k = 0; k < q.soldiers.length; k++) {
       if (!(present(q) & (1 << k))) continue;
-      const g = f.guns[k], m = q.soldiers[k];
+      const g = f.guns[k], m = q.soldiers[k], R = RIFLES[k];
       g.cool -= dt;
       if (g.burst <= 0) {
         if (g.cool > 0 || m.speed > 0.3) continue;
@@ -275,7 +280,7 @@ export class SquadFight implements Troops {
       }
       g.shot -= dt;
       while (g.shot <= 0 && g.burst > 0) {
-        this.shoot(q, k, tx, ty, tz, R.speed, R.spread, g, at, false);
+        this.shoot(q, k, tx, ty, tz, R.speed, R.spread, g, at, false, R.damage);
         g.burst--;
         g.shot += 1 / R.rate;
       }
@@ -299,7 +304,7 @@ export class SquadFight implements Troops {
   }
 
   /** One round (or a rocket) from soldier `k`, led on a target that moves and held off for the drop. */
-  private shoot(q: Squad, k: number, tx: number, ty: number, tz: number, speed: number, spread: number, bias: SoldierGun | null, at: PlayerState | null, rocket: boolean): void {
+  private shoot(q: Squad, k: number, tx: number, ty: number, tz: number, speed: number, spread: number, bias: SoldierGun | null, at: PlayerState | null, rocket: boolean, damage = 0): void {
     const m = q.soldiers[k], c = this.combat;
     let ox = m.x, oz = m.z;
     const oy = m.y + (kneels(q, k) ? FIRE.kneelEye : FIRE.eye) - 0.05;
@@ -325,7 +330,7 @@ export class SquadFight implements Troops {
     const R = FIRE.rifle, L = FIRE.launcher;
     c.bullets.push({
       x: ox, y: oy, z: oz, vx: dx * speed, vy: dy * speed, vz: dz * speed,
-      life: rocket ? L.life : (R.range * 1.4) / speed, owner: rocket ? Owner.Rocket : Owner.Rifle, damage: !rocket ? R.damage : at ? L.damage : ASSAULT.rocket, splash: 0,
+      life: rocket ? L.life : (R.range * 1.4) / speed, owner: rocket ? Owner.Rocket : Owner.Rifle, damage: !rocket ? damage : at ? L.damage : ASSAULT.rocket, splash: 0,
       pen: rocket ? L.pen : R.pen, tracer: rocket || this.rounds++ % R.tracerEvery === 0, nearMissed: !at, shell: rocket || undefined, show: !at || undefined,
       team: q.team,
     });
@@ -351,16 +356,24 @@ export class SquadFight implements Troops {
         if (!(present(q) & (1 << k))) continue;
         const m = q.soldiers[k];
         const t = upright(ax - m.x, ay - m.y, az - m.z, dx, dy, dz, FIRE.body, kneels(q, k) ? FIRE.kneelHeight : FIRE.height);
-        if (t < (best?.t ?? Infinity)) best = { t, squad: q.id, k };
+        if (t < (best?.t ?? Infinity)) best = { t, squad: q.id, k, zone: struckAt(m.x, m.y, m.z, kneels(q, k) ? FIRE.kneelHeight : FIRE.height, ax, ay, az, bx, by, bz) };
       }
     }
     return best;
   }
 
-  /** The player's round hit this soldier, coming from (fromX, fromZ). */
-  hit(s: Struck, fromX: number, fromZ: number): void {
+  /** The player's round hit this soldier, coming from (fromX, fromZ): enough of them, or one good one, and they go down. */
+  hit(s: Struck, fromX: number, fromZ: number, harm: number): void {
     const q = this.sim.get(s.squad);
-    if (q) this.down(q, s.k, fromX, fromZ, 0.4, true);
+    if (!q) return;
+    const m = q.soldiers[s.k], had = this.wounds.get(m) ?? 0;
+    if (had + harm < ON_FOOT.squadHealth) {
+      this.wounds.set(m, had + harm);
+      this.combat.events.push({ type: 'hitConfirm', kill: false });
+      return;
+    }
+    this.wounds.delete(m);
+    this.down(q, s.k, fromX, fromZ, 0.4, true);
   }
 
   /** The player's side set this blast off: everyone else in the open inside it goes down. */

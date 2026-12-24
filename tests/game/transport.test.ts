@@ -434,7 +434,7 @@ describe('down ropes from the hover', () => {
     expect(count(r.q.roped)).toBeGreaterThan(0);
     r.at.vx = ROPE.loose + 3;
     r.run(0.1);
-    expect(r.events.at(-1)).toEqual({ type: 'cut', left: 3 });
+    expect(r.events.at(-1)).toEqual({ type: 'cut', left: 3, squad: 1 });
     expect(r.T.status.aboard).toEqual([3]);
     expect(r.body.cargo).toBe(300);
     r.run(8);

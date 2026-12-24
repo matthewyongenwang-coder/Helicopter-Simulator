@@ -12,6 +12,7 @@ import { newSolidHit } from './colliders';
 import type { Game, SpawnPoint } from './game';
 import type { Hands } from './hands';
 import type { Squad } from './squads';
+import { roleOf } from '../render/soldierModel';
 
 /** Getting in and out of vehicles, m and s. */
 export const SEATS = {
@@ -87,6 +88,9 @@ export class OnFoot {
   private offerIn = 0;
   private restIn = 0;
   private deadFor = -1;
+  private breath = 0;
+  private driftX = 0;
+  private driftY = 0;
   private lastYaw = 0;
   private lastPitch = 0;
   private readonly hit = newSolidHit();
@@ -214,7 +218,20 @@ export class OnFoot {
     const busy = !H || H.reloading > 0 || H.drawing > 0.12;
     b.aiming = (up || g.gunHeld || g.sim.actions.isHeld('fireGun')) && !b.destroyed;
     const want = up && !busy && !b.destroyed && !b.roped && !b.swimming && !this.riding ? 1 : 0;
-    this.aim += Math.max(-dt / 0.13, Math.min(dt / 0.17, want - this.aim));
+    // A machine gun takes twice as long to get to the shoulder as a pistol to the eye.
+    const raise = H?.arm.raise ?? 0.17;
+    this.aim += Math.max(-dt / (raise * 0.75), Math.min(dt / raise, want - this.aim));
+    this.drift(dt, b, H);
+  }
+
+  /** Sights up, the aim wanders with the soldier's breathing: less on one knee, more out of breath. */
+  private drift(dt: number, b: Soldier, H: Hands | null): void {
+    this.breath += dt * (1 + 0.8 * (1 - b.stamina));
+    const t = this.breath, k = this.g.reducedMotion || b.destroyed ? 0 : (H?.arm.wander ?? 0) * this.aim * (1 - 0.65 * b.kneel) * (1 + 1.6 * (1 - b.stamina));
+    const x = k * (Math.sin(t * 0.83) * 0.7 + Math.sin(t * 1.91 + 1) * 0.3), y = k * (Math.sin(t * 1.57) * 0.8 + Math.sin(t * 0.61 + 2) * 0.35);
+    this.g.rig.nudge(x - this.driftX, y - this.driftY);
+    this.driftX = x;
+    this.driftY = y;
   }
 
   /** For the camera, once the body has moved. */
@@ -279,7 +296,7 @@ export class OnFoot {
     if (g.mode === 'fly' && !this.riding && r.shoulder > 0.3) {
       g.squadView.people.push({
         x: g.renderPos.x, y: g.renderPos.y - b.restHeight, z: g.renderPos.z, heading: yaw, pitch: r.aimPitch, phase: b.gait, speed: b.tel.onGround ? Math.hypot(b.vel.x, b.vel.z) : 0,
-        kneel: b.kneel, aim: b.sprinting ? 0 : 1, roped: b.roped, dead: this.deadFor, team: g.team, look: this.look, arm: H.arm.look,
+        kneel: b.kneel, aim: b.sprinting ? 0 : 1, roped: b.roped, dead: this.deadFor, team: g.team, look: this.look, arm: H.arm.look, role: roleOf(g.aircraft.id),
       });
     }
     if (!live || b.destroyed || this.riding) return;

@@ -3,6 +3,7 @@ import { isTube, type ArmLook, type HandArm } from '../data/arms';
 import type { Hands } from '../game/hands';
 import { armGeometry, armModel } from './armModels';
 import type { Engine } from './engine';
+import { clothe } from './soldierModel';
 
 export interface HandsFrame {
   dt: number;
@@ -40,6 +41,9 @@ class Spring {
   }
 }
 
+/** Spent cases drawn at once. */
+const CASES = 14;
+
 const smooth = (a: number, b: number, x: number): number => THREE.MathUtils.smoothstep(x, a, b);
 
 /** The weapon and gloves in front of a soldier's eyes: held to the camera, swaying, kicking and reloading. */
@@ -48,9 +52,17 @@ export class HandsView {
   private readonly gun = new THREE.Group();
   private readonly right: THREE.Mesh;
   private readonly left: THREE.Mesh;
-  private readonly bodies = new Map<ArmLook, { body: THREE.Mesh; mag: THREE.Mesh | null; lens: THREE.Group | null }>();
+  private readonly bodies = new Map<ArmLook, { body: THREE.Mesh; mag: THREE.Mesh | null; bolt: THREE.Mesh | null; lens: THREE.Group | null }>();
   private readonly metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.28, side: THREE.DoubleSide });
   private readonly cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  /** Spent cases in the air beside the weapon. */
+  private readonly brass: THREE.InstancedMesh;
+  private readonly cases = Array.from({ length: CASES }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), turn: new THREE.Euler(), spin: 0, size: 0, long: 1, left: 0 }));
+  private nextCase = 0;
+  /** A pump gun throws its case out when the fore-end comes back, not when it fires. */
+  private owed = 0;
+  /** How far down for loading shells, eased: it stays there from one to the next. */
+  private low = 0;
   private readonly dot = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.25, 0.12), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
   private readonly black = new THREE.MeshBasicMaterial({ color: 0x0b0c0d, side: THREE.DoubleSide });
   private readonly flash: THREE.Mesh;
@@ -72,6 +84,7 @@ export class HandsView {
   readonly muzzle = new THREE.Vector3();
 
   constructor(engine: Engine) {
+    this.cloth.onBeforeCompile = (sh) => clothe(sh, '0.2');
     this.right = new THREE.Mesh(armGeometry(1), this.cloth);
     this.left = new THREE.Mesh(armGeometry(-1), this.cloth);
     // The flash: three crossed blades of light, turned a little differently for every shot.
@@ -85,7 +98,10 @@ export class HandsView {
     this.flash = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 5.2, 2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     this.flash.visible = false;
     this.gun.add(this.right, this.left, this.flash);
-    this.root.add(this.gun);
+    this.brass = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 8).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.55 }), CASES);
+    for (let i = 0; i < CASES; i++) this.brass.setColorAt(i, this.tint);
+    this.brass.count = 0;
+    this.root.add(this.gun, this.brass);
     this.root.visible = false;
     engine.camera.add(this.root);
     this.root.traverse((o) => (o.frustumCulled = false));
@@ -95,7 +111,7 @@ export class HandsView {
     let b = this.bodies.get(look);
     if (!b) {
       const m = armModel(look);
-      const body = new THREE.Mesh(m.body, this.metal), mag = m.mag && new THREE.Mesh(m.mag, this.metal);
+      const body = new THREE.Mesh(m.body, this.metal), mag = m.mag && new THREE.Mesh(m.mag, this.metal), bolt = m.bolt ? new THREE.Mesh(m.bolt.part, this.metal) : null;
       let lens: THREE.Group | null = null;
       if (m.lens) {
         lens = new THREE.Group();
@@ -111,8 +127,8 @@ export class HandsView {
         lens.add(glass, dot, sleeve, rim);
         lens.position.set(...m.lens.at);
       }
-      b = { body, mag, lens };
-      for (const o of [body, mag, lens]) if (o) {
+      b = { body, mag, bolt, lens };
+      for (const o of [body, mag, bolt, lens]) if (o) {
         o.traverse((x) => (x.frustumCulled = false));
         this.gun.add(o);
       }
@@ -126,9 +142,9 @@ export class HandsView {
     this.clock += dt;
     if (a !== this.shown) {
       this.shown = a;
-      for (const [look, b] of this.bodies) for (const o of [b.body, b.mag, b.lens]) if (o) o.visible = look === a.look;
+      for (const [look, b] of this.bodies) for (const o of [b.body, b.mag, b.bolt, b.lens]) if (o) o.visible = look === a.look;
       const b = this.body(a.look);
-      for (const o of [b.body, b.mag, b.lens]) if (o) o.visible = true;
+      for (const o of [b.body, b.mag, b.bolt, b.lens]) if (o) o.visible = true;
       this.fired = h.fired;
     }
     // Through a telescopic sight there is only the picture in it.
@@ -145,7 +161,10 @@ export class HandsView {
       this.flashT = burst > 0 ? 0.045 : 0;
       this.flash.rotation.z = Math.random() * Math.PI;
       this.flash.scale.setScalar(burst * (0.75 + Math.random() * 0.5));
+      this.owed = armModel(a.look).pump ? 0.27 : 0.012;
     }
+    if (this.owed > 0 && (this.owed -= dt) <= 0) this.eject(a);
+    this.fall(dt);
     const back = this.back.step(dt, 0), up = this.up.step(dt, 0), roll = this.roll.step(dt, 0);
     if (!f.show || first) {
       if (!f.show) return;
@@ -161,8 +180,12 @@ export class HandsView {
     const bx = Math.sin(f.gait) * 0.0085 * walk * (1 + run), by = -Math.abs(Math.cos(f.gait)) * 0.0095 * walk * (1 + 0.7 * run) + Math.sin(t * 1.5) * 0.0014 * breathe;
     // Up from below when drawn; down and tilted while reloading.
     const down = 1 - smooth(0, 1, Math.max(0, 1 - h.drawing / a.draw));
-    const r = h.reloading > 0 ? 1 - h.reloading / a.reload : 1;
-    const work = h.reloading > 0 ? smooth(0, 0.16, r) * (1 - smooth(0.84, 1, r)) : 0;
+    const on = h.reloading > 0, all = on ? 1 - h.reloading / h.reloadTime : 1;
+    // Of an empty weapon the last part is working the bolt; before that it goes like any other.
+    const spent = on ? h.reloadTime - h.reloading : 0, r = on ? Math.min(1, spent / a.reload) : 1;
+    const rack = on && h.dry && a.rack > 0 && !a.shells ? THREE.MathUtils.clamp((spent - a.reload * 0.92) / (a.rack * 0.9), 0, 1) : 0;
+    this.low += ((on && a.shells ? 1 : 0) - this.low) * Math.min(1, dt * 10);
+    const work = a.shells ? this.low : on ? smooth(0, 0.16, all) * (1 - smooth(0.84, 1, all)) : 0;
     const swap = isTube(a.look) && h.reloading > 0 ? Math.sin(Math.PI * THREE.MathUtils.clamp((r - 0.1) / 0.75, 0, 1)) : 0;
     const G = this.gun;
     G.position.set(
@@ -183,8 +206,9 @@ export class HandsView {
     this.left.rotation.set(...M.hold);
     if (mag && M.pump) {
       // The fore-end back and home again after a shot; shells pushed in one after another.
-      const s = this.since, slide = h.reloading > 0 ? 0 : smooth(0.16, 0.3, s) * (1 - smooth(0.36, 0.52, s));
-      const busy = smooth(0.04, 0.14, r) * (1 - smooth(0.86, 0.96, r)) * (h.reloading > 0 ? 1 : 0), push = 0.5 + 0.5 * Math.cos(r * Math.PI * 2 * 5);
+      const s = this.since, home = on && h.dry ? Math.sin(Math.PI * smooth(0.82, 1, all)) : 0;
+      const slide = on ? home : smooth(0.16, 0.3, s) * (1 - smooth(0.36, 0.52, s));
+      const busy = this.low * (1 - home), push = 0.5 + 0.5 * Math.cos(r * Math.PI * 2);
       mag.position.set(0, 0, 0.085 * slide);
       this.left.position.z += 0.085 * slide;
       this.left.position.lerp(this.tmp.set(M.magAt![0], M.magAt![1] - 0.09 * push, M.magAt![2] + 0.05 * push), busy);
@@ -203,6 +227,20 @@ export class HandsView {
       G.position.y += 0.006 * slap;
       G.rotation.x += 0.03 * slap;
     }
+    const bolt = this.body(a.look).bolt;
+    if (bolt && M.bolt) {
+      // Back and home again within a shot; back and held on an empty magazine until it is let go; pulled by hand if it was not.
+      const shot = Math.max(0, 1 - Math.abs(this.since - 0.026) / 0.03), empty = M.bolt.locks && h.mags[h.i] <= 0 && this.since > 0.026 && (!on || h.dry);
+      const pull = Math.sin(Math.PI * Math.min(1, rack * 1.25));
+      bolt.position.z = M.bolt.back * (empty ? 1 - smooth(0.55, 0.7, rack) : Math.max(shot, M.bolt.locks ? 0 : pull));
+      if (rack > 0) {
+        // The hand goes to it and the weapon rolls over to meet the hand.
+        const reach = Math.sin(Math.PI * Math.min(1, rack));
+        this.left.position.lerp(this.tmp.set(-0.03, 0.035, 0.06 + 0.05 * pull), reach);
+        G.rotation.z -= 0.22 * reach;
+        G.position.z += 0.012 * smooth(0.55, 0.62, rack) * (1 - smooth(0.62, 0.8, rack));
+      }
+    }
     this.dot.opacity = smooth(0.75, 1, f.aim);
     this.flashT -= dt;
     this.flash.visible = this.flashT > 0;
@@ -210,6 +248,47 @@ export class HandsView {
     this.flash.rotation.x = 0;
   }
   private readonly tmp = new THREE.Vector3();
+  private readonly tint = new THREE.Color(0xc79a4a);
+  private readonly turn = new THREE.Quaternion();
+  private readonly mat = new THREE.Matrix4();
+
+  /** A spent case out of the port: to the right, up and forward, turning over. */
+  private eject(a: HandArm): void {
+    const port = armModel(a.look).port;
+    if (!port || !this.root.visible) return;
+    const i = this.nextCase, c = this.cases[i], R = Math.random;
+    this.nextCase = (i + 1) % CASES;
+    this.gun.updateMatrix();
+    c.p.set(...port).applyMatrix4(this.gun.matrix);
+    c.v.set(1.7 + R() * 0.7, 0.8 + R() * 0.5, -0.9 - R() * 0.5);
+    c.turn.set(R() * 0.5, R() * 0.5, 0);
+    c.spin = 14 + R() * 16;
+    const shell = !!a.shells;
+    // A little under life size: this close to the eye they would fill the view.
+    c.size = shell ? 0.007 : a.caliber > 7 && a.caliber < 8 ? 0.0042 : 0.0032;
+    c.long = shell ? 0.044 : a.look === 'pistol' ? 0.013 : a.look === 'smg' ? 0.02 : 0.031;
+    c.left = 0.7;
+    this.brass.setColorAt(i, this.tint.setHex(shell ? 0x9c2c20 : 0xc79a4a));
+    if (this.brass.instanceColor) this.brass.instanceColor.needsUpdate = true;
+  }
+
+  private fall(dt: number): void {
+    let any = false;
+    this.cases.forEach((c, i) => {
+      if (c.left > 0) {
+        any = true;
+        c.left -= dt;
+        c.v.y -= 9.81 * dt;
+        c.p.addScaledVector(c.v, dt);
+        c.turn.y += c.spin * dt;
+        c.turn.x += c.spin * 0.6 * dt;
+      }
+      const s = c.left > 0 ? 1 : 0;
+      this.brass.setMatrixAt(i, this.mat.compose(c.p, this.turn.setFromEuler(c.turn), this.tmp.set(c.size * s, c.size * s, c.long * s)));
+    });
+    this.brass.count = any ? CASES : 0;
+    if (any) this.brass.instanceMatrix.needsUpdate = true;
+  }
 
   hide(): void {
     this.root.visible = false;

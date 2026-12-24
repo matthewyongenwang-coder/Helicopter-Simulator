@@ -30,7 +30,8 @@ import { MatchView } from './render/matchView';
 import { OUT_OF_BOUNDS } from './game/game';
 import { SquadMatch } from './game/squadMatch';
 import { present } from './game/squads';
-import { radioCall } from './audio/radio';
+import { squadLine } from './data/squadLines';
+import { Chat } from './ui/chat';
 import { PilotTags } from './ui/pilotTags';
 import { DOOR_DELAY, DOOR_TRAVEL } from './render/hangar';
 import { Jet } from './sim/jet';
@@ -156,6 +157,11 @@ function goOnline(): void {
   if (!relayUrl || mp || session !== 'multi') return;
   mp = new Multiplayer(game, new NetClient(relayUrl, roomCode, cleanName(settings.callsign)));
   mp.onNotice = (text, kind) => combatHud.say(text, kind);
+  mp.onChat = (p, text) => {
+    audio.chatter(false);
+    chat.add({ kind: !game.match ? 'player' : p.team === game.team ? 'friend' : 'enemy', name: p.name, text, who: `player ${p.id}`, at: () => overPlayer(p) });
+  };
+  chat.add({ kind: 'note', text: `Press ${keyLabels().chat} to chat with everyone here.` });
   // Auto-balance chose a side: start from that team's base.
   // Auto-balance picks only before the first spawn (Fly settles the team), so this is the menu's.
   mp.onTeam = () => {
@@ -274,6 +280,7 @@ function toBackdrop(): void {
   quietDoor = null;
   game.hangar.reset();
   releaseMouse();
+  chat.close();
   ui.classList.remove('on');
 }
 
@@ -389,6 +396,58 @@ const sensorOverlay = new SensorOverlay(ui);
 const matchView = game.match ? new MatchView(game.engine, game.match, (x, z) => game.env.ground(x, z), carrierAt) : null;
 if (game.world.arena) hud.minimap.bounds = game.world.arena.half;
 const pilotTags = new PilotTags(ui);
+
+// ---- Chat -------------------------------------------------------------------------------
+const chat = new Chat(ui, {
+  send: (text) => sayInChat(text),
+  onOpenChange: (open) => {
+    game.gunHeld = game.missileHeld = false;
+    game.sim.actions.releaseAll();
+    if (!open) canvas.focus();
+  },
+});
+const chatNote = (text: string) => chat.add({ kind: 'note', text });
+
+game.input.first = (code) => {
+  if (!settings.bindings.chat.includes(code)) return false;
+  if (game.mode !== 'fly' || controls.isOpen || fireMap.isOpen || settingsSheet.isOpen) return true;
+  if (mp) chat.open();
+  else chatNote('Chat is for multiplayer: nobody else is here to read it.');
+  return true;
+};
+
+/** What was typed: a message for everyone, or /mute and /unmute with a name. */
+function sayInChat(text: string): void {
+  if (!mp) return;
+  const order = /^\/(mute|unmute)\b\s*(.*)$/i.exec(text);
+  if (order) {
+    const who = order[2].trim().toLowerCase(), p = [...mp.peers.values()].find((o) => o.name.toLowerCase() === who);
+    if (order[1].toLowerCase() === 'unmute') chatNote(mp.muted.delete(who) ? `You will see messages from ${p?.name ?? order[2].trim()} again.` : 'Nobody muted has that name.');
+    else if (!p) chatNote('Nobody here has that name. Type /mute and then the name.');
+    else {
+      mp.muted.add(who);
+      chatNote(`${p.name} is muted. /unmute ${p.name} undoes it.`);
+    }
+    return;
+  }
+  const why = mp.say(text);
+  if (why) chatNote(why === 'fast' ? 'Too many messages at once. Wait a moment.' : 'Not connected: nobody got that message.');
+  else chat.add({ kind: 'me', name: mp.client.name, text });
+}
+
+/** Over the head of a player who can be seen, above their name; and over a squad close by. */
+function overPlayer(p: Peer): { x: number; y: number; z: number } | null {
+  if (mp?.peers.get(p.id) !== p || p.destroyed || !noticed(p) || p.id === game.foot.riding) return null;
+  const w = game.rig.world;
+  return Math.hypot(p.x - w.x, p.y - w.y, p.z - w.z) < CHAT_RANGE ? { x: p.x, y: p.y + (p.kind === 'foot' ? 1.4 : 7), z: p.z } : null;
+}
+function overSquad(id: number): { x: number; y: number; z: number } | null {
+  const q = game.squads.get(id), w = game.rig.world;
+  const m = q && !q.ride ? q.soldiers.find((_, k) => present(q) & (1 << k)) : null;
+  return m && Math.hypot(m.x - w.x, m.y - w.y, m.z - w.z) < CHAT_RANGE ? { x: m.x, y: m.y + 2.1, z: m.z } : null;
+}
+/** Bubbles show over speakers this close, m. */
+const CHAT_RANGE = 400;
 let netTimer = 0;
 const projV = new THREE.Vector3();
 const camDir = new THREE.Vector3();
@@ -453,7 +512,7 @@ function combatAudio(dt: number): void {
         } else audio.enemyShot(e.dist, e.kind === Owner.Aaa, pan); break;
       case 'rocketFire': audio.missileLaunch(true, dist, pan); break;
       case 'handFire': audio.handShot(e.arm.look); break;
-      case 'reload': audio.reload(e.arm.look, e.arm.reload); break;
+      case 'reload': audio.reload(e.arm.look, e.time, e.dry); break;
       case 'draw': audio.handling(false); break;
       case 'toss': audio.grenade('throw'); break;
       case 'clink': audio.grenade('clink', dist, pan); break;
@@ -493,8 +552,12 @@ function combatAudio(dt: number): void {
     }
   }
   for (const e of game.transportEvents) {
-    const call = radioCall(e);
-    if (call) audio.radio(call);
+    const line = squadLine(e);
+    if (line) {
+      const id = 'squad' in e ? e.squad : 0;
+      audio.chatter(true);
+      chat.add({ kind: 'squad', name: 'Squad', text: line, who: `squad ${id}`, at: () => overSquad(id) });
+    }
     if (e.type === 'captured' || e.type === 'delivered') audio.chime([660, 880, 1320], 0.1, 0.05);
     else if (e.type === 'healed') audio.chime([990], 0.08, 0.04);
     else if (e.type === 'refused') audio.tone(260, 0.05, 0.1, 'square');
@@ -789,6 +852,7 @@ game.onFrame = (dt) => {
       pilotTags.update([...mp.peers.values()].filter((p) => noticed(p) && p.id !== game.foot.riding).map((p) => ({ name: p.name, up: p.kind === 'foot' ? 1.4 : 7, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed, friend: game.match ? p.team === game.team : undefined })), project);
     }
   } else if (matchHud) matchHud.visible = false;
+  chat.update(dt, project);
   netNoteTimer -= dt;
   netTimer -= dt;
   if (menu.isOpen && session === 'multi' && netTimer <= 0) {
@@ -833,7 +897,11 @@ let dragging = false;
 let lockRefused = false;
 document.addEventListener('pointerlockerror', () => (lockRefused = true));
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement !== canvas) game.gunHeld = game.missileHeld = false;
+  if (document.pointerLockElement !== canvas) {
+    game.gunHeld = game.missileHeld = false;
+    // Escape gave the pointer back: it closes the chat as well.
+    chat.close();
+  }
 });
 const mouseCaptured = () => document.pointerLockElement === canvas;
 /** The view follows the mouse without a button: captured, or hovering the view where capture is refused. */
@@ -867,6 +935,11 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (controls.isOpen || fireMap.isOpen) return;
+  // A click on the view while typing goes back to the game; it does not also shoot.
+  if (chat.isOpen) {
+    chat.close();
+    return;
+  }
   // Once the view follows the mouse, the buttons are the triggers: left gun, right missile.
   if (mouseLooking() && game.mode === 'fly' && !game.paused) {
     if (e.button === 0) game.gunHeld = true;

@@ -117,6 +117,8 @@ export interface Fallen {
   dz: number;
   phase: number;
   look: number;
+  /** Their place in the squad, which says what class they were. */
+  k: number;
 }
 
 /** Standing guard, every other soldier takes a knee. */
@@ -249,7 +251,7 @@ export class SquadSim {
     const x = m.x + dx, z = m.z + dz, y = this.stand(x, z);
     const hx = x - Math.sin(m.heading) * 1.7 * way, hz = z + Math.cos(m.heading) * 1.7 * way;
     const slope = Math.max(-0.9, Math.min(0.9, this.stand(hx, hz) - y));
-    this.fallen.push({ x: m.x, y, z: m.z, heading: m.heading, team: q.team, age: 0, slope, drop: roped ? Math.max(0, m.y - y) : 0, way, dx, dz, phase: m.phase, look: ((q.id * 13 + k * 5) % 32) / 32 });
+    this.fallen.push({ x: m.x, y, z: m.z, heading: m.heading, team: q.team, age: 0, slope, drop: roped ? Math.max(0, m.y - y) : 0, way, dx, dz, phase: m.phase, look: ((q.id * 13 + k * 5) % 32) / 32, k });
     if (this.fallen.length > FIRE.maxBodies) this.fallen.shift();
     return true;
   }

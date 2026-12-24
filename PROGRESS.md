@@ -13,7 +13,7 @@
 | 7 | Multiplayer (Cloudflare relay) and a bug and security sweep | **Done** |
 | 8 | Graphics, damage, sound, interface and performance overhaul | **Done** |
 | 9 | Matches for up to 32 players | **Done** |
-| 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Stage 1 done: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, need rescuing, and hold zones in matches |
+| 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Stage 1 done: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, need rescuing, and hold zones in matches. Playing as a soldier, classes, interiors, and the pass over looks, gunplay and chat are done too |
 
 ## Milestone 1
 
@@ -374,6 +374,14 @@ kills, one player takes a zone, rides in the other's helicopter, goes down a rop
   building and a house and up the stairs in both. In a hilly city most houses stay shut, because the floor would not
   meet the street; in towns on flat ground 80 to 100% of houses open.
 - Squads do not go into buildings, and grenades do not go through windows of buildings that are shut.
+
+## Soldiers, gunplay and chat
+
+- Every class looks different and squads are a mix of them.
+- Guns lose power with range, climb and drift in a pattern, and reload faster with a round still in the chamber.
+- Squad soldiers need two rifle hits to the body, not one. Longer fights on foot, so a class's strengths show.
+- Squads write in the chat instead of speaking. Players write there too, with **/**.
+- Chat reaches one room, not every match at once, and has no word filter. `/mute` is what there is.
 
 ## Admin Osprey
 

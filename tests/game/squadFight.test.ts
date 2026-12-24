@@ -1,3 +1,4 @@
+import { ARMS, type HandArm } from '../../src/data/arms';
 import { describe, expect, it } from 'vitest';
 import { FIRE, GARRISON, NAV, SQUAD } from '../../src/data/squads';
 import { Combat, Owner, type CombatEvent, type CombatInput, type PlayerState } from '../../src/game/combat';
@@ -71,6 +72,23 @@ describe('shooting at soldiers', () => {
     expect(f.events.filter((e) => e.type === 'hitConfirm' && e.kill)).toHaveLength(1);
   });
 
+  it('a rifle needs two hits to the body, or one to the head; the marksman one', () => {
+    const shots = (a: HandArm, high: number) => {
+      const f = field(), q = f.sim.add(1, 0, 0, 0), k = q.soldiers.reduce((b, m, i) => (m.z > q.soldiers[b].z ? i : b), 0);
+      for (let n = 1; n <= 6; n++) {
+        const m = q.soldiers[k];
+        f.combat.bullets.push({ x: m.x, y: m.y + high, z: m.z + 60, vx: 0, vy: 0, vz: -900, life: 2, owner: Owner.Player, damage: a.damage, flesh: a.flesh, reach: a.reach, splash: 0, tracer: false, nearMissed: true });
+        f.run(0.2);
+        if (!(q.alive & (1 << k))) return n;
+      }
+      return Infinity;
+    };
+    expect(shots(ARMS.carbine, 1.1)).toBe(2);
+    expect(shots(ARMS.carbine, 1.66)).toBe(1);
+    expect(shots(ARMS.marksman, 1.1)).toBe(1);
+    expect(shots(ARMS.pistol, 1.1)).toBe(3);
+  });
+
   it('a round over their heads misses', () => {
     const f = field(), q = f.sim.add(1, 0, 0, 0);
     for (let k = 0; k < SQUAD.size; k++) fire(f.combat, q, k, 2.3);
@@ -132,7 +150,7 @@ describe('soldiers shooting', () => {
     f.p.x = 0; f.p.z = 200;
     f.run(20);
     expect(f.hits.length).toBeGreaterThan(5);
-    for (const h of f.hits) expect(h.amount).toBeCloseTo(FIRE.rifle.damage, 6);
+    for (const h of f.hits) expect([FIRE.rifle.damage, FIRE.by.marksman.damage].some((d) => Math.abs(h.amount - d) < 1e-6)).toBe(true);
     // One squad is a nuisance, not a death sentence: a hover in plain view lasts well over half a minute.
     expect(f.hits.reduce((a, h) => a + h.amount, 0)).toBeLessThan(0.7);
   });

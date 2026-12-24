@@ -2,6 +2,8 @@ import type { HandArm } from '../data/arms';
 
 /** How fast the aim settles again after shots (1/s). */
 const SETTLE = 7;
+/** Seconds off the trigger after which the next round starts a new burst. */
+const PAUSE = 0.22;
 
 /**
  * What a player on foot carries: which weapon is in the hands, the rounds in each magazine and
@@ -11,8 +13,11 @@ export class Hands {
   i = 0;
   readonly mags: number[];
   readonly spares: number[];
-  /** Seconds left of a reload, and of bringing a weapon up. */
+  /** Seconds left of a reload (or of one shell), how long that takes altogether, and whether the weapon was empty: then the bolt is worked too. */
   reloading = 0;
+  reloadTime = 1;
+  dry = false;
+  /** Seconds left of bringing a weapon up. */
   drawing: number;
   /** Extra dispersion from the shots just fired, radians. */
   bloom = 0;
@@ -23,6 +28,9 @@ export class Hands {
   kickSide = 0;
   /** Grenades left to throw, and how many there are when full: frags, then smoke. */
   readonly bag: [number, number];
+  /** Rounds in this burst so far, and time since the last one. */
+  private burst = 0;
+  private since = 9;
   private wait = 0;
   private acc: number[];
   private bagAcc = 0;
@@ -63,6 +71,7 @@ export class Hands {
     this.reloading = 0;
     this.wait = 0;
     this.bloom = 0;
+    this.since = 9;
     this.drawing = this.arm.draw;
     return true;
   }
@@ -70,22 +79,36 @@ export class Hands {
   /** Start a reload. False when full, already at it, or nothing is left to load. */
   reload(): boolean {
     if (this.reloading > 0 || this.drawing > 0 || this.mags[this.i] >= this.arm.mag || this.spares[this.i] <= 0) return false;
-    this.reloading = this.arm.reload;
+    this.dry = this.mags[this.i] <= 0;
+    this.reloading = this.reloadTime = this.arm.reload + (this.dry ? this.arm.rack : 0);
     return true;
   }
 
-  /** Run the clocks. True when a reload has just been finished. */
+  /** Leave off loading shells to shoot with those already in. False when that cannot be done. */
+  breakOff(): boolean {
+    if (!this.arm.shells || this.reloading <= 0 || this.mags[this.i] <= 0) return false;
+    this.reloading = 0;
+    this.wait = 0.15;
+    return true;
+  }
+
+  /** Run the clocks. True when a reload has just been finished, or one shell of it (`reloading` runs again for the next). */
   update(dt: number): boolean {
     this.drawing = Math.max(0, this.drawing - dt);
     this.wait = Math.max(-dt, this.wait - dt);
     this.bloom *= Math.exp(-SETTLE * dt);
+    this.since += dt;
     if (this.reloading <= 0) return false;
     this.reloading -= dt;
     if (this.reloading > 0) return false;
     this.reloading = 0;
-    const need = Math.min(this.arm.mag - this.mags[this.i], this.spares[this.i]);
+    const a = this.arm, need = Math.min(a.shells ? 1 : a.mag, a.mag - this.mags[this.i], this.spares[this.i]);
     this.mags[this.i] += need;
     this.spares[this.i] -= need;
+    if (a.shells && this.mags[this.i] < a.mag && this.spares[this.i] > 0) {
+      this.reloading = this.reloadTime = a.reload;
+      this.dry = false;
+    }
     return true;
   }
 
@@ -106,8 +129,12 @@ export class Hands {
     this.fired++;
     this.wait += 1 / a.rate;
     this.bloom = Math.min(0.03, this.bloom + a.bloom);
-    this.kickUp += a.kick * (0.8 + 0.4 * rand());
-    this.kickSide += a.sway * (rand() * 2 - 1);
+    // Held down, the muzzle leaps before the shoulder leans into it, then climbs more slowly; it swings to one side
+    // and back in the same way each time, so a burst can be held on target with practice.
+    const n = a.auto && this.since < PAUSE ? ++this.burst : (this.burst = 0);
+    this.since = 0;
+    this.kickUp += a.kick * (n === 0 ? 1.15 : n < 7 ? 1 : 0.7) * (0.85 + 0.3 * rand());
+    this.kickSide += a.sway * (n === 0 ? rand() * 1.2 - 0.6 : Math.sin(n * 0.55) * 0.65 + (rand() * 2 - 1) * 0.35);
   }
 
   /** Give back `share` of everything carried: magazines first. */

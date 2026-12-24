@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PoseBuffer } from '../../src/net/interp';
 import { VEHICLES } from '../../src/data/vehicles';
-import { BIN_POSES, burstDistance, cleanName, cleanRoom, decodePoses, encodePose, encodePoseBytes, Flag, INTERP_DELAY, isEvent, isPose, MAX_MESSAGE, MAX_SQUADS, POSE_BYTES, POSE_ENTRY, VEHICLE_CODES } from '../../src/net/protocol';
+import { BIN_POSES, burstDistance, CHAT_BURST, CHAT_MAX, CHAT_REFILL, ChatAllowance, cleanChat, cleanName, cleanRoom, decodePoses, encodePose, encodePoseBytes, Flag, INTERP_DELAY, isEvent, isPose, MAX_MESSAGE, MAX_SQUADS, POSE_BYTES, POSE_ENTRY, VEHICLE_CODES } from '../../src/net/protocol';
 import { packMan, unpackMan } from '../../src/game/multiplayer';
 import { VEHICLE_ORDER } from '../../src/data/vehicles';
 
@@ -247,5 +247,37 @@ describe('drawing delay', () => {
     const { worst, delay } = fly(0.25, 8);
     expect(delay).toBeGreaterThan(0.3);
     expect(worst).toBeLessThan(0.2);
+  });
+});
+
+describe('chat', () => {
+  it('keeps ordinary writing in any language as it is', () => {
+    for (const t of ['on my way!', '¿Dónde estás?', '左から来るぞ', 'مرحبا', '<b>hi</b> & co', 'nice 👍🏽 👨‍👩‍👧']) expect(cleanChat(t)).toBe(t);
+  });
+
+  it('drops what cannot be seen or would upset the layout, and never runs over', () => {
+    expect(cleanChat('  a\n\tb \u0000c  ')).toBe('a b c');
+    expect(cleanChat('abc\u202edef\u200b')).toBe('abcdef');
+    expect(cleanChat('z' + '\u0301'.repeat(40)).length).toBe(4);
+    expect(cleanChat('\u200b \u2066')).toBe('');
+    expect(cleanChat(42)).toBe('');
+    expect(cleanChat('x'.repeat(500))).toHaveLength(CHAT_MAX);
+    // An emoji on the edge is left out whole.
+    expect(cleanChat('x'.repeat(CHAT_MAX - 1) + '👍')).toBe('x'.repeat(CHAT_MAX - 1));
+    for (const t of ['a \u200b b', ' x\u0000 y ', 'x'.repeat(CHAT_MAX - 1) + ' y']) expect(cleanChat(cleanChat(t))).toBe(cleanChat(t));
+  });
+
+  it('only clean lines go over the wire', () => {
+    expect(isEvent({ t: 'ev', e: { k: 'say', s: 'hello there' } })).toBe(true);
+    for (const s of ['', ' hello', 'a\nb', 'x'.repeat(CHAT_MAX + 1), 7, undefined, '\u202eabc']) expect(isEvent({ t: 'ev', e: { k: 'say', s } })).toBe(false);
+  });
+
+  it('a few messages at once, then one every so often', () => {
+    const a = new ChatAllowance();
+    let sent = 0;
+    for (let i = 0; i < 20; i++) if (a.take(1000)) sent++;
+    expect(sent).toBe(CHAT_BURST);
+    expect(a.take(1000 + CHAT_REFILL * 0.5)).toBe(false);
+    expect(a.take(1000 + CHAT_REFILL * 1.6)).toBe(true);
   });
 });

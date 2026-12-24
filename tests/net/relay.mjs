@@ -67,6 +67,20 @@ check(d.find((m) => m.t === 'welcome')?.parts.length === 0, 'empty room forgets 
 d.ws.close();
 await wait(100);
 
+// Chat: passed on with the sender's id, cleaned lines only, and no more than a few at once.
+const h = pilot('Hotel'), i2 = pilot('India');
+await h.ready; await i2.ready; await wait(300);
+h.send({ t: 'ev', e: { k: 'say', s: 'hello', junk: 1 } });
+h.send({ t: 'ev', e: { k: 'say', s: 'bad\nline' } });
+await wait(300);
+const said = i2.inbox.filter((m) => m.t === 'ev' && m.e.k === 'say');
+check(said.length === 1 && said[0].e.s === 'hello' && !('junk' in said[0].e) && said[0].from === h.find((m) => m.t === 'welcome').id, 'a chat message is passed on, and a dirty one is not');
+for (let n = 0; n < 30; n++) h.send({ t: 'ev', e: { k: 'say', s: `spam ${n}` } });
+await wait(400);
+const spam = i2.inbox.filter((m) => m.t === 'ev' && m.e.k === 'say').length - 1;
+check(spam >= 3 && spam <= 6, 'a burst of chat is held to a few', `${spam} relayed`);
+h.ws.close(); i2.ws.close(); await wait(200);
+
 // Flooding: poses past the rate limit are dropped, and a pilot sending hundreds a second is cut off.
 const e = pilot('Echo'), f = pilot('Foxtrot');
 await e.ready; await f.ready; await wait(300);
