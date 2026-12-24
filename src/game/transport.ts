@@ -11,22 +11,24 @@ type Way = 'in' | 'out';
 /** Why the crew cannot do it. */
 export type Refusal = 'seats' | 'full' | 'land' | 'stop' | 'hover' | 'high' | 'heavy' | 'none' | 'ground' | 'way' | 'enemy' | 'taken';
 
+/** `squad`: the id of the one it is about (0: none, as when the player takes a compound alone). */
 export type TransportEvent =
-  | { type: 'boarded' | 'landed'; men: number }
+  | { type: 'boarded' | 'landed'; men: number; squad: number }
   /** One more soldier aboard is back on their feet; `crew`: at a supply point, not by the medic. */
   | { type: 'healed'; men: number; crew: boolean }
   | { type: 'broken'; way: Way }
   /** The ropes were let go with this many still in the cabin. */
-  | { type: 'cut'; left: number }
+  | { type: 'cut'; left: number; squad: number }
   | { type: 'lost'; men: number }
   /** A squad on the ground sets off for a compound (Assault), or finds no way there on foot. */
-  | { type: 'attacking' | 'cutOff'; name: string }
+  | { type: 'attacking' | 'cutOff'; name: string; squad: number }
   /** One moves into the yard of a fallen compound; takes it; or a compound taken has nobody left in it (Holds). */
-  | { type: 'securing' | 'captured' | 'abandoned'; name: string }
+  | { type: 'securing' | 'captured'; name: string; squad: number }
+  | { type: 'abandoned'; name: string }
   /** In a match: the squad just put down heads for this zone by itself (SquadMatch). */
-  | { type: 'marching'; name: string }
+  | { type: 'marching'; name: string; squad: number }
   /** A squad somewhere needs fetching, has been picked up, has reached a supply point, or is gone (Rescues). */
-  | { type: 'stranded' | 'rescued' | 'delivered' | 'strandedLost'; men: number; dist: number }
+  | { type: 'stranded' | 'rescued' | 'delivered' | 'strandedLost'; men: number; dist: number; squad: number }
   | { type: 'refused'; why: Refusal; over: number };
 
 /** What the crew chief would say, for the HUD. */
@@ -303,7 +305,7 @@ export class Transport {
       this.busy = null;
       // In a match those left behind are out of it until the squad starts again from its base.
       if (rest && (!this.whole || rest === q)) this.aboard.unshift(rest);
-      this.events.push(rest ? { type: 'cut', left: count(rest.alive) } : { type: 'landed', men: count(q.alive) });
+      this.events.push(rest ? { type: 'cut', left: count(rest.alive), squad: q.id } : { type: 'landed', men: count(q.alive), squad: q.id });
       return;
     }
     if (!still) {
@@ -331,12 +333,12 @@ export class Transport {
       if (q.ride) return;
       if (B.ropes) this.release(B.ropes);
       this.busy = null;
-      this.events.push({ type: 'landed', men: count(q.alive) });
+      this.events.push({ type: 'landed', men: count(q.alive), squad: q.id });
     } else if (!(q.alive & ~q.inside)) {
       this.busy = null;
       this.sim.takeAway(q);
       this.aboard.push(q);
-      this.events.push({ type: 'boarded', men: count(q.alive) });
+      this.events.push({ type: 'boarded', men: count(q.alive), squad: q.id });
     }
   }
 

@@ -166,7 +166,8 @@ One seed drives everything. All generation is a deterministic function of positi
   own copies by the same rules, so only orders and losses travel. A pilot's own squad answers at once; if the
   list still disagrees after 2 s, the list wins. `cabin.ts` gives other players' vehicles doors and ropes.
 - `Spotting` (`src/game/spotting.ts`) keeps the enemy squads the player can see, for the markers and the map.
-- `SquadView` draws all soldiers, standing and fallen, as one instanced mesh, posed in the vertex shader.
+- `SquadView` draws all soldiers, standing and fallen, as instanced meshes posed in the vertex shader: one for each class's
+  body and one for each gun with the arms that hold it, so any class can hold any gun. The shapes come from `soldierModel.ts`.
 
 ## The player on foot (`src/sim/soldier.ts`, `src/game/onFoot.ts`)
 
@@ -174,7 +175,7 @@ One seed drives everything. All generation is a deterministic function of positi
   `pos` is the middle of the body, 0.9 m over the feet. `carried` puts it in someone else's vehicle.
 - `OnFoot` is everything round it: the view, getting in and out, and the empty vehicle left behind.
   `lift`, `board` and `leave` are filled in by `Multiplayer` for rides with other players.
-- `Hands` (`src/game/hands.ts`) keeps magazines, reloading and spread for the weapons in `src/data/arms.ts`.
+- `Hands` (`src/game/hands.ts`) keeps magazines, reloading, recoil and spread for the weapons in `src/data/arms.ts`.
   `Combat` fires them: the rocket is a shell, and the missile uses the same lock as an aircraft's.
 - Your own arms are drawn by `HandsView`. Every other soldier, players too, is a `Figure` in
   `SquadView.people`, drawn with the squads.
@@ -249,6 +250,9 @@ One seed drives everything. All generation is a deterministic function of positi
   snapshot every 2.5 s and at once to a newcomer; the others follow it and never draw their
   own next preset. A change made from the menu is sent marked `set` and everyone takes it.
   Online, pausing does not stop the clock, and a hidden tab catches up when it returns.
+- Chat is the event `say`. Both ends run the text through `cleanChat`, it only reaches the page as `textContent`, and the relay
+  gives each player a small allowance (`ChatAllowance`) apart from the limit on other events. `Chat` (`src/ui/chat.ts`) also
+  shows what squads say (`src/data/squadLines.ts`). `KeyboardInput.first` lets it open on the key press itself, before the game sees it.
 - The relay runs no game rules: it checks and stamps each message, reads positions only to
   decide who needs what, rate-limits per socket and caps stored wrecks. It uses the WebSocket hibernation
   API, so an idle room costs nothing.

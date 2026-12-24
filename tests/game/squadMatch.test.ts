@@ -281,7 +281,7 @@ describe('squads in a match', () => {
     b.drop(z.x + z.r + 60, z.z);
     r.run(1.6 + (z.r + 60) / 2);
     r.agree();
-    expect(b.events).toContainEqual({ type: 'marching', name: z.name });
+    expect(b.events).toContainEqual({ type: 'marching', name: z.name, squad: b.S.list[4].q!.id });
     const q = a.S.list[4].q!;
     expect(Math.hypot(q.x - z.x, q.z - z.z)).toBeLessThan(z.r);
     r.run(12);
@@ -296,7 +296,7 @@ describe('squads in a match', () => {
   it('soldiers the shooter hits go down for everyone; a squad wiped out is back at base after a while', () => {
     const { r, games: [a, b] } = up(2);
     const shoot = (g: Game, id: number, mask: number) => {
-      for (let k = 0; k < SQUAD.size; k++) if (mask & (1 << k)) g.fight.hit({ t: 0, squad: g.S.list[id - 1].q!.id, k }, 0, 0);
+      for (let k = 0; k < SQUAD.size; k++) if (mask & (1 << k)) g.fight.hit({ t: 0, squad: g.S.list[id - 1].q!.id, k, zone: 'body' }, 0, 0, 1);
     };
     // The guest hits the host's squad, and the host the guest's.
     shoot(b, 1, 0b000111);
@@ -360,7 +360,7 @@ describe('squads in a match', () => {
     b.load(5);
     c.load(1);
     c.drop(FIELD.x, FIELD.z);
-    for (let k = 0; k < 2; k++) b.fight.hit({ t: 0, squad: b.S.list[0].q!.id, k }, 0, 0);
+    for (let k = 0; k < 2; k++) b.fight.hit({ t: 0, squad: b.S.list[0].q!.id, k, zone: 'body' }, 0, 0, 1);
     r.run(1);
     const was = c.S.pack().join();
     r.leave(a);

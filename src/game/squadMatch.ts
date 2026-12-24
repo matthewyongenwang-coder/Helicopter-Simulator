@@ -458,7 +458,7 @@ export class SquadMatch implements Footing {
   private announce(s: MatchSquad): void {
     s.told = false;
     const z = this.match.zoneList().find((o) => Math.hypot(o.x - s.x, o.z - s.z) < o.r);
-    if (z) this.transport.tell({ type: 'marching', name: z.name });
+    if (z) this.transport.tell({ type: 'marching', name: z.name, squad: s.q?.id ?? 0 });
   }
 
   /** It comes into this game's world: out of the vehicle that carried it, if that is there to be seen. */

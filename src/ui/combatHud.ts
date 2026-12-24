@@ -280,14 +280,9 @@ export class CombatHud {
       else this.say('Fully resupplied', 'ok');
     }
     for (const e of f.troopEvents) {
-      if (e.type === 'boarded') this.say(`Squad aboard · ${people(e.men)}`, 'ok');
-      else if (e.type === 'landed') this.say(`Squad on the ground · ${people(e.men)}`, 'ok');
-      else if (e.type === 'healed') this.say(`${e.crew ? 'Ground crew' : 'Medic'} · ${e.men} of ${SQUAD.size} back on their feet`, 'ok');
-      else if (e.type === 'attacking') this.say(`Squad attacking ${e.name}`, 'ok');
+      // What a squad does, it says itself in the chat (squadLines); here is what comes of it.
+      if (e.type === 'healed') this.say(`${e.crew ? 'Ground crew' : 'Medic'} · ${e.men} of ${SQUAD.size} back on their feet`, 'ok');
       else if (e.type === 'cutOff') this.say(`Squad cannot reach ${e.name} on foot`, 'warn');
-      else if (e.type === 'cut') this.say(`Ropes let go · ${people(e.left)} still aboard`, 'warn');
-      else if (e.type === 'marching') this.say(`Squad heading for ${e.name}`, 'ok');
-      else if (e.type === 'securing') this.say(`Squad moving in to hold ${e.name}`, 'ok');
       else if (e.type === 'captured') this.say(`${e.name} captured · it stays down while a squad holds it`, 'ok');
       else if (e.type === 'abandoned') this.say(`Nobody left holding ${e.name} · the enemy will be back`, 'warn');
       else if (e.type === 'stranded') this.say(`Squad stranded ${km(e.dist)} away · look for orange smoke`, 'info');

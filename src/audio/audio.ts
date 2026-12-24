@@ -224,7 +224,6 @@ export class FlightAudio {
 
   setMuted(m: boolean): void {
     this.muted = m;
-    if (m) window.speechSynthesis?.cancel();
     this.setVolume(this.volume);
   }
 
@@ -538,32 +537,10 @@ export class FlightAudio {
     }
   }
 
-  /**
-   * A short call over the radio: the key opens, the browser's own voice says the words (if it has
-   * one; it cannot be put through the radio's filter), and the key closes. A new call cuts off the last.
-   */
-  radio(text: string): void {
-    if (!this.ctx || this.muted || this.volume <= 0) return;
-    const key = (delay: number) => {
-      this.noiseHit(0.09, 'bandpass', 2100, 1700, 0.09, delay, 1.6, true);
-      this.noiseHit(0.05, 'highpass', 3200, 2600, 0.03, delay, 0.8, true);
-    };
-    key(0);
-    const S = window.speechSynthesis;
-    const voices = S?.getVoices().filter((v) => v.localService && /^en/i.test(v.lang)) ?? [];
-    if (!voices.length) {
-      key(0.22);
-      return;
-    }
-    S.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.voice = voices.find((v) => /daniel|david|mark|alex|aaron|tom\b/i.test(v.name)) ?? voices[0];
-    u.lang = u.voice.lang;
-    u.rate = 1.2;
-    u.pitch = 0.9;
-    u.volume = Math.min(1, this.volume * 0.75);
-    u.onend = () => key(0);
-    S.speak(u);
+  /** A line in the chat: a soft tick; from a squad, the click of a radio key. */
+  chatter(squad: boolean): void {
+    if (squad) this.noiseHit(0.07, 'bandpass', 2100, 1700, 0.07, 0, 1.6, true);
+    else this.chime([1320], 0.05, 0.025);
   }
 
   /** Filtered noise with a sweeping cutoff: gunfire, whooshes, cracks. */
@@ -699,20 +676,24 @@ export class FlightAudio {
     if (look === 'launcher') this.shot('cannon', 0.55, { dest: this.boomBus, send: 0.4, rate: 1.5 });
   }
 
-  /** Reloading by hand: the magazine out, the new one in, the bolt; or a fresh tube on the shoulder. `time`: how long it takes. */
-  reload(look: ArmLook, time: number): void {
+  /**
+   * Reloading by hand: the magazine out and the new one in; one shell; or a fresh tube on the shoulder. `time`: how long it
+   * takes. `dry`: the weapon was empty, so the bolt is worked at the end.
+   */
+  reload(look: ArmLook, time: number, dry: boolean): void {
     const clack = (at: number, level: number, f: number) => {
       this.noiseHit(level, 'bandpass', f, f * 0.55, 0.035, at, 2.6, true);
       this.noiseHit(level * 0.7, 'lowpass', 520, 180, 0.05, at, 1.2, true);
     };
     if (look === 'shotgun') {
-      // Shells thumbed in one at a time.
-      for (let k = 0; k < 5; k++) clack(time * (0.14 + 0.15 * k), 0.13, 1500 + 90 * k);
-      clack(time * 0.92, 0.22, 2100);
+      // One shell, thumbed in; the first into an empty gun goes home with the fore-end.
+      clack(time * 0.62, 0.15, 1500 + 300 * Math.random());
+      if (dry) clack(time * 0.9, 0.22, 2100);
     } else if (!isTube(look)) {
       clack(time * 0.22, 0.16, 2100);
       this.noiseHit(0.05, 'bandpass', 900, 500, 0.16, time * 0.3, 1, true);
       clack(time * 0.72, 0.22, 1700);
+      if (!dry) return;
       clack(time * 0.88, 0.2, 3000);
       clack(time * 0.93, 0.17, 2400);
     } else {

@@ -39,6 +39,10 @@ export interface ArmModel {
   /** How hard it jumps and how big its flash is, the rifle's being 1. */
   jump: number;
   flash: number;
+  /** What cycles with every shot: the slide or the bolt, how far back it goes, and whether it stays there on an empty magazine. */
+  bolt?: { part: Part; back: number; locks: boolean };
+  /** Where spent cases come out (null: they do not). */
+  port: [number, number, number] | null;
   /** The glass of a red-dot sight: its centre and radius. */
   lens?: { at: [number, number, number]; r: number };
 }
@@ -62,7 +66,7 @@ const rail = (p: Part[], y: number, from: number, to: number) => {
 function smg(): ArmModel {
   const p: Part[] = [];
   // A boxy little receiver with the magazine in the grip, a folded foregrip, a wire stock.
-  p.push(box(0.04, 0.064, 0.26, 0, 0.002, -0.05, K.dark), box(0.034, 0.03, 0.09, 0, -0.03, -0.12, K.black), box(0.004, 0.02, 0.05, 0.0205, 0.008, -0.04, K.steel));
+  p.push(box(0.04, 0.064, 0.26, 0, 0.002, -0.05, K.dark), box(0.034, 0.03, 0.09, 0, -0.03, -0.12, K.black));
   for (const s of [-1, 1]) p.push(box(0.003, 0.005, 0.2, s * 0.021, 0.018, -0.06, K.black), box(0.003, 0.005, 0.2, s * 0.021, -0.012, -0.06, K.black));
   rail(p, 0.038, 0.07, -0.17);
   p.push(box(0.034, 0.115, 0.05, 0, -0.082, 0.03, K.black, 0.2), box(0.012, 0.004, 0.06, 0, -0.066, -0.025, K.black), box(0.006, 0.02, 0.006, 0, -0.05, -0.014, K.steel, 0.3));
@@ -71,10 +75,11 @@ function smg(): ArmModel {
   for (const s of [-1, 1]) p.push(tube(0.0045, 0.0045, 0.2, s * 0.017, 0.012, 0.17, K.steel, 8));
   p.push(box(0.042, 0.09, 0.014, 0, -0.012, 0.272, K.rubber));
   redDot(p, 0.042, 0.078, -0.03);
+  const bolt = [box(0.004, 0.02, 0.05, 0.0205, 0.008, -0.04, K.steel), box(0.03, 0.009, 0.016, 0, 0.03, 0.082, K.steel)];
   const mag = [box(0.021, 0.12, 0.036, 0, -0.125, 0.04, K.steel, 0.2), box(0.024, 0.014, 0.042, 0, -0.186, 0.053, K.black, 0.2)];
   return {
     body: merge(p), mag: merge(mag), sight: [0, 0.078, -0.03], muzzle: [0, 0.004, -0.3], right: [0, -0.076, 0.036], left: [0, -0.07, -0.15], lens: { at: [0, 0.078, -0.036], r: 0.0195 },
-    hip: { at: [0.12, -0.135, -0.31], turn: [0.012, 0.035, 0.03] }, relief: 0.2, hold: [0, 0.1, 0.05], magAt: [-0.012, -0.2, 0.05], jump: 0.6, flash: 0.7,
+    hip: { at: [0.12, -0.135, -0.31], turn: [0.012, 0.035, 0.03] }, relief: 0.2, bolt: { part: merge(bolt), back: 0.036, locks: true }, port: [0.024, 0.008, -0.03], hold: [0, 0.1, 0.05], magAt: [-0.012, -0.2, 0.05], jump: 0.6, flash: 0.7,
   };
 }
 
@@ -93,13 +98,14 @@ function shotgun(): ArmModel {
   for (let i = 0; i < 7; i++) fore.push(tube(0.0246, 0.0246, 0.009, 0, -0.02, -0.235 - i * 0.021, K.tanDark, 12));
   return {
     body: merge(p), mag: merge(fore), pump: true, sight: [0, 0.046, 0.06], muzzle: [0, 0.012, -0.6], right: [0, -0.078, 0.082], left: [0, -0.052, -0.3],
-    hip: { at: [0.13, -0.13, -0.33], turn: [0.012, 0.035, 0.03] }, relief: 0.14, hold: RIFLE_HOLD, magAt: [0, -0.09, -0.06], jump: 2.8, flash: 1.7,
+    hip: { at: [0.13, -0.13, -0.33], turn: [0.012, 0.035, 0.03] }, relief: 0.14, port: [0.022, 0.0, -0.02], hold: RIFLE_HOLD, magAt: [0, -0.09, -0.06], jump: 2.8, flash: 1.7,
   };
 }
 
 function marksman(): ArmModel {
   const p: Part[] = [];
-  p.push(box(0.038, 0.056, 0.23, 0, -0.03, -0.03, K.tanDark), box(0.04, 0.044, 0.25, 0, 0.008, -0.04, K.tan), box(0.003, 0.02, 0.07, 0.0205, 0.004, -0.04, K.steel));
+  p.push(box(0.038, 0.056, 0.23, 0, -0.03, -0.03, K.tanDark), box(0.04, 0.044, 0.25, 0, 0.008, -0.04, K.tan));
+  const bolt = [box(0.003, 0.02, 0.07, 0.0205, 0.004, -0.04, K.steel), box(0.034, 0.008, 0.014, 0, 0.026, 0.094, K.black)];
   rail(p, 0.034, 0.08, -0.4);
   p.push(box(0.032, 0.1, 0.044, 0, -0.1, 0.05, K.black, 0.32), box(0.012, 0.004, 0.06, 0, -0.086, -0.012, K.black), box(0.006, 0.02, 0.006, 0, -0.07, -0.006, K.steel, 0.3));
   p.push(tube(0.026, 0.0245, 0.34, 0, 0.004, -0.33, K.tan, 8));
@@ -119,13 +125,14 @@ function marksman(): ArmModel {
   const mag = [box(0.026, 0.115, 0.078, 0, -0.105, -0.086, K.dark, 0.08), box(0.029, 0.014, 0.084, 0, -0.166, -0.091, K.black, 0.08)];
   return {
     body: merge(p), mag: merge(mag), sight: [0, y, 0.1], muzzle: [0, 0.004, -0.86], right: [0, -0.094, 0.054], left: [0, -0.045, -0.3],
-    hip: { at: [0.135, -0.145, -0.33], turn: [0.012, 0.035, 0.03] }, relief: 0.07, hold: RIFLE_HOLD, magAt: [-0.012, -0.17, -0.09], jump: 2, flash: 0.6,
+    hip: { at: [0.135, -0.145, -0.33], turn: [0.012, 0.035, 0.03] }, relief: 0.07, bolt: { part: merge(bolt), back: 0.055, locks: true }, port: [0.024, 0.004, -0.03], hold: RIFLE_HOLD, magAt: [-0.012, -0.17, -0.09], jump: 2, flash: 0.6,
   };
 }
 
 function machinegun(): ArmModel {
   const p: Part[] = [];
-  p.push(box(0.05, 0.072, 0.3, 0, -0.018, -0.06, K.dark), box(0.054, 0.026, 0.22, 0, 0.028, -0.07, K.black), box(0.004, 0.026, 0.09, 0.0265, -0.004, -0.09, K.steel), box(0.014, 0.01, 0.05, 0.034, -0.03, 0.02, K.steel));
+  p.push(box(0.05, 0.072, 0.3, 0, -0.018, -0.06, K.dark), box(0.054, 0.026, 0.22, 0, 0.028, -0.07, K.black), box(0.004, 0.026, 0.09, 0.0265, -0.004, -0.09, K.steel));
+  const bolt = [box(0.014, 0.01, 0.05, 0.034, -0.03, 0.02, K.steel), box(0.005, 0.018, 0.045, 0.0275, -0.004, -0.09, K.black)];
   rail(p, 0.045, 0.02, -0.17);
   p.push(box(0.032, 0.1, 0.044, 0, -0.1, 0.06, K.black, 0.3), box(0.012, 0.004, 0.06, 0, -0.082, 0.0, K.black), box(0.006, 0.02, 0.006, 0, -0.068, 0.006, K.steel, 0.3));
   // Barrel with its carrying handle and gas tube, vented guard, flash hider, folded bipod.
@@ -142,22 +149,24 @@ function machinegun(): ArmModel {
   const mag = [box(0.085, 0.11, 0.13, -0.022, -0.115, -0.09, K.olive), box(0.088, 0.014, 0.134, -0.022, -0.062, -0.09, K.oliveDark), box(0.05, 0.02, 0.004, -0.022, -0.11, -0.157, K.yellow)];
   return {
     body: merge(p), mag: merge(mag), sight: [0, 0.09, -0.05], muzzle: [0, 0.012, -0.66], right: [0, -0.094, 0.064], left: [0, -0.06, -0.31], lens: { at: [0, 0.09, -0.056], r: 0.0195 },
-    hip: { at: [0.14, -0.155, -0.31], turn: [0.012, 0.03, 0.025] }, relief: 0.16, hold: RIFLE_HOLD, magAt: [-0.03, -0.18, -0.09], jump: 1.15, flash: 1.25,
+    hip: { at: [0.14, -0.155, -0.31], turn: [0.012, 0.03, 0.025] }, relief: 0.16, bolt: { part: merge(bolt), back: 0.05, locks: false }, port: [0.03, -0.012, -0.08], hold: RIFLE_HOLD, magAt: [-0.03, -0.18, -0.09], jump: 1.15, flash: 1.25,
   };
 }
 
 function pistol(): ArmModel {
   const p: Part[] = [];
-  p.push(box(0.027, 0.03, 0.185, 0, 0.012, -0.055, K.dark), box(0.025, 0.018, 0.15, 0, -0.012, -0.05, K.tanDark), tube(0.0065, 0.0065, 0.012, 0, 0.012, -0.15, K.steel, 10), box(0.002, 0.012, 0.03, 0.0138, 0.018, -0.045, K.steel));
-  for (let i = 0; i < 6; i++) for (const s of [-1, 1]) p.push(box(0.0015, 0.022, 0.003, s * 0.0138, 0.012, 0.012 + i * 0.0055, K.black));
+  // The slide, with everything on it, runs back over the frame.
+  const bolt = [box(0.027, 0.03, 0.185, 0, 0.012, -0.055, K.dark), box(0.002, 0.012, 0.03, 0.0138, 0.018, -0.045, K.steel)];
+  p.push(box(0.025, 0.018, 0.15, 0, -0.012, -0.05, K.tanDark), tube(0.0065, 0.0065, 0.08, 0, 0.012, -0.116, K.steel, 10));
+  for (let i = 0; i < 6; i++) for (const s of [-1, 1]) bolt.push(box(0.0015, 0.022, 0.003, s * 0.0138, 0.012, 0.012 + i * 0.0055, K.black));
   p.push(box(0.029, 0.1, 0.046, 0, -0.062, 0.022, K.tanDark, 0.22), box(0.012, 0.004, 0.045, 0, -0.046, -0.03, K.tanDark), box(0.012, 0.028, 0.004, 0, -0.032, -0.052, K.tanDark), box(0.005, 0.02, 0.005, 0, -0.03, -0.024, K.black, 0.3));
   // Three-dot sights.
-  p.push(box(0.0045, 0.01, 0.006, 0, 0.0315, -0.138, K.black), paint(new THREE.CircleGeometry(0.0015, 8).translate(0, 0.0325, -0.1345), 0xe8efe0));
-  for (const s of [-1, 1]) p.push(box(0.0075, 0.01, 0.006, s * 0.0075, 0.0315, 0.028, K.black), paint(new THREE.CircleGeometry(0.0015, 8).translate(s * 0.0075, 0.0325, 0.0315), 0xe8efe0));
+  bolt.push(box(0.0045, 0.01, 0.006, 0, 0.0315, -0.138, K.black), paint(new THREE.CircleGeometry(0.0015, 8).translate(0, 0.0325, -0.1345), 0xe8efe0));
+  for (const s of [-1, 1]) bolt.push(box(0.0075, 0.01, 0.006, s * 0.0075, 0.0315, 0.028, K.black), paint(new THREE.CircleGeometry(0.0015, 8).translate(s * 0.0075, 0.0325, 0.0315), 0xe8efe0));
   const mag = [box(0.02, 0.09, 0.032, 0, -0.07, 0.024, K.steel, 0.22), box(0.029, 0.01, 0.05, 0, -0.116, 0.034, K.black, 0.22)];
   return {
     body: merge(p), mag: merge(mag), sight: [0, 0.0345, 0.0], muzzle: [0, 0.012, -0.165], right: [0, -0.078, 0.036], left: [-0.012, -0.09, 0.016],
-    hip: { at: [0.09, -0.135, -0.4], turn: [0.02, 0.04, 0.02] }, relief: 0.4, hold: [-0.1, -0.1, 0.12], magAt: [-0.012, -0.14, 0.035], jump: 1.3, flash: 0.6,
+    hip: { at: [0.09, -0.135, -0.4], turn: [0.02, 0.04, 0.02] }, relief: 0.4, bolt: { part: merge(bolt), back: 0.034, locks: true }, port: [0.014, 0.024, -0.04], hold: [-0.1, -0.1, 0.12], magAt: [-0.012, -0.14, 0.035], jump: 1.3, flash: 0.6,
   };
 }
 
@@ -165,7 +174,8 @@ function rifle(): ArmModel {
   const p: Part[] = [];
   // Receiver, upper with its rail, ejection port and forward assist.
   p.push(box(0.034, 0.05, 0.2, 0, -0.03, -0.02, K.dark), box(0.036, 0.04, 0.21, 0, 0.006, -0.025, K.black), box(0.02, 0.008, 0.2, 0, 0.03, -0.025, K.dark));
-  p.push(box(0.003, 0.017, 0.06, 0.0185, 0.004, -0.03, K.steel), tube(0.008, 0.008, 0.02, 0.022, 0.006, 0.055, K.steel, 8));
+  const bolt = [box(0.003, 0.017, 0.06, 0.0185, 0.004, -0.03, K.steel), box(0.036, 0.008, 0.014, 0, 0.024, 0.086, K.black)];
+  p.push(tube(0.008, 0.008, 0.02, 0.022, 0.006, 0.055, K.steel, 8));
   for (let i = 0; i < 9; i++) p.push(box(0.021, 0.004, 0.006, 0, 0.0355, 0.06 - i * 0.02, K.black));
   // Magazine well, trigger guard, grip.
   p.push(box(0.03, 0.05, 0.066, 0, -0.06, -0.078, K.dark, 0.06), box(0.012, 0.004, 0.06, 0, -0.08, -0.012, K.black), box(0.006, 0.02, 0.006, 0, -0.066, -0.006, K.steel, 0.3));
@@ -192,7 +202,7 @@ function rifle(): ArmModel {
   for (let i = 0; i < 5; i++) mag.push(box(0.022, 0.036, 0.058, 0, -0.1 - i * 0.031, -0.084 - i * i * 0.0021, i === 4 ? K.black : K.dark, 0.05 + i * 0.045));
   mag.push(box(0.012, 0.01, 0.045, 0, -0.078, -0.08, K.brass));
   return { body: merge(p), mag: merge(mag), sight: [0, 0.079, -0.02], muzzle: [0, 0.004, -0.58], right: [0, -0.09, 0.05], left: [0, -0.045, -0.29], lens: { at: [0, 0.079, -0.028], r: 0.0195 },
-    hip: { at: [0.13, -0.135, -0.33], turn: [0.012, 0.035, 0.03] }, relief: 0.17, hold: RIFLE_HOLD, magAt: [-0.012, -0.165, -0.09], jump: 1, flash: 1 };
+    hip: { at: [0.13, -0.135, -0.33], turn: [0.012, 0.035, 0.03] }, relief: 0.17, bolt: { part: merge(bolt), back: 0.05, locks: true }, port: [0.022, 0.004, -0.025], hold: RIFLE_HOLD, magAt: [-0.012, -0.165, -0.09], jump: 1, flash: 1 };
 }
 
 function launcher(): ArmModel {
@@ -209,7 +219,7 @@ function launcher(): ArmModel {
   p.push(box(0.002, 0.012, 0.004, -0.046, 0.052, -0.25, K.yellow));
   // Aimed, the eye looks past the tube: the sight picture itself is on the display.
   return { body: merge(p), mag: null, sight: [-0.115, 0.1, 0.02], muzzle: [0, 0, -0.45], right: [0, -0.095, -0.02], left: [0, -0.095, -0.2],
-    hip: { at: [0.17, -0.09, -0.34], turn: [0.02, 0.03, 0] }, relief: 0.36, hold: [-0.12, 0, 0], jump: 4, flash: 2.6 };
+    hip: { at: [0.17, -0.09, -0.34], turn: [0.02, 0.03, 0] }, relief: 0.36, port: null, hold: [-0.12, 0, 0], jump: 4, flash: 2.6 };
 }
 
 function seeker(): ArmModel {
@@ -224,7 +234,7 @@ function seeker(): ArmModel {
   for (let i = 0; i < 4; i++) p.push(box(0.004, 0.086, 0.016, 0.028 + i * 0.018, 0.045, -0.302, K.oliveDark, 0, 0.12));
   p.push(box(0.01, 0.03, 0.12, -0.036, 0.034, -0.16, K.black));
   return { body: merge(p), mag: null, sight: [-0.115, 0.1, -0.1], muzzle: [0, 0, -0.62], right: [0, -0.115, -0.06], left: [0, -0.115, -0.21],
-    hip: { at: [0.17, -0.07, -0.36], turn: [0.02, 0.03, 0] }, relief: 0.4, hold: [-0.12, 0, 0], jump: 4, flash: 0 };
+    hip: { at: [0.17, -0.07, -0.36], turn: [0.02, 0.03, 0] }, relief: 0.4, port: null, hold: [-0.12, 0, 0], jump: 4, flash: 0 };
 }
 
 const MAKE: Record<ArmLook, () => ArmModel> = { rifle, smg, shotgun, marksman, machinegun, pistol, launcher, seeker };
@@ -249,7 +259,7 @@ export function grenadeGeometry(smoke: boolean): THREE.BufferGeometry {
 
 /** Gloved hand and sleeve, wrist at the origin, forearm running back and down out of view: `side` 1 right, −1 left. */
 export function armGeometry(side: 1 | -1): THREE.BufferGeometry {
-  const C = { glove: 0x3a3b31, gloveDark: 0x2a2b24, cloth: 0x6d6a4c, cuff: 0x575640, knuckle: 0x1e1f1b, watch: 0x15171a };
+  const C = { glove: 0x3a3b31, gloveDark: 0x2a2b24, cloth: 0xffffff, cuff: 0xc4c4c4, knuckle: 0x1e1f1b, watch: 0x15171a };
   const p: Part[] = [];
   const capsule = (r: number, len: number, x: number, y: number, z: number, col: number, rx = 0, ry = 0, rz = 0) =>
     p.push(paint(new THREE.CapsuleGeometry(r, len, 3, 8).rotateX(rx).rotateY(ry).rotateZ(rz).translate(x, y, z), col));
@@ -272,5 +282,9 @@ export function armGeometry(side: 1 | -1): THREE.BufferGeometry {
   ring(0.038, 0.043, 0.16, 0.22, C.cuff);
   ring(0.041, 0.056, 0.2, 1, C.cloth);
   if (side < 0) ring(0.0405, 0.0425, 0.23, 0.3, C.watch);
-  return merge(p);
+  const g = merge(p), col = g.attributes.color, stuff = new Float32Array(col.count);
+  // The sleeve is the camouflage of everyone else's; what is nearly white is cloth.
+  for (let i = 0; i < col.count; i++) stuff[i] = col.getX(i) > 0.5 ? 2 : 0;
+  g.setAttribute('stuff', new THREE.BufferAttribute(stuff, 1));
+  return g;
 }

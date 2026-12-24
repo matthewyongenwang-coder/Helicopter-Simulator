@@ -1,6 +1,6 @@
 import { PoseBuffer } from '../net/interp';
 import type { Incoming, NetClient } from '../net/netClient';
-import { cleanName, DAMAGE_ID, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, packDamage, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
+import { ChatAllowance, cleanName, DAMAGE_ID, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, packDamage, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
 import { MATCH_SQUADS, ROPE } from '../data/squads';
 import { LOADOUTS, PVP } from '../data/weapons';
@@ -24,6 +24,7 @@ const BEARING_BIN = (2 * Math.PI) / 180;
 const ORIGIN_OUT = 2000;
 import { sizeOf, type Game } from './game';
 import { TREE_ID } from './trees';
+import { roleOf } from '../render/soldierModel';
 
 /**
  * Multiplayer on top of one Game: sends this aircraft's pose and what it
@@ -133,6 +134,11 @@ export class Multiplayer {
   readonly peers = new Map<number, Peer>();
   /** Short notices for the HUD (joins, leaves, connection). */
   onNotice: ((text: string, kind: 'ok' | 'info' | 'warn') => void) | null = null;
+  /** Another player typed something in the chat. */
+  onChat: ((from: Peer, text: string) => void) | null = null;
+  /** Players whose chat is not to be shown, by name in small letters. */
+  readonly muted = new Set<string>();
+  private readonly chat = new ChatAllowance();
   private sendTimer = 0;
   private gunRecent = 0;
   /** Hits scored on each pilot, summed until the next send. */
@@ -667,6 +673,14 @@ export class Multiplayer {
     }
   }
 
+  /** Say something to everyone in the room. What stopped it, or null once it is on its way. */
+  say(text: string): 'offline' | 'fast' | null {
+    if (this.client.status !== 'online') return 'offline';
+    if (!this.chat.take(performance.now() / 1000)) return 'fast';
+    this.client.send({ t: 'ev', e: { k: 'say', s: text } });
+    return null;
+  }
+
   private applyEvent(e: GameEvent, from: number, at: number): void {
     const g = this.game;
     switch (e.k) {
@@ -698,6 +712,11 @@ export class Multiplayer {
       case 'flare': g.combat.remoteFlare(from, e.x, e.y, e.z); break;
       case 'gr': g.combat.addRemoteGrenade(e.x, e.y, e.z, e.vx, e.vy, e.vz, e.t, e.s === 1); break;
       case 'hit': if (e.to === this.client.id) this.takeHit(e, from); break;
+      case 'say': {
+        const p = this.peers.get(from);
+        if (p && !this.muted.has(p.name.toLowerCase())) this.onChat?.(p, e.s);
+        break;
+      }
       case 'rd':
         if (e.to === this.client.id) this.onNotice?.(`${this.peers.get(from)?.name ?? 'A team mate'} ${e.on ? 'is riding with you' : 'got out'}`, 'info');
         break;
@@ -1126,7 +1145,7 @@ export class Multiplayer {
     const arms = LOADOUTS[p.vehicle]?.arms;
     this.game.squadView.people.push({
       x: p.x, y: p.y - 0.9, z: p.z, heading: p.heading, pitch: m.pitch, phase: m.phase, speed, kneel: m.kneel, aim: speed > 5 ? 0 : 1, roped: m.roped, dead: m.dead,
-      team: p.team, look: (p.id * 0.37) % 1, arm: arms?.[m.arm]?.look ?? 'rifle',
+      team: p.team, look: (p.id * 0.37) % 1, arm: arms?.[m.arm]?.look ?? 'rifle', role: roleOf(p.vehicle),
     });
   }
 

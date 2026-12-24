@@ -134,6 +134,12 @@ export class CameraRig {
     this.climb += up * 0.7;
   }
 
+  /** Turn the aim by this much, radians: a soldier's breathing. */
+  nudge(x: number, y: number): void {
+    this.aimYaw += x;
+    this.aimPitch = Math.max(-1.45, Math.min(1.45, this.aimPitch + y));
+  }
+
   /** The interior is in view: a cockpit, or a ground vehicle's crew station (not its sight). */
   get inside(): boolean {
     return !this.foot && this.mode === 'cockpit' && !((this.freeAim || this.gunship) && this.sight);

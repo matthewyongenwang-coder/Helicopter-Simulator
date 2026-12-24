@@ -123,7 +123,7 @@ The launcher's rocket drops with distance (the sight shows the range). The missi
 | **1** **2** **3** or **T** | Choose a weapon |
 | **G** | Throw a grenade: it goes off after about 3 s, so mind the bounce |
 | **K** | Throw smoke: nobody, soldiers and guns included, sees through it for about 25 s |
-| **R** | Reload |
+| **R** | Reload: quicker with a round left in the gun than from empty. A shotgun takes shells one at a time, and firing stops it |
 | **C** | Over the shoulder, or through your own eyes |
 | **Enter** | Get in or out of a vehicle. To get out it has to be stopped on the ground: the screen says when |
 
@@ -134,8 +134,14 @@ The launcher's rocket drops with distance (the sight shows the range). The missi
   when it stops on the ground, or go down a rope from a hover below 30 m. If it is shot down, so are you.
 - In a match you can start at your base or near a zone your team holds.
 - You count as one player in a zone, and in singleplayer you can take a fallen compound's yard by yourself.
-- Four rifle hits kill, or two to the head. Wounds close after 6 s without a hit, and supply
-  points fill your ammunition.
+- Four rifle hits kill a player, or two to the head; hits to the legs count for less. A squad's soldiers
+  take two rifle hits to the body, or one to the head.
+- Every gun has its range. The submachine gun is quickest up close and weak past 100 m, the shotgun is for
+  inside a building, the rifles reach a few hundred metres and the marksman's further still. Rounds slow down in
+  the air, and the sights allow for the drop.
+- Hold the trigger and a gun climbs hardest at first, then drifts the same way each time, so you can learn to hold it.
+  Short bursts stay on target. Light guns come up to your eye faster than heavy ones.
+- Wounds close after 6 s without a hit, and supply points fill your ammunition.
 
 ## The admin Osprey
 
@@ -175,6 +181,13 @@ In King of the Hill and Domination each side also has four squads of soldiers: t
 two at the motor pool. Pick one up with **I** and let it out within 350 m of a zone: it walks in and
 holds it, counting as one player for as long as three of the six are left. A squad that is wiped out is
 back at base after 45 s. You cannot let one out in the enemy base.
+
+### Chat
+
+Press **/** to write to everyone in the match and **Return** to send. **Escape** or a click on the view closes
+the box. What people say shows at the left and in a bubble over their heads. Type `/mute` and a name to stop
+seeing someone's messages, and `/unmute` to undo it. You can send five messages at once, then about one every
+two seconds. Your squads write there too, alone or in a match, when they board, land, attack or need fetching.
 
 The player who has been in the match longest runs the scores and objectives; every
 other game follows them.
@@ -502,6 +515,7 @@ covers what was verified, the design decisions and the known issues.
 - `node tests/e2e/soldier.mjs` plays as a soldier: walking, shooting, every class's guns, grenades and smoke,
   getting in and out, inside buildings, and the menus. Add `look`, `classes`, `seats`, `inside` or `menu` for just one.
 - `node tests/e2e/footmatch.mjs` has two players on foot in one match, healing and smoke included, through a local relay.
+- `node tests/e2e/chat.mjs` has two players write to each other through a local relay.
 - `node tests/e2e/matchsquads.mjs` has two players share the squads of one Domination match, through a
   relay running locally (`RELAY=ws://localhost:8787`).
 - `node tests/e2e/combat.mjs` flies the Shrike at a compound in headless Chromium: it is

@@ -10,7 +10,7 @@ import { buildHeliModel, loft, type HeliModel } from './heliModel';
 import { bombGeometry, merge, paint as tint } from './ordnance';
 import { buildOspreyModel, restOsprey, type OspreyMotion, type OspreyParts } from './ospreyModel';
 import { CrewStation, GunshipDeck, JetCockpit, jetTub, type CrewGeo } from './vehicleInteriors';
-import { arm, soldierGeometry } from './squadView';
+import { bodyGeometry, clothe, heldGeometry, roleOf, Stuff } from './soldierModel';
 import { weather } from './weathering';
 import { buildB52Model } from './b52Model';
 
@@ -1608,13 +1608,15 @@ export function buildGroundModel(d: GroundData): VehicleModel {
 
 /** Someone on foot, for the menu: in the world, players' soldiers are drawn with the squads. */
 function buildSoldierModel(id: string): VehicleModel {
-  const root = new THREE.Group(), exterior = new THREE.Group(), geo = soldierGeometry();
-  arm(geo, LOADOUTS[id]?.arms?.[0].look ?? 'rifle');
+  const root = new THREE.Group(), exterior = new THREE.Group(), parts = [bodyGeometry(roleOf(id)), heldGeometry(LOADOUTS[id]?.arms?.[0].look ?? 'rifle')];
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 });
-  // The team's bands, in khaki.
-  const col = geo.attributes.color, badge = geo.attributes.badge;
-  for (let i = 0; i < col.count; i++) if (badge.getX(i) > 0.5) col.setXYZ(i, 0.16, 0.14, 0.08);
-  exterior.add(new THREE.Mesh(geo, mat));
+  mat.onBeforeCompile = (sh) => clothe(sh, '0.05');
+  for (const geo of parts) {
+    // The team's bands, in khaki.
+    const col = geo.attributes.color, stuff = geo.attributes.stuff;
+    for (let i = 0; i < col.count; i++) if (stuff.getX(i) === Stuff.Team) col.setXYZ(i, 0.16, 0.14, 0.08);
+    exterior.add(new THREE.Mesh(geo, mat));
+  }
   root.add(exterior);
   const none = () => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 }));
   const light = new THREE.SpotLight(0xffffff, 0);
@@ -1623,7 +1625,7 @@ function buildSoldierModel(id: string): VehicleModel {
     tailRotor: new THREE.Group(), tailBlades: new THREE.Group(), tailBlur: none(), eye: new THREE.Vector3(0, 0.72, 0), beacon: new THREE.MeshBasicMaterial(), navLights: [],
     landingLight: light, bladeTilts: [], droop: 0, exhaust: new THREE.Vector3(), materials: [], missiles: [], updateCockpit: () => {},
     dispose: () => {
-      geo.dispose();
+      for (const g of parts) g.dispose();
       mat.dispose();
     },
   };

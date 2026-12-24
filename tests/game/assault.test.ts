@@ -70,7 +70,7 @@ describe('squads attack compounds', () => {
     expect(s.q.run, 'ready to stop and fight').toBe(false);
     expect(s.run(400, () => s.c.destroyed)).toBeLessThan(400);
     expect(s.from()).toBeLessThan(s.site.half * 1.5 + ASSAULT.engage);
-    expect(s.said).toEqual([{ type: 'attacking', name: s.site.name }]);
+    expect(s.said).toEqual([{ type: 'attacking', name: s.site.name, squad: 1 }]);
   });
 
   it('the guns go first', () => {
@@ -89,7 +89,7 @@ describe('squads attack compounds', () => {
   it('with a lake in between they say so once and stay', () => {
     const s = scene(88109, 445), was = s.from();
     s.run(120);
-    expect(s.said).toEqual([{ type: 'cutOff', name: s.site.name }]);
+    expect(s.said).toEqual([{ type: 'cutOff', name: s.site.name, squad: 1 }]);
     expect(Math.abs(s.from() - was)).toBeLessThan(5);
   }, 20000);
 

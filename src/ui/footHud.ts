@@ -194,7 +194,7 @@ export class FootHud {
     const aid = f.alive ? (f.aid ?? '') : '';
     if (this.aid.textContent !== aid) this.aid.textContent = aid;
 
-    const mag = H.mags[i], spare = H.spares[i], reload = H.reloading > 0 ? Math.round((1 - H.reloading / a.reload) * 20) : -1;
+    const mag = H.mags[i], spare = H.spares[i], reload = H.reloading > 0 ? Math.round((1 - H.reloading / H.reloadTime) * 20) : -1;
     const key = `${i}|${mag}|${spare}|${reload}|${H.mags.join()}|${H.spares.join()}|${H.bag.join()}|${f.resting && !H.full}|${f.keys.respawn}`;
     if (key !== this.lastGun) {
       this.lastGun = key;

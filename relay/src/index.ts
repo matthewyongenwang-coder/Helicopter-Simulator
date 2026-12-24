@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  BIN_POSE, BIN_POSES, burstDistance, cleanName, cleanRoom, FAR_GAP, FAR_RANGE, Flag, HELD_STEP, isEvent, isPose, LOBBY_STALE, MAX_MESSAGE, MID_GAP, NEAR_RANGE,
+  BIN_POSE, BIN_POSES, burstDistance, ChatAllowance, cleanName, cleanRoom, FAR_GAP, FAR_RANGE, Flag, HELD_STEP, isEvent, isPose, LOBBY_STALE, MAX_MESSAGE, MID_GAP, NEAR_RANGE,
   POSE_BYTES, POSE_ENTRY, PROTOCOL, readPose, ROOM_LIMIT, SHOT_RANGE, SHOT_STRIDE, TICK_RATE, WRECK_MEMORY, writePose, type GameEvent, type LobbyInfo, type PeerInfo, type PoseMsg, type ServerMsg,
 } from '../../src/net/protocol';
 
@@ -75,6 +75,8 @@ interface Member {
   state: number;
   /** By sender's id: the last pose of theirs sent to this player. */
   seen: Map<number, { count: number; at: number; state: number }>;
+  /** Chat has its own, much lower limit. */
+  chat: ChatAllowance;
   /** Events waiting to go to this player, and when each came in. */
   events: string[];
   eventsAt: number[];
@@ -217,7 +219,8 @@ export class Room extends DurableObject<Env> {
       this.takePose(member, msg, bytes);
     } else if (isEvent(msg)) {
       if (++rate.events > EVENT_RATE) return;
-      const e = msg.e;
+      const e: GameEvent = msg.e.k === 'say' ? { k: 'say', s: msg.e.s } : msg.e;
+      if (e.k === 'say' && !member.chat.take(now / 1000)) return;
       if (e.k === 'part') {
         const key = `${e.id}:${e.i}`;
         // Already down, or the whole compound is: nothing new to tell anyone.
@@ -426,7 +429,7 @@ export class Room extends DurableObject<Env> {
   }
 
   private enrol(ws: WebSocket, pilot: Pilot): void {
-    this.members.set(ws, { ws, pilot, pose: null, at: 0, count: 0, x: 0, y: 0, z: 0, inMenu: false, state: -1, seen: new Map(), events: [], eventsAt: [] });
+    this.members.set(ws, { ws, pilot, pose: null, at: 0, count: 0, x: 0, y: 0, z: 0, inMenu: false, state: -1, seen: new Map(), chat: new ChatAllowance(), events: [], eventsAt: [] });
   }
 
   /** What was kept with the socket, for a room that slept. */

@@ -76,18 +76,18 @@ export class Rescues {
     const aboard = p.aboard.includes(q), here = aboard || this.sim.get(q.id) === q;
     const dist = Math.hypot(q.x - p.x, q.z - p.z);
     if (!q.alive || !here) {
-      this.over({ type: 'strandedLost', men: 0, dist: 0 }, RESCUE.next);
+      this.over({ type: 'strandedLost', men: 0, dist: 0, squad: q.id }, RESCUE.next);
       return;
     }
     if (aboard && !this.fetched) {
       this.fetched = true;
       q.stranded = false;
-      this.events.push({ type: 'rescued', men: count(q.alive), dist: 0 });
+      this.events.push({ type: 'rescued', men: count(q.alive), dist: 0, squad: q.id });
     }
     // Home: aboard while the crew sees to the vehicle, or on its feet beside it.
     if (this.fetched && (aboard ? p.served : !q.ride && at(sites, q.x, q.z))) {
       this.done++;
-      this.over({ type: 'delivered', men: count(q.alive), dist: 0 }, RESCUE.next);
+      this.over({ type: 'delivered', men: count(q.alive), dist: 0, squad: q.id }, RESCUE.next);
       return;
     }
     if (!this.fetched && dist > RESCUE.giveUp) {
@@ -145,7 +145,7 @@ export class Rescues {
     q.stranded = true;
     q.alive = (1 << (RESCUE.least + Math.floor(this.rand() * (RESCUE.most - RESCUE.least + 1)))) - 1;
     this.squad = q;
-    this.events.push({ type: 'stranded', men: count(q.alive), dist: Math.hypot(s.x - p.x, s.z - p.z) });
+    this.events.push({ type: 'stranded', men: count(q.alive), dist: Math.hypot(s.x - p.x, s.z - p.z), squad: q.id });
   }
 
   /** Room to land all round here: open, dry and level. Null while the ground is not known. */
