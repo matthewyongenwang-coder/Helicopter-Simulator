@@ -2,7 +2,8 @@
 // Saves screenshots to tests/e2e/out/.
 //
 //   node tests/e2e/vehicles.mjs            all of them
-//   node tests/e2e/vehicles.mjs lav        one (a10, lav)
+//   RELAY=ws://localhost:8787 node tests/e2e/vehicles.mjs    shared worlds and matches too
+//   node tests/e2e/vehicles.mjs lav        one (a10, lav, repair)
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,9 @@ const only = process.argv[2];
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, 'out');
 mkdirSync(out, { recursive: true });
+// Shared worlds and matches are tried when a relay runs here.
+const relay = process.env.RELAY && (await fetch(process.env.RELAY.replace(/^ws/, 'http') + '/').then((r) => r.ok, () => false)) ? process.env.RELAY : null;
+if (relay) process.env.VITE_RELAY_URL = relay;
 const server = await createServer({ root: join(here, '..', '..'), logLevel: 'error', server: { port: 5243, strictPort: false } });
 await server.listen();
 const browser = await launch();
@@ -23,8 +27,10 @@ const check = (ok, label, detail = '') => {
 };
 
 /** One vehicle in a page of its own. */
-async function open(id, extra = '') {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+async function open(id, extra = '', name = 'Pilot') {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await ctx.addInitScript((n) => localStorage.setItem('helisim.settings.v1', JSON.stringify({ callsign: n })), name);
+  const page = await ctx.newPage();
   const errors = [];
   page.on('console', (m) => (m.type() === 'error' || /shader|program/i.test(m.text())) && !/favicon/.test(m.location().url) && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -60,7 +66,7 @@ async function open(id, extra = '') {
     }, at),
     close: async () => {
       check(errors.length === 0, `${id}: no errors in the page`, errors.slice(0, 3).join(' | '));
-      await page.close();
+      await ctx.close();
     },
   };
 }
@@ -145,6 +151,73 @@ const RUNS = {
     check((await m.page.evaluate(() => window.__game.sim.body.destroyedReason)) === 'Drowned', 'mbt: drowns in the same water');
     await m.snap('drowned');
     await m.close();
+  },
+
+  async repair() {
+    // Alone: leave a battered tank, bring the truck beside it, and then the other way round.
+    const t = await open('mbt');
+    await t.page.waitForTimeout(1500);
+    const flat = await t.page.evaluate(() => {
+      const b = window.__game.sim.body;
+      b.health = 0.35;
+      window.__game.combat.shellsLeft[0] = 3;
+      return { x: b.pos.x, z: b.pos.z, heading: b.att.heading };
+    });
+    await t.page.mouse.click(640, 300);
+    await t.page.evaluate(() => window.__game.foot.use());
+    await t.wait(() => window.__game.kind === 'foot');
+    await t.page.evaluate(async (at) => {
+      const { VEHICLES } = await import('/src/data/vehicles.ts');
+      window.__game.spawn(VEHICLES.repair, { x: at.x + Math.cos(at.heading) * 8, z: at.z + Math.sin(at.heading) * 8, heading: at.heading, name: 'Beside the tank' });
+    }, flat);
+    await t.wait(() => window.__game.ready && window.__game.aircraft.id === 'repair');
+    const left = await t.page.evaluate(() => ({ kind: window.__game.aircraft.id, parked: window.__game.foot.parked.map((p) => p.data.id) }));
+    if (left.kind === 'repair' && left.parked.includes('mbt')) {
+      await t.wait(() => /^Servicing/.test(window.__game.workshop.text ?? ''), 15000);
+      await t.look(15, 5, 2.4);
+      await t.page.waitForTimeout(2500);
+      await t.snap('servicing');
+      const pill = await t.page.evaluate(() => [...document.querySelectorAll('.pill')].map((e) => e.textContent));
+      check(pill.some((p) => /^Servicing the/.test(p)), 'repair: the HUD says what is being mended', pill.join(' | '));
+      const now = await t.page.evaluate(() => window.__game.foot.parked.find((p) => p.data.id === 'mbt').sim.body.health);
+      check(now > 0.36, 'repair: mends the tank left standing', now.toFixed(2));
+    } else check(false, 'repair: truck in hand with the tank standing by', JSON.stringify(left));
+    await t.close();
+
+    // Two players in a shared world, through a relay running here (`npm run dev` in relay/).
+    if (!relay) return console.log('SKIP  repair: the shared world (no relay running: set RELAY)');
+    const room = '&mp=COOP-37M2-QX9';
+    const a = await open('repair', room, 'Fixer'), b = await open('mbt', room, 'Tanker');
+    const met = () => window.__net()?.peers.size === 1 && [...window.__net().peers.values()][0].known;
+    await a.wait(met, 40000);
+    await b.wait(met, 40000);
+    const at = await a.page.evaluate(() => { const p = window.__game.sim.body; return { x: p.pos.x, z: p.pos.z, heading: p.att.heading }; });
+    // Away from the motor pool, whose own crew would do it: along the apron's side, on open ground.
+    const spot = await a.page.evaluate((at) => {
+      const g = window.__game, w = g.world;
+      for (let r = 80; r < 600; r += 20) for (let k = 0; k < 24; k++) {
+        const x = at.x + Math.cos(k / 3.82) * r, z = at.z + Math.sin(k / 3.82) * r, y = w.height(x, z);
+        let n = 0;
+        g.env.colliders.near(x, y, z, 20, () => n++);
+        if (y > 2 && n === 0 && [0, 1, 2, 3, 4, 5].every((q) => Math.abs(w.height(x + Math.cos(q) * 14, z + Math.sin(q) * 14) - y) < 1.2)) return { x, z };
+      }
+      return null;
+    }, at);
+    await a.put({ ...spot, heading: 0 });
+    await b.put({ x: spot.x + 9, z: spot.z, heading: 0 });
+    await b.page.waitForTimeout(1500);
+    await b.page.evaluate(() => { const g = window.__game; g.sim.body.health = 0.4; g.combat.shellsLeft[0] = 5; g.sim.body.fuel *= 0.3; });
+    const seen = await b.wait(() => /repair truck: repairs/.test(window.__game.workshop.text ?? ''), 20000).then(() => true, () => false);
+    await b.look(17, 6, 0.7);
+    await b.page.waitForTimeout(2500);
+    await b.snap('shared');
+    const got = await b.page.evaluate(() => { const g = window.__game; return { health: +g.sim.body.health.toFixed(2), shells: g.combat.shellsLeft[0], text: g.workshop.text, depot: g.supply.status.serving }; });
+    check(seen && got.health > 0.42 && got.shells > 5 && !got.depot, 'repair: another player\u2019s tank beside it in a shared world is mended and rearmed', JSON.stringify(got));
+    const told = await a.wait(() => /^Repairing Tanker/.test(window.__game.workshop.text ?? ''), 8000).then(() => true, () => false);
+    check(told, 'repair: and the truck\u2019s driver is told');
+    await a.snap('driver');
+    await a.close();
+    await b.close();
   },
 };
 

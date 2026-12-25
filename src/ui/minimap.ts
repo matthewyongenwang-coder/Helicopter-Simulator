@@ -118,7 +118,7 @@ export class Minimap {
   /** Runways to draw (every airfield, whatever is being flown or driven). */
   runways: { x: number; z: number; heading: number; length: number }[] = [];
   /** Other pilots in a multiplayer room: position, heading (rad, clockwise from north) and whether shot down. */
-  pilots: { x: number; z: number; heading: number; dead: boolean; color?: string }[] = [];
+  pilots: { x: number; z: number; heading: number; dead: boolean; color?: string; /** A friendly repair truck. */ fixes?: boolean }[] = [];
   /** The battlefield's edge (half side, m), objectives and bases, on the multiplayer map. */
   bounds = 0;
   objectives: { x: number; z: number; label: string; color: string }[] = [];
@@ -337,6 +337,17 @@ export class Minimap {
       c.stroke();
       c.fill();
       c.restore();
+      if (!k.fixes || k.dead) continue;
+      // A repair truck: the supply points' green cross beside the arrow.
+      c.fillStyle = '#30d158';
+      c.strokeStyle = 'rgba(0,0,0,0.75)';
+      c.lineWidth = 1.5;
+      const ox = px + (px > S - 18 ? -10 : 10), oy = py - (py < 18 ? -8 : 8);
+      c.beginPath();
+      for (const [x, y] of [[-1.3, -4], [1.3, -4], [1.3, -1.3], [4, -1.3], [4, 1.3], [1.3, 1.3], [1.3, 4], [-1.3, 4], [-1.3, 1.3], [-4, 1.3], [-4, -1.3], [-1.3, -1.3]]) c.lineTo(ox + x, oy + y);
+      c.closePath();
+      c.stroke();
+      c.fill();
     }
 
     // A stranded squad: the orange of its smoke, pinned to the edge when out of range.

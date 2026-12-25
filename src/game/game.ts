@@ -41,6 +41,7 @@ import { Match, type Team } from './match';
 import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './combat';
 import { KeyboardInput } from './input';
 import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
+import { Workshop } from './workshop';
 import { Spotting } from './spotting';
 import { SquadMatch } from './squadMatch';
 import { SquadShare } from './squadShare';
@@ -281,6 +282,7 @@ export class Game {
   readonly share: SquadShare | null;
   /** Medics and engineers at work on and near this player. */
   readonly aid = new Aid();
+  readonly workshop = new Workshop();
   /** Where everyone else in the match is, so a start can keep clear of them (set by Multiplayer). */
   others: (() => Fellow[]) | null = null;
   /** Events from other pilots' worlds, shown with this frame's combat effects. */
@@ -1022,6 +1024,7 @@ export class Game {
         me: h, spec: this.aircraft, team: this.team, riding: !!this.foot.riding, mates: this.friend(this.team) ? this.mates?.() ?? null : null,
         squads: this.squads.squads, revive: this.match ? null : (q) => (this.share ? this.share.raise(q) : this.squads.revive(q)), parked: this.foot.parked,
       });
+      this.workshop.update(dt, { me: h, spec: this.aircraft, team: this.team, combat: this.combat, mates: this.friend(this.team) ? this.mates?.() ?? null : null, parked: this.foot.parked, served: this.supply.status.serving });
     } else {
       this.supply.update(0, h, this.combat);
       // Keys pressed while paused or in the menu still reach the shell (pause, controls…).
@@ -1819,6 +1822,7 @@ export class Game {
     this.camPrev.x = w.x; this.camPrev.y = w.y; this.camPrev.z = w.z;
     const W = this.weather;
     if (h instanceof GroundVehicle && h.wet > 0.12 && simDt > 0) this.effects.wake(this.foam, p.x, p.z, Math.sin(h.att.heading), -Math.cos(h.att.heading), h.vel.x, h.vel.z, [h.data.body.length / 2, h.data.body.width / 2], simDt);
+    if (simDt > 0) this.effects.weld(this.workshop.weld, simDt);
     this.effects.update({
       dt: simDt,
       hubX, hubY, hubZ,

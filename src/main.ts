@@ -649,6 +649,8 @@ function combatPills(): [string, string][] {
   if (c.incoming > 0) out.push(['warning blink', c.loadout.autoDispense ? 'Missile · flares auto' : `Missile · ${k.flares} flares`]);
   else if (c.samLocking) out.push(['caution', 'SAM radar lock']);
   if (c.threats.length > 0 && c.incoming === 0) out.push(['caution', 'Under fire']);
+  const work = game.kind === 'foot' ? null : game.workshop.text ?? game.aid.text;
+  if (work) out.push(['info', work]);
   if (game.radarLock) out.push(['info', 'Radar tracking']);
   return out;
 }
@@ -866,7 +868,7 @@ game.onFrame = (dt) => {
       ].map((q) => ({ x: q.x, z: q.z, color: TEAM_COLORS[q.team === 0 ? 0 : 1] }));
       hud.minimap.supplies = game.supply.sites;
       hud.minimap.runways = game.world.airfieldsNear(h.pos.x, h.pos.z, 40000);
-      hud.minimap.pilots = mp ? [...mp.peers.values()].filter(noticed).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: TEAM_COLORS[game.match ? p.team : game.friend(p.team) ? 0 : 1] })) : [];
+      hud.minimap.pilots = mp ? [...mp.peers.values()].filter(noticed).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, fixes: game.friend(p.team) && p.vehicle === 'repair', color: TEAM_COLORS[game.match ? p.team : game.friend(p.team) ? 0 : 1] })) : [];
     }
     if (mp) {
       const me = h.pos;

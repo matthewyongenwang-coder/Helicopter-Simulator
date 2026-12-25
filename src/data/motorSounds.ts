@@ -42,6 +42,8 @@ const MOTORS: Record<GroundData['class'], MotorSound> = {
   mlrs: { kind: 'diesel', cylinders: 6, litres: 1.2, idle: 750, top: 2500, gears: SIX_SPEED, level: 0.9 },
   // GM's 6.5 l V8: small cylinders, turning fast.
   light: { kind: 'diesel', cylinders: 8, litres: 0.81, idle: 700, top: 3400, gears: FOUR_SPEED, level: 0.75 },
+  // Detroit Diesel's 8V92: another two-stroke, bigger and slower.
+  repair: { kind: 'diesel', cylinders: 16, litres: 1.5, idle: 600, top: 2200, gears: SIX_SPEED, level: 1 },
   // The Osprey on its wheels still runs on its two turboshafts.
   apc: { kind: 'turbine', whine: 3100, level: 0.85 },
 };

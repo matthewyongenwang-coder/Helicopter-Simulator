@@ -24,7 +24,7 @@ const BEARING_BIN = (2 * Math.PI) / 180;
 const ORIGIN_OUT = 2000;
 import { sizeOf, type Game } from './game';
 import { packPlaces, unpackPlaces, type ParkedAt } from './squadShare';
-import { TREE_ID } from './trees';
+import type { Helper } from './aid';import { TREE_ID } from './trees';
 import { roleOf } from '../render/soldierModel';
 
 /**
@@ -1247,9 +1247,13 @@ export class Multiplayer {
     });
   }
 
-  /** Everyone who can be seen, for medics and engineers. */
-  private *mates(): Generator<Peer> {
-    for (const p of this.peers.values()) if (p.shown && p.known) yield p;
+  /** Everyone who can be seen, for medics, engineers and repair trucks. */
+  private *mates(): Generator<Helper> {
+    for (const p of this.peers.values()) {
+      if (p.shown && p.known) yield p;
+      // A repair truck goes on working while its driver is off on foot, or in something else.
+      if (p.known) for (const k of p.parked) if (isGround(k.spec) && k.spec.workshop) yield { name: p.name, vehicle: k.spec.id, team: p.team, destroyed: false, x: k.x, y: k.y, z: k.z };
+    }
   }
 
   private drawPeersInner(dt: number, t: number): void {

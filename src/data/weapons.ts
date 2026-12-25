@@ -495,6 +495,13 @@ Object.assign(LOADOUTS, {
     },
     flares: 0, salvo: 0, dispensers: [],
   },
+  repair: {
+    gun: {
+      name: '.50 cal M2', caliber: 12.7, rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,
+      muzzles: [[0, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 3, pen: 25, onTurret: true,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
   humvee: {
     gun: {
       name: '.50 cal M2', caliber: 12.7, rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,

@@ -157,6 +157,10 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Precision guidance', text: 'Rockets land in half the scatter around the aim point.', effects: { artySpread: 0.5 } },
     { name: 'Shoot and scoot', text: 'Rockets leave the rails 30% faster, so you can fire and move sooner.', effects: { launchInterval: 0.7 } },
   ],
+  repair: [
+    { name: 'Own workshop', text: 'The crew mends the truck itself, all the way, after 8 s without taking a hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.02, fieldRepairDelay: 8 } },
+    { name: 'Behind the lines', text: 'Enemy machine guns and flak hold fire until you are within 75% of their range.', effects: { spotRange: 0.75 } },
+  ],
   humvee: [
     { name: 'Scout', text: 'Enemy machine guns and flak hold fire until you are within 60% of their range.', effects: { spotRange: 0.6 } },
     { name: 'Low profile', text: 'Missiles aimed at you lock from only 70% of their range.', effects: { seekerRange: 0.7 } },

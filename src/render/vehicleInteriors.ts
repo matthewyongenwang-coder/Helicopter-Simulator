@@ -1209,7 +1209,7 @@ export class CrewStation {
     const kit = (this.kit = new Kit(1, {
       panel: 0x3a3f3a, trim: white ? 0x7c7a70 : 0x4a5246, wall: white ? 0xb4b0a2 : 0x56604f, frame: 0x2a2d2a,
       floor: 0x2b2d2b, seat: 0x2f3329, cushion: 0x262a22, strap: 0x5e5a44,
-    }, cls === 'light' ? 0 : cls === 'mlrs' ? 0.12 : white ? 0.34 : 0.16, {
+    }, cls === 'light' ? 0 : c.hull ? 0.12 : white ? 0.34 : 0.16, {
       floor: c.floorY, sill: c.eye.y - 0.1, panel: V(c.eye.x, c.eye.y - 0.5, c.eye.z - 0.45), half: 0.35, eye: c.eye.clone(),
     }));
     this.group = kit.group;
@@ -1412,7 +1412,7 @@ export class CrewStation {
   /** The air-defence trucks: an operator's cabin with windows, a radar console and the fire controls. */
   private fireControlCab(): void {
     const { c } = this, kit = this.kit, M = kit.M, put = kit.put.bind(kit), strut = kit.strut.bind(kit);
-    const E = c.eye, sam = c.cls === 'sam', rocket = c.cls === 'mlrs';
+    const E = c.eye, sam = c.cls === 'sam', rocket = !!c.hull, artillery = c.cls === 'mlrs';
     const ox = c.outline.reduce((m, p) => m + p[0], 0) / c.outline.length, oz = c.outline.reduce((m, p) => m + p[1], 0) / c.outline.length;
     const ins = c.outline.map(([x, z]): [number, number] => [ox + (x - ox) * 0.95, oz + (z - oz) * 0.95]);
     const yF = c.floorY, yR = c.th;
@@ -1477,7 +1477,7 @@ export class CrewStation {
     for (const sx of [-1, 1]) {
       const x = sx0 + sx * (sw / 2 + side / 2 + 0.07);
       if (rocket && sx < 0) continue;
-      kit.screen(sx > 0 && (sam || rocket) ? cellsPage : crewStatus, side, side, pose(x, deskY(sz) + side / 2 + 0.03, sz + 0.02, 0.5, -sx * 0.35), { keys: true, bezel: 0.018 });
+      kit.screen(sx > 0 && (sam || artillery) ? cellsPage : crewStatus, side, side, pose(x, deskY(sz) + side / 2 + 0.03, sz + 0.02, 0.5, -sx * 0.35), { keys: true, bezel: 0.018 });
     }
     kit.face('engine', 0.2, 0.18, deskAt(-0.26, 0.85));
     kit.face('keys', 0.18, 0.09, deskAt(0.26, 0.86));

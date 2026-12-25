@@ -104,7 +104,7 @@ export interface JetData extends Common {
   };
 }
 
-export type GroundClass = 'mbt' | 'ifv' | 'lav' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc';
+export type GroundClass = 'mbt' | 'ifv' | 'lav' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc' | 'repair';
 
 export interface GroundData extends Common {
   kind: 'ground';
@@ -116,6 +116,8 @@ export interface GroundData extends Common {
   running: { z: number[]; track: number; y: number; radius: number; stroke: number; /** Axles that steer, from the front (1 if left out). */ steered?: number };
   /** It swims: how fast, how quickly it turns (deg/s), and the height on its hull the water comes to, from the CG. */
   swim?: { speedKmh: number; turn: number; line: number };
+  /** A workshop: whoever on its side stops within `reach` (m, to their hull) is mended, refuelled and rearmed at `pace` of a supply point's. */
+  workshop?: { reach: number; pace: number };
   turret: {
     /** Turret ring above the CG and along the hull. */
     y: number;
@@ -378,8 +380,23 @@ const humvee: GroundData = {
   armor: { front: 8, side: 6, rear: 5, top: 4 },
 };
 
+const repairTruck: GroundData = {
+  id: 'repair', kind: 'ground', class: 'repair', tracked: false, name: 'M984', designation: 'Wrecker', role: 'Repair truck',
+  blurb: 'A workshop on eight wheels. Stop beside friendly vehicles, on the ground anywhere on the map, and the crew mends, refuels and rearms them. One .50 cal on the roof: keep out of the fight.',
+  mass: { empty: 21000, maxTakeoff: 22000, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 480, burnRated: 90, idleFraction: 0.22 },
+  body: { length: 9.6, width: 2.5, height: 2.9 },
+  damage: { fragility: 0.95, hardLanding: 6, crash: 20 },
+  engine: { powerKW: 370 },
+  perf: { topSpeedKmh: 110, reverseKmh: 30, turn: 32 },
+  running: { z: [-3.2, -1.8, 1.75, 3.15], track: 2.08, y: -0.85, radius: 0.6, stroke: 0.3, steered: 2 },
+  workshop: { reach: 14, pace: 0.6 },
+  turret: { y: 1.24, z: -3.75, traverse: 90, elevate: 60, elevMin: -12, elevMax: 55, gunY: 0.42, barrel: 1.6 },
+  armor: { front: 10, side: 8, rear: 6, top: 5 },
+};
+
 export const JETS: Record<string, JetData> = { f16, f22, f35, a10, b52, ac130 };
-export const GROUND: Record<string, GroundData> = { mbt, ifv, lav, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
+export const GROUND: Record<string, GroundData> = { mbt, ifv, lav, spaa, samtruck: samTruck, rocket: rocketTruck, repair: repairTruck, humvee };
 
 export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND, ...SOLDIERS, [OSPREY_ID]: OSPREY_FORMS.heli };
 
@@ -393,7 +410,7 @@ export function specFor(id: string, kind: VehicleKind | undefined): VehicleSpec 
 }
 export const isAdminVehicle = (id: string): boolean => Object.hasOwn(VEHICLES, id) && !!VEHICLES[id].admin;
 export const JET_ORDER = ['f16', 'f22', 'f35', 'a10', 'b52', 'ac130'];
-export const GROUND_ORDER = ['mbt', 'ifv', 'lav', 'spaa', 'samtruck', 'rocket', 'humvee'];
+export const GROUND_ORDER = ['mbt', 'ifv', 'lav', 'spaa', 'samtruck', 'rocket', 'repair', 'humvee'];
 export const ADMIN_ORDER = [OSPREY_ID];
 export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER, ...SOLDIER_ORDER, ...ADMIN_ORDER];
 

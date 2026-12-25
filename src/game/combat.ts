@@ -1,5 +1,5 @@
 import { ColliderKind } from '../world/structures';
-import { BATTERY_ARC, CHAFF, COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, type ArtilleryRound, type BombKind, type BombSpec, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
+import { BATTERY_ARC, CHAFF, COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, SUPPLY, type ArtilleryRound, type BombKind, type BombSpec, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
@@ -748,6 +748,19 @@ export class Combat {
     this.perk = q.perk;
     this.mountBase = q.mountBase;
     Object.assign(this, q.state);
+  }
+
+  /** Reload a vehicle standing empty from what `stow` put away, for `dt` seconds of a supply point's work. True once it is full. */
+  rearmStowed(s: unknown, dt: number): boolean {
+    const mine = this.stow();
+    this.unstow(s);
+    const full = this.fullyArmed;
+    if (!full) {
+      this.rearm(dt, SUPPLY.gunTime, SUPPLY.flareTime, SUPPLY.missileEvery);
+      Object.assign(s as object, this.stow());
+    }
+    this.unstow(mine);
+    return full;
   }
 
   /** Back on foot with what was carried before. */

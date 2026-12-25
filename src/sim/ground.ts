@@ -169,11 +169,12 @@ export class GroundVehicle extends RigidBody {
     const tIn = running ? input.pitch : 0;
     this.throttle += clamp(tIn - this.throttle, -dt * 2.2, dt * 2.2);
     this.steer += clamp(input.roll - this.steer, -dt * 3, dt * 3);
-    const braking = input.collective > 0.2 || this.brake;
 
     const m = this.mass();
     const fwd = this.fwd, right = this.right;
     const vFwd = this.vel.dot(fwd);
+    // The driver's foot is on the brake once it has all but stopped, or anything on wheels would roll off down the least slope.
+    const braking = input.collective > 0.2 || this.brake || (Math.abs(this.throttle) < 0.05 && Math.abs(vFwd) < 0.9);
     const top = (d.perf.topSpeedKmh / 3.6), rev = d.perf.reverseKmh / 3.6;
     // Power to the ground, as force: P / v, capped by what the engine can push at walking pace.
     // Tuned up from the real engines (POWER_GAIN) so a drive across the map takes a minute, not five.

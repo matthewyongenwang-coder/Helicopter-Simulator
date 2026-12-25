@@ -320,6 +320,7 @@ export class Effects {
   private wakesUsed = 0;
   private wakeTex: THREE.Texture | null = null;
   private lastLight = 1;
+  private readonly arc = { left: 0, burn: false, u: 0, v: 0, y: 0, owed: 0 };
   private ownTrail: TrailState = { smoke: 0, fire: 0 };
   private wasDestroyed = false;
   readonly sparks: Sparks;
@@ -367,6 +368,32 @@ export class Effects {
   /** Fire, sparks and glows: additive and self-lit. */
   glow(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, r: number, g: number, b: number, a: number, drag = 1.5, buoy = 0): void {
     this.fire.emit(x, y, z, vx, vy, vz, life, s0, s1, r, g, b, a, drag, buoy);
+  }
+
+  /** A welder at work on a hull: a hard blue-white point that stutters, sparks falling from it, a little smoke. */
+  weld(w: { on: boolean; x: number; y: number; z: number; hx: number; hz: number; heading: number }, dt: number): void {
+    if (!w.on) return;
+    const r = this.rnd, A = this.arc;
+    A.left -= dt;
+    if (A.left <= 0) {
+      // A seam at a time, somewhere along either side or an end.
+      A.left = 0.9 + 1.4 * r();
+      A.burn = !A.burn;
+      const side = r() < 0.5 ? -1 : 1, end = r() < 0.25;
+      A.u = end ? w.hx * (r() * 1.4 - 0.7) : side * w.hx * 1.01;
+      A.v = end ? side * w.hz * 1.01 : w.hz * (r() * 1.4 - 0.7);
+      A.y = -0.35 + 0.9 * r();
+    }
+    if (!A.burn) return;
+    const c = Math.cos(w.heading), s = Math.sin(w.heading);
+    const x = w.x + A.u * c - A.v * s, z = w.z + A.u * s + A.v * c, y = w.y + A.y;
+    if (r() < 0.75) this.fire.emit(x, y, z, 0, 0, 0, 0.05, 0.16 + 0.3 * r(), 0.1, 0.75, 0.88, 1, 0.9, 0, 0);
+    A.owed += dt * 55;
+    for (; A.owed >= 1; A.owed--) {
+      const a = r() * Math.PI * 2, k = 0.6 + 2.2 * r();
+      this.fire.emit(x, y, z, Math.cos(a) * k, 0.4 + 2 * r(), Math.sin(a) * k, 0.25 + 0.45 * r(), 0.035, 0.012, 1, 0.72, 0.32, 1, 0.6, -9);
+    }
+    if (r() < dt * 7) this.soft.emit(x, y + 0.1, z, 0, 0.5, 0, 1.6, 0.1, 0.8, 0.72, 0.74, 0.78, 0.14, 0.6, 0.6);
   }
 
   /** Forget everything in flight (after a respawn). */
