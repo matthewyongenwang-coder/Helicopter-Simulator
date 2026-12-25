@@ -33,6 +33,8 @@ export interface SkyUniforms {
   uGroundColor: { value: THREE.Color };
   uOvercast: { value: number };
   uStars: { value: number };
+  /** How much of the sun's (or moon's) disc is in view: 0 with a mushroom cloud in front of it. */
+  uDisc: { value: number };
 }
 
 const DAY_ZENITH = new THREE.Color(0.14, 0.32, 0.72);
@@ -61,6 +63,7 @@ export class Sky {
     uGroundColor: { value: new THREE.Color() },
     uOvercast: { value: 0 },
     uStars: { value: 0 },
+    uDisc: { value: 1 },
   };
   readonly sun = new THREE.DirectionalLight(0xffffff, 3);
   readonly hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
@@ -91,7 +94,7 @@ export class Sky {
         }`,
       fragmentShader: /* glsl */ `
         ${SKY_GLSL}
-        uniform float uStars;
+        uniform float uStars, uDisc;
         varying vec3 vDir;
         float hash13(vec3 p) {
           p = fract(p * 0.1031);
@@ -103,7 +106,7 @@ export class Sky {
           vec3 c = skyColor(d);
           float s = dot(d, uSunDir);
           // Sun (or moon) disc.
-          c += uSunColor * smoothstep(0.99955, 0.9998, s) * 26.0 * (1.0 - uOvercast);
+          c += uSunColor * smoothstep(0.99955, 0.9998, s) * 26.0 * (1.0 - uOvercast) * uDisc;
           // Stars.
           if (uStars > 0.01 && d.y > 0.0) {
             vec3 q = d * 420.0;

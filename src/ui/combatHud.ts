@@ -151,7 +151,7 @@ export class CombatHud {
   private cardFor: CompoundState | null = null;
   private cardTimer = 0;
   /** Top-of-screen stack: the compound card above the supply card. */
-  private top = el('div', { class: 'hud-topstack' });
+  readonly top = el('div', { class: 'hud-topstack' });
   private hideTimers = new WeakMap<HTMLElement, number>();
   private toastTimer = 0;
 
@@ -268,6 +268,7 @@ export class CombatHud {
         else if (e.none) this.say('No lock · put the sight on the ground, airborne', 'warn');
         else this.say('Orbit broken off · sensor released', 'info');
       }
+      else if (e.type === 'nukeHeld') this.say(e.why, 'warn');
       else if (e.type === 'empty') {
         const msg = e.weapon === 'grenades' ? 'No more of those grenades' : e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'bombs' ? 'No bombs left' : e.weapon === 'missile' ? (c.loadout.missile?.guidance === 'drone' ? 'No drones left' : c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
         // Point the way to a reload, once in a while.
@@ -589,7 +590,7 @@ export class CombatHud {
       this.pipper.style.transform = `translate(${x}px, ${y}px)`;
       this.pipper.classList.toggle('edge', off);
       this.pipper.classList.toggle('hot', hot);
-      const t = `${S.t.toFixed(1)} s`;
+      const t = S.nuke ? `Ground zero · ${Math.round(S.t)} s` : `${S.t.toFixed(1)} s`;
       this.pipperLabel.textContent = hot ? `Release · ${S.target}` : t;
       // Reticle to pipper.
       const rx = ((1 + f.aimNdcX) / 2) * W, ry = ((1 - f.aimNdcY) / 2) * H;

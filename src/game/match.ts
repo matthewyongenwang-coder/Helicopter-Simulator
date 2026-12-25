@@ -1,3 +1,4 @@
+import { NUKE } from '../data/nuke';
 import { GAME_MODES, type GameModeId } from '../data/modes';
 import { kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { FIGHTER_START_X, HEAVY_START_X, type Arena, type Zone } from '../world/arena';
@@ -203,6 +204,24 @@ export class Match {
       this.dirty = true;
       this.checkEnd();
     }
+  }
+
+  /**
+   * A nuclear bomb has burst: nobody holds anything any more. Every zone is neutral, both flags are
+   * back home, and the side that dropped it takes what the mode gives for one (NUKE.bonus).
+   */
+  nuke(team: Team | null, name: string): void {
+    const s = this.state;
+    if (s.ended) return;
+    s.zones.fill(0);
+    s.owners.fill(-1);
+    s.flags = [this.homeFlag(0), this.homeFlag(1)];
+    this.dirty = true;
+    if (team === null) return;
+    const n = NUKE.bonus[this.mode] ?? 0;
+    s.scores[team] += n;
+    this.events.push({ type: 'score', team, text: `${name} dropped the B53 · +${n}` });
+    this.checkEnd();
   }
 
   /** Advance the host's match by `dt`: zones, flags, the clock. */

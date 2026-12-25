@@ -1,5 +1,6 @@
 import { ColliderKind } from '../world/structures';
-import { BATTERY_ARC, CHAFF, COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, PVP, SEEKER, SUPPLY, type ArtilleryRound, type BombKind, type BombSpec, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
+import { BATTERY_ARC, CHAFF, COMPOUNDS, ENEMY, FLARES, LOADOUTS, matchLoadout, nukeLoadout, PVP, SEEKER, SUPPLY, type ArtilleryRound, type BombKind, type BombSpec, type EnemyGun, type Loadout, type MissileSpec } from '../data/weapons';
+import { nukeImpact } from '../data/nuke';
 import { compoundsNear, PART_TYPES, type CompoundPart, type CompoundSite, type PartType } from '../world/compounds';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
@@ -30,7 +31,7 @@ const WALL = { height: 2.4, half: 0.75 };
 /** A target this close to where the bombs would fall (m) makes it a bomb run. */
 const BOMB_RUN = 1500;
 /** Bomb models as other pilots' games are told them: a fired round's tracer field is BOMB_CODE + its index. */
-export const BOMB_KINDS: readonly BombKind[] = ['mk82', 'mk84', 'cbu', 'jdam', 'mop', 'bomblet'];
+export const BOMB_KINDS: readonly BombKind[] = ['mk82', 'mk84', 'cbu', 'jdam', 'mop', 'bomblet', 'nuke'];
 export const BOMB_CODE = 10;
 
 /** The aircraft as combat sees it, at this frame's render pose. */
@@ -336,6 +337,8 @@ export interface BombSight {
   target: string | null;
   /** On a bomb run: a compound or another pilot stands near the impact point. */
   run: boolean;
+  /** The nuclear bomb is selected: `t` is the time to its burst, and `radius` how far it kills. */
+  nuke: boolean;
 }
 
 /** Another pilot's missile, flown by their game and followed here from its reported track. */
@@ -440,6 +443,9 @@ export type CombatEvent =
   | { type: 'artyLaunch'; x: number; y: number; z: number; heavy: boolean }
   | { type: 'artyImpact'; x: number; y: number; z: number; heavy: boolean }
   | { type: 'bombRelease'; x: number; y: number; z: number; kind?: BombKind }
+  /** The nuclear bomb left the bay, with this position and velocity; or it stayed aboard, and why. */
+  | { type: 'nukeRelease'; x: number; y: number; z: number; vx: number; vy: number; vz: number }
+  | { type: 'nukeHeld'; why: string }
   /** The bomb selector moved to another type (by hand, or because the last one ran out). */
   | { type: 'bombSelect'; name: string; left: number }
   /**
@@ -579,6 +585,10 @@ export class Combat {
   reloading = 0;
   /** Bombs left of each type in the loadout, and the type selected. */
   bombStock: number[] = [];
+  /** The B-52 is to carry the nuclear bomb (its password has been given); read by arm(). */
+  nuke = false;
+  /** Why the nuclear bomb cannot be let go just now, for the pilot (see NukeWar); null: free to drop. */
+  nukeHold: (() => string | null) | null = null;
   bombType = 0;
   /** Bombs left of the selected type. */
   get bombsLeft(): number {
@@ -598,7 +608,7 @@ export class Combat {
     return this.loadout.bombs?.[this.bombType];
   }
   /** Where a bomb released now would land (aircraft with bombs aboard). */
-  readonly bombSight: BombSight = { on: false, x: 0, y: 0, z: 0, t: 0, radius: 0, target: null, run: false };
+  readonly bombSight: BombSight = { on: false, x: 0, y: 0, z: 0, t: 0, radius: 0, target: null, run: false, nuke: false };
   destroyedCount = 0;
   /** Seconds of combat so far: the clock compound rebuilds run on. */
   time = 0;
@@ -671,7 +681,8 @@ export class Combat {
 
   /** Load the weapons for an aircraft and clear everything in the air (a fresh spawn). */
   arm(aircraftId: string): void {
-    const base = LOADOUTS[aircraftId] ?? { flares: 30, salvo: 4, dispensers: [[-1, -0.5, 1.5], [1, -0.5, 1.5]] };
+    const stock = LOADOUTS[aircraftId] ?? { flares: 30, salvo: 4, dispensers: [[-1, -0.5, 1.5], [1, -0.5, 1.5]] };
+    const base = this.nuke && aircraftId === 'b52' ? nukeLoadout(stock) : stock;
     this.perk = perkEffects(aircraftId);
     this.loadout = perkLoadout(aircraftId, this.matchRules ? matchLoadout(aircraftId, base) : base);
     this.mountBase = null;
@@ -2049,6 +2060,15 @@ export class Combat {
       this.stickLeft = 0;
       return;
     }
+    if (B.kind === 'nuke') {
+      const why = this.nukeHold?.();
+      if (why) {
+        this.stickLeft = 0;
+        this.bombTimer = 0.5;
+        this.events.push({ type: 'nukeHeld', why });
+        return;
+      }
+    }
     // Which one of this type it is picks its rack: the model empties the same racks in the same order.
     const k = B.count - this.bombStock[t];
     this.bombStock[t]--;
@@ -2057,6 +2077,12 @@ export class Combat {
     const st = B.from?.length ? B.from[k % B.from.length] : [k % 2 ? 1.4 : -1.4, -0.9, 0];
     const o = this.rotate(p, st[0], st[1], st[2], this.v);
     const x = p.x + o[0], y = p.y + o[1], z = p.z + o[2], vy = p.vy - BOMB_EJECT;
+    // The nuclear bomb is not one of this aircraft's rounds: it falls, and bursts, in everybody's game (see NukeWar).
+    if (B.kind === 'nuke') {
+      this.events.push({ type: 'nukeRelease', x, y, z, vx: p.vx, vy, vz: p.vz }, { type: 'bombRelease', x: p.x, y: p.y, z: p.z, kind: B.kind });
+      if (this.bombStock[t] <= 0 && this.bombType === t) this.selectBomb(false);
+      return;
+    }
     const hit = this.bombImpact(x, y, z, p.vx, vy, p.vz);
     // Guided: it takes the target nearest where it would have fallen, and steers for it.
     const aim = B.guided && hit ? this.targetPoint(hit[0], hit[1], hit[2], B.guided.reach) : null;
@@ -2270,6 +2296,20 @@ export class Combat {
     this.sightTimer -= dt;
     if (this.sightTimer > 0 && S.on) return;
     this.sightTimer = 1 / 30;
+    S.nuke = B.kind === 'nuke';
+    if (S.nuke) {
+      // Under its parachutes it drops well short of where a plain bomb would; the doors stand open while it is selected.
+      this.sightTimer = 0.1;
+      const at = nukeImpact({ x: p.x, y: p.y - 0.9, z: p.z, vx: p.vx, vy: p.vy - BOMB_EJECT, vz: p.vz, age: 0, chute: 0, landed: false }, (x, z) => this.surface(x, z));
+      S.on = S.run = p.agl > 30;
+      S.x = at.x;
+      S.y = at.y;
+      S.z = at.z;
+      S.t = at.t;
+      S.radius = B.radius;
+      S.target = null;
+      return;
+    }
     const hit = this.bombImpact(p.x, p.y - 0.9, p.z, p.vx, p.vy - BOMB_EJECT, p.vz);
     // Too low for a fall to mean anything (taxiing, or just off the runway).
     if (!hit || hit[3] < 1.2) {

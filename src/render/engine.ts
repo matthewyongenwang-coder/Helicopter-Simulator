@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GRAPHICS, TERRAIN_LOD, type GraphicsPreset, type QualityName } from '../data/graphics';
 import { installAtmosphere } from './atmosphere';
+import { installNukeWarp } from './nukeWarp';
 import { DynamicResolution } from './dynamicResolution';
 import { NightVision } from './nightVision';
 import { ThermalSensor } from './thermal';
@@ -8,6 +9,7 @@ import { PostFX } from './postfx';
 
 // Sun-lit haze for every fogged material: must be in place before any is compiled.
 installAtmosphere();
+installNukeWarp();
 
 /**
  * Renderer, scene, camera and the floating origin.
@@ -47,6 +49,8 @@ export class Engine {
   /** Sun direction (world) and its colour × strength, shared with particle lighting. Set by the sky. */
   readonly sunDir = { value: new THREE.Vector3(0.4, 0.7, 0.5).normalize() };
   readonly sunColor = { value: new THREE.Color(1, 1, 1) };
+  /** How much of the sun is in view past a mushroom cloud, which leaves nothing in the depth buffer for the glare to go by. */
+  sunSeen = 1;
   /** Linear multiplier on fire and other self-lit effects: bright enough to bloom when post is on. */
   readonly hdrGain = { value: 1 };
   /** A flash over the whole frame (big blasts), linear; decays on its own. */
@@ -152,6 +156,11 @@ export class Engine {
     await done.catch(() => {});
   }
 
+  /** Does the picture go through the pass that shows `flash`? (Not at low quality, nor through the goggles or a sensor.) */
+  get showsFlash(): boolean {
+    return !!this.postfx && !this.sensor.on && !this.nightVision.enabled;
+  }
+
   /** Draw a frame, through the night-vision goggles when they are on. */
   render(dt = 0, daylight = 1): void {
     const flash = this.flash;
@@ -184,7 +193,7 @@ export class Engine {
     const c = this.sunColor.value;
     const strength = Math.max(c.r, c.g, c.b);
     const onScreen = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(this.tmp.x), Math.abs(this.tmp.y)), 1.0, 1.6);
-    const amount = facing > 0 ? THREE.MathUtils.smoothstep(facing, 0.0, 0.5) * onScreen * Math.min(1, strength) * THREE.MathUtils.smoothstep(sun.y, -0.02, 0.08) : 0;
+    const amount = facing > 0 ? THREE.MathUtils.smoothstep(facing, 0.0, 0.5) * onScreen * Math.min(1, strength) * THREE.MathUtils.smoothstep(sun.y, -0.02, 0.08) * this.sunSeen : 0;
     this.postfx.render(this.scene, cam, {
       dt,
       exposure: this.renderer.toneMappingExposure,

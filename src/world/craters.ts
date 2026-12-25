@@ -101,7 +101,7 @@ export class CraterField {
    * breaks the sides back as it goes, so the pit widens as it deepens.
    */
   blast(x: number, z: number, r: number, depth: number, scorch: number): Crater {
-    const hole = Math.max(0, -this.delta(x, z));
+    const hole = Math.max(0, (this.deep?.(x, z) ?? 0) - this.delta(x, z));
     return this.add(x, z, r * (1 + Math.min(1.1, (0.32 * hole) / depth)), depth * (1 + Math.min(0.35, 0.1 * hole)), scorch);
   }
 
@@ -122,16 +122,20 @@ export class CraterField {
     this.add(x, z, r, depth, 0.15);
   }
 
+  /** Ground moved by something far bigger than a crater here (a nuclear burst): added to everything else. */
+  deep: ((x: number, z: number) => number) | null = null;
+
   /** Height change at a point (negative is lower). */
   delta(x: number, z: number): number {
+    const big = this.deep ? this.deep(x, z) : 0;
     const list = this.grid.get(tileKey(Math.floor(x / CELL), Math.floor(z / CELL)));
-    if (!list) return 0;
+    if (!list) return big;
     let dy = 0;
     for (const c of list) {
       const d = ragged(c.r, c.depth, x - c.x, z - c.z, Math.hypot(x - c.x, z - c.z));
       if (d < c.r * REACH) dy += craterProfile(c, d);
     }
-    return Math.max(-MAX_DIG, dy);
+    return big + Math.max(-MAX_DIG, dy);
   }
 
   /** Craters whose reach covers the cell around a point. */

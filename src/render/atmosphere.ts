@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NUKE_FX } from './nukeWarp';
 
 /**
  * Aerial perspective for every fogged material.
@@ -21,6 +22,19 @@ export const FOG_SUN = {
   layers: { x: 1400, y: 0.00012, z: 55 },
 };
 
+/**
+ * Light from a lamp scattered toward the eye along a line of sight of length `reach`, in plain
+ * even air: the closed form of the inverse-square integral. `to` is the lamp from the eye.
+ */
+export const AIRLIGHT_GLSL = /* glsl */ `
+float lampAirlight( vec3 to, vec3 dir, float reach ) {
+  float along = dot( to, dir );
+  // Never nearer than the fireball's own size, so it does not blow up behind it.
+  float off = sqrt( max( dot( to, to ) - along * along, 0.0 ) + 1.4e6 );
+  return ( atan( ( reach - along ) / off ) + atan( along / off ) ) / off * 1000.0;
+}
+`;
+
 let patched = false;
 
 /** Install the sun-lit fog. Must run before any fogged material is created. */
@@ -31,6 +45,8 @@ export function installAtmosphere(): void {
     fogSunDir: { value: FOG_SUN.dir },
     fogSunColor: { value: FOG_SUN.color },
     fogLayers: { value: FOG_SUN.layers },
+    fogLamp: { value: NUKE_FX.lamp },
+    fogLampColor: { value: NUKE_FX.lampColor },
   };
   Object.assign(THREE.UniformsLib.fog, extra);
   for (const lib of Object.values(THREE.ShaderLib)) {
@@ -57,8 +73,11 @@ export function installAtmosphere(): void {
   uniform vec3 fogSunDir;
   uniform vec3 fogSunColor;
   uniform vec3 fogLayers;
+  uniform vec4 fogLamp;
+  uniform vec3 fogLampColor;
   varying float vFogDepth;
   varying vec3 vFogDir;
+  ${AIRLIGHT_GLSL}
   #ifdef FOG_EXP2
     uniform float fogDensity;
   #else
@@ -100,6 +119,10 @@ export function installAtmosphere(): void {
     vec3 fogCol = fogColor;
   #endif
   gl_FragColor.rgb = mix( gl_FragColor.rgb, fogCol, fogFactor );
+  #ifdef FOG_EXP2
+    // A nuclear fireball lights up the air itself: its light scattered into this line of sight.
+    if ( fogLamp.w > 0.0 ) gl_FragColor.rgb += fogLampColor * lampAirlight( fogLamp.xyz - cameraPosition, vFogDir / max( fogDist, 1e-3 ), fogDist ) * fogLamp.w;
+  #endif
 #endif
 `;
 }

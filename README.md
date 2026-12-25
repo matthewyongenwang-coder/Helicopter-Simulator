@@ -170,7 +170,7 @@ The launcher's rocket drops with distance (the sight shows the range). The missi
 ## The admin Osprey
 
 At the bottom of the Hangar, behind a password. Pick it, type the password and it is yours;
-this browser remembers. The check (`src/data/admin.ts`) runs in the browser, so it keeps out
+the game asks again each time the page loads. The check (`src/data/admin.ts`) runs in the browser, so it keeps out
 friends, not anyone who reads the code.
 
 | Key | Shape | What moves |
@@ -183,6 +183,35 @@ Go to jet from the air. Go to ground vehicle from a low, slow hover or on the gr
 itself down. From the ground it needs room for its rotors before it will take off. Press another
 key halfway through and it turns round from where it has got to. It flies as a real
 helicopter, jet or ground vehicle in each shape, with that shape's keys.
+
+## The admin nuclear bomb
+
+The B-52 can carry one B53, a real 9 megaton bomb. On the B-52's page in the Hangar, type the
+password under **Special weapon**. It goes in the bay in place of the Mk 84s and the MOP;
+**Unload** takes it out again. It has a password of its own, asked for each time the page loads.
+
+1. Press **T** until the B53 is selected. The sight shows ground zero and how long the fall takes.
+2. Press **Y** to drop it. It comes down on parachutes and bursts 40 to 50 s later.
+3. Fly straight on. From 1,300 m up at full speed you are far enough out when the shock arrives.
+
+| Distance from ground zero | What happens |
+|---|---|
+| 0–2.2 km | The fireball. Nothing is left but a crater 840 m across |
+| to 6.5 km | Everything is flattened, concrete too |
+| to 14.5 km | Every vehicle, aircraft and person dies when the shock arrives; buildings are rubble, forests lie flat |
+| to 28 km | Damage and a hard shake for aircraft, thinning out with distance |
+
+In a match:
+
+- Everyone hears sirens and sees a countdown, how far they are from ground zero and how far they have to get.
+- The bomb can be shot down on its way. That is the other side's best answer to it.
+- It wipes the board: every zone is neutral again and flags go home. The side that dropped it gets a bonus:
+  5 in Team Deathmatch, 60 in King of the Hill, 1 in Capture the Flag, 80 in Domination.
+- It does not spare your own side, but killing them scores nothing.
+- The next one has to wait 3 minutes. Whoever joins later finds the ruins, and a new round puts everything back.
+- Runways, pads and bridges stay usable, so both sides can carry on.
+
+In a singleplayer world that others have joined, a bomb with PvP off destroys the country but not the other players.
 
 It carries four miniguns that fire 100 rounds a second between them, each round as strong as the
 AC-130's howitzer shell (999,999 of them), and missiles that never run out and lock on
@@ -545,7 +574,7 @@ covers what was verified, the design decisions and the known issues.
   damage, the seven aircraft against each other, seeded worlds, settlements and bridges,
   weather and turbulence, compound placement, aiming and missile lock, enemy fire, flares,
   destroying a compound, its rebuild, ripple fire, every vehicle's perks, the Osprey's
-  changes of shape and its password, crater digging,
+  changes of shape and its password, the nuclear bomb and what it does to a match, crater digging,
   building damage, the baked sounds, the multiplayer wire format, and squads of soldiers walking
   into the city and through compound gates on 20 seeds, and shooting: hits, blasts, cover,
   friendly fire, squad against squad, compound garrisons, and squads riding in
@@ -567,6 +596,8 @@ covers what was verified, the design decisions and the known issues.
 - `node tests/e2e/models.mjs mbt` photographs a vehicle's model from all sides and inside. Name any vehicles.
 - `node tests/e2e/openworld.mjs` opens a singleplayer world to a second player through a local relay, with PvP off and then on.
 - `node tests/e2e/footmatch.mjs` has two players on foot in one match, healing and smoke included, through a local relay.
+- `node tests/e2e/nuke.mjs` unlocks the nuclear bomb in the menu, drops it in a match on another player, and has a third
+  join afterwards, then one in a shared world with PvP off, through a local relay. Add `match` or `coop` for just one.
 - `node tests/e2e/chat.mjs` has two players write to each other through a local relay.
 - `node tests/e2e/matchsquads.mjs` has two players share the squads of one Domination match, through a
   relay running locally (`RELAY=ws://localhost:8787`).

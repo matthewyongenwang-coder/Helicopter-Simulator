@@ -117,6 +117,8 @@ export class Minimap {
   supplies: { x: number; z: number }[] = [];
   /** Runways to draw (every airfield, whatever is being flown or driven). */
   runways: { x: number; z: number; heading: number; length: number }[] = [];
+  /** A nuclear bomb's ground zero (falling, or burst and its shock still running): how far it kills, and how far the shock has got. */
+  zero: { x: number; z: number; kill: number; shock: number } | null = null;
   /** Other pilots in a multiplayer room: position, heading (rad, clockwise from north) and whether shot down. */
   pilots: { x: number; z: number; heading: number; dead: boolean; color?: string; /** A friendly repair truck. */ fixes?: boolean }[] = [];
   /** Drones of ours in the air (and team mates'). */
@@ -319,6 +321,37 @@ export class Minimap {
       c.roundRect(px - 3.2, py - 0.2, 6.4, 4.2, [2.4, 2.4, 0.6, 0.6]);
       c.stroke();
       c.fill();
+    }
+
+    // A nuclear bomb: everything inside the ring dies. The white ring is the shock on its way out.
+    if (this.zero) {
+      const Z = this.zero, px = mx(Z.x), py = my(Z.z), r = (m: number) => Math.abs(mx(Z.x + m) - px);
+      c.beginPath();
+      c.arc(px, py, r(Z.kill), 0, Math.PI * 2);
+      c.fillStyle = 'rgba(255,90,74,0.24)';
+      c.fill();
+      c.strokeStyle = '#ff5a4a';
+      c.lineWidth = 2;
+      c.stroke();
+      if (Z.shock > 0) {
+        c.beginPath();
+        c.arc(px, py, r(Z.shock), 0, Math.PI * 2);
+        c.strokeStyle = '#ffffff';
+        c.lineWidth = 2.5;
+        c.stroke();
+      }
+      const ex = Math.max(8, Math.min(S - 8, px)), ey = Math.max(8, Math.min(S - 8, py));
+      c.beginPath();
+      c.moveTo(ex, ey - 6);
+      c.lineTo(ex + 6, ey);
+      c.lineTo(ex, ey + 6);
+      c.lineTo(ex - 6, ey);
+      c.closePath();
+      c.fillStyle = '#ff5a4a';
+      c.strokeStyle = 'rgba(0,0,0,0.8)';
+      c.lineWidth = 1.5;
+      c.fill();
+      c.stroke();
     }
 
     // Other pilots: blue arrows (team colours in a match), pinned to the edge when out of range.

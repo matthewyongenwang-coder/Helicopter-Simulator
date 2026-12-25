@@ -794,7 +794,9 @@ export class CombatView {
 
     const S = this.combat.bombSight;
     const on = S.on;
-    this.sightRing.visible = this.sightCross.visible = on;
+    // (A nuclear bomb's circle would take in the whole view: only the cross marks its ground zero.)
+    this.sightCross.visible = on;
+    this.sightRing.visible = on && !S.nuke;
     if (!on) return;
     const d = Math.hypot(S.x - this.cam.x, S.y - this.cam.y, S.z - this.cam.z);
     // About three pixels of line wherever it is seen from.
@@ -802,7 +804,7 @@ export class CombatView {
     this.sightRing.position.set(S.x - o.x, S.y + 0.6, S.z - o.z);
     this.sightRing.scale.setScalar(S.radius);
     this.sightCross.position.copy(this.sightRing.position);
-    this.sightCross.scale.setScalar(Math.max(S.radius * 0.5, d * 0.03));
+    this.sightCross.scale.setScalar(Math.max(S.nuke ? 0 : S.radius * 0.5, d * 0.03));
     this.sightMat.color.setHex(S.target ? 0xff453a : 0xffffff);
   }
 

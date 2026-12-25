@@ -1,3 +1,5 @@
+import { NUKE, shockTime } from './data/nuke';
+import { NukeHud } from './ui/nukeHud';
 import { FlightAudio, OWN_BLAST } from './audio/audio';
 import { BlastLog, type Blast } from './audio/blasts';
 import { isAdminVehicle, kindOf, VEHICLES } from './data/vehicles';
@@ -29,7 +31,6 @@ import { PVP_RULE, TitleScreen } from './ui/title';
 import { Match, TEAM_COLORS, type Team } from './game/match';
 import { MatchHud } from './ui/matchHud';
 import { MatchView } from './render/matchView';
-import { OUT_OF_BOUNDS } from './game/game';
 import { SquadMatch } from './game/squadMatch';
 import { present } from './game/squads';
 import { squadLine } from './data/squadLines';
@@ -321,12 +322,14 @@ menu = new Menu(menuRoot, {
   settings,
   starts: (kind) => game.starts(kind),
   preview: (id, start) => {
+    game.nukeLoaded = settings.nuke && settings.nukeLoaded;
     game.lastLoad = loadOf(id);
     // Behind the menu every vehicle sits in the hangar; only the choice matters here.
     game.spawn(VEHICLES[id], start ?? game.findSpawn(kindOf(VEHICLES[id])), 0, 0, loadOf(id));
     game.setMode('menu');
   },
   fly: (id, start) => {
+    game.nukeLoaded = settings.nuke && settings.nukeLoaded;
     game.lastLoad = loadOf(id);
     // In a match the team decides the base: settle it before the first spawn.
     mp?.ensureTeam();
@@ -393,6 +396,12 @@ const hud = new Hud(ui, game.world, game.pool, (x, z, r) => game.helipads(x, z, 
 
 const combatHud = new CombatHud(ui, hud.pills);
 const footHud = new FootHud(ui);
+const nukeHud = new NukeHud(ui, combatHud.top);
+/** Whose nuclear bomb it is. */
+const nukeOwner = (by: number, mine: boolean) => {
+  const p = mp?.peers.get(by);
+  return { name: mine ? 'yours' : p?.name ?? 'dropped by a pilot who has left', friend: mine || (!!p && game.friend(p.team)) };
+};
 game.foot.say = (text, tone) => combatHud.say(text, tone);
 game.drones.say = (text, tone) => combatHud.say(text, tone);
 /** Where a player is (this one or another), for flags carried in capture the flag. */
@@ -576,6 +585,17 @@ function combatAudio(dt: number): void {
     }
   }
   for (const b of blastLog.heard(audioClock, blasts)) audio.boom(Math.hypot(b.x - ear.x, b.y - ear.y, b.z - ear.z), b.size, side(b.x, b.y, b.z));
+  // The nuclear bomb is heard from where the camera is: the shock comes to it, wherever the player lies.
+  audio.siren(game.mode === 'fly' && !game.paused && !!game.nukes.bomb && game.nukes.bomb.fall.age > 1.2);
+  for (const e of game.nukeEvents) {
+    const w = game.rig.world, off = (p: { x: number; y: number; z: number }) => Math.hypot(p.x - w.x, p.y - w.y, p.z - w.z);
+    if (e.type === 'release') {
+      if (e.bomb.mine) audio.nukeRelease();
+    } else if (e.type === 'chute') audio.nukeChute(off(e.bomb.fall));
+    else if (e.type === 'burst') audio.nukeFlash(off(e.blast), Math.max(0, shockTime(off(e.blast)) - e.blast.t));
+    else if (e.type === 'shock') audio.nukeShock(e.r);
+    else if (e.type === 'defused') audio.boom(off(e.bomb.fall), 2);
+  }
   for (const e of game.transportEvents) {
     const line = squadLine(e);
     if (line) {
@@ -722,6 +742,7 @@ const fireMap = new FireMap(overlays, {
     m.objectives = hud.minimap.objectives;
     m.rescue = hud.minimap.rescue;
     m.squads = hud.minimap.squads;
+    m.zero = hud.minimap.zero;
   },
   onOpenChange: (open) => {
     if (open) releaseMouse();
@@ -869,10 +890,14 @@ game.onFrame = (dt) => {
         });
       }
     }
+    nukeHud.update({
+      war: game.nukes, events: game.nukeEvents, x: h.pos.x, z: h.pos.z, alive: !h.destroyed, white: game.engine.showsFlash ? 0 : game.nukeView.white,
+      spared: (b) => game.spared(b), owner: nukeOwner, say: (text, kind) => combatHud.say(text, kind), project,
+    });
     if (game.match && matchHud) {
       matchHud.visible = true;
       matchHud.update({
-        match: game.match, team: game.team, outside: game.outside, outLimit: OUT_OF_BOUNDS, project,
+        match: game.match, team: game.team, outside: game.outside, outLimit: game.outLimit, project,
         ground: (x, z) => Math.max(0, game.env.ground(x, z)), carrierAt, myId: mp?.client.id ?? -1,
       });
       for (const e of game.match.takeEvents()) {
@@ -900,6 +925,10 @@ game.onFrame = (dt) => {
         ...game.squads.squads.filter((q) => q.team === game.combat.side && !q.stranded && present(q)),
         ...game.spotting.seen.map((o) => o.q),
       ].map((q) => ({ x: q.x, z: q.z, color: TEAM_COLORS[q.team === 0 ? 0 : 1] }));
+      {
+        const b = game.nukes.bomb, q = game.nukes.blasts.at(-1);
+        hud.minimap.zero = b ? { x: b.at.x, z: b.at.z, kill: NUKE.kill, shock: 0 } : q && !q.old && q.shock < NUKE.reach ? { x: q.x, z: q.z, kill: NUKE.kill, shock: q.shock } : null;
+      }
       hud.minimap.supplies = game.supply.sites;
       hud.minimap.drones = game.combat.missiles.filter((m) => m.drone || (m.theirs && !m.theirs.foe)).map((m) => ({ x: m.x, z: m.z, heading: m.drone ? m.drone.yaw : Math.atan2(m.dx, -m.dz), mine: !!m.drone }));
       hud.minimap.runways = game.world.airfieldsNear(h.pos.x, h.pos.z, 40000);
@@ -909,7 +938,10 @@ game.onFrame = (dt) => {
       const me = h.pos;
       pilotTags.update([...mp.peers.values()].filter((p) => noticed(p) && p.id !== game.foot.riding).map((p) => ({ name: p.name, up: p.kind === 'foot' ? 1.4 : 7, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed, friend: game.friend(p.team) })), project);
     }
-  } else if (matchHud) matchHud.visible = false;
+  } else {
+    if (matchHud) matchHud.visible = false;
+    nukeHud.hide();
+  }
   chat.update(dt, project);
   netNoteTimer -= dt;
   netTimer -= dt;

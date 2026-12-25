@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { Station } from '../data/aircraftVisual';
 import type { JetData } from '../data/vehicles';
-import { B52_RACKS, LOADOUTS } from '../data/weapons';
+import { B52_RACKS, LOADOUTS, NUKE_BOMB } from '../data/weapons';
+import { buildNuke } from './nukeModel';
 import { B52Cockpit } from './b52Cockpit';
 import type { CockpitFrame } from './cockpit';
 import { boxUV, skinTextures, stationAt } from './heliDetail';
@@ -529,18 +530,26 @@ export function buildB52Model(d: JetData): VehicleModel {
   const bombs: THREE.Object3D[] = [];
   const bombMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.15 });
   const geos = new Map<string, THREE.BufferGeometry>();
-  (LOADOUTS[d.id]?.bombs ?? []).forEach((spec, t) => {
+  (LOADOUTS[d.id]?.bombs ?? []).forEach((spec) => {
     let g = geos.get(spec.kind);
     if (!g) geos.set(spec.kind, (g = bombGeometryOf(spec.kind)));
     (spec.from ?? []).forEach((p, n) => {
       if (n >= spec.count) return;
       const b = new THREE.Mesh(g, bombMat);
       b.position.set(p[0], p[1], p[2]);
-      b.userData = { type: t, n };
+      b.userData = { kind: spec.kind, n };
       exterior.add(b);
       bombs.push(b);
     });
   });
+  // The admin special, in the bay's middle in place of the bombs there: out of sight until it is loaded.
+  const nuke = buildNuke(true);
+  const [nx, ny, nz] = NUKE_BOMB.from![0];
+  nuke.root.position.set(nx, ny, nz);
+  nuke.root.userData = { kind: 'nuke', n: 0 };
+  nuke.root.visible = false;
+  exterior.add(nuke.root);
+  bombs.push(nuke.root);
   for (const sx of [-1, 1]) {
     for (const [beam, len] of [[B52_RACKS.mk82Beam, 9.4], [B52_RACKS.jdamBeam, 7.6]] as const) {
       const x = sx * beam.x, zc = (beam.z[0] + beam.z[beam.z.length - 1]) / 2, w = wingAt(beam.x);
