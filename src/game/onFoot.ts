@@ -33,7 +33,7 @@ export const SEATS = {
 /** What the vehicle someone falls back on is, by kind. */
 const USUAL: Record<FormKind, string> = { heli: 'medium', jet: 'f16', ground: 'humvee' };
 
-/** A vehicle left empty (singleplayer): it waits as it was. */
+/** A vehicle left empty (outside matches): it waits as it was. */
 export interface Parked {
   data: VehicleSpec;
   sim: Simulation;
@@ -44,7 +44,7 @@ export interface Parked {
   age: number;
 }
 
-/** Someone else's vehicle that can be ridden in (matches). */
+/** Someone else's vehicle that can be ridden in: one on this player's side. */
 export interface Lift {
   id: number;
   name: string;
@@ -468,13 +468,13 @@ export class OnFoot {
     const n = this.parked.length;
     for (const p of [...this.parked]) if (!at || Math.hypot(p.sim.body.pos.x - at.x, p.sim.body.pos.z - at.z) < 60) this.scrap(p);
     // Nothing is left for the next vehicle to start inside of.
-    if (this.parked.length < n) this.standing(0);
+    if (this.parked.length < n) this.standing(0, true);
   }
 
   private take(p: Parked): void {
     this.parked.splice(this.parked.indexOf(p), 1);
     // Its empty hull is solid no longer, or it would be thrown out of itself.
-    this.standing(0);
+    this.standing(0, true);
     const g = this.g, pad = this.from?.pad;
     g.takeSeat(p.data, p.sim, p.model);
     g.combat.unstow(p.arms);
@@ -487,9 +487,10 @@ export class OnFoot {
   }
 
   /** Empty vehicles: rotors run down and springs settle, then nothing more is worked out. Solid to whoever walks by. */
-  private standing(dt: number): void {
+  private standing(dt: number, anew = false): void {
     const g = this.g, c = g.env.colliders;
-    if (!g.match) c.clearMoving();
+    // Online, other players' hulls are in that set too, laid out afresh each frame (Multiplayer.solidPeers).
+    if (!g.online || anew) c.clearMoving();
     for (const p of [...this.parked]) {
       const b = p.sim.body;
       if (Math.hypot(b.pos.x - g.renderPos.x, b.pos.z - g.renderPos.z) > 9000) {

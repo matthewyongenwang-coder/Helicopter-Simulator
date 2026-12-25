@@ -231,7 +231,7 @@ games against each other over a line with a delay. Eight squads cost the host un
 
 - `src/sim/soldier.ts`: how someone on foot moves. `src/data/soldiers.ts` and `src/data/arms.ts`: the numbers.
 - `src/game/hands.ts`: three weapons, each with its own magazine. `src/render/handsView.ts` draws them in your hands.
-- `src/game/onFoot.ts`: the view, getting in and out, and the vehicle you left, which waits for you in singleplayer.
+- `src/game/onFoot.ts`: the view, getting in and out, and the vehicle you left, which waits for you in singleplayer (and in a shared world, where the others see it).
 - `src/ui/footHud.ts`: the crosshair opens as your aim does; the launcher's sight gives the range.
 - Enemy squads and compound machine guns shoot at you. They see you from 340 m, or 190 m if you kneel, so there is a way in.
 - In a match: rides with team mates, ropes from their helicopters, and starts beside zones your team holds.

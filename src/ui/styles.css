@@ -2728,7 +2728,7 @@ kbd {
     linear-gradient(90deg, rgba(12, 9, 6, 0.9) 0%, rgba(12, 9, 6, 0.6) 34%, rgba(12, 9, 6, 0.08) 66%, rgba(12, 9, 6, 0) 82%);
   transition: background 320ms ease-out;
 }
-#title.mp .title-shade {
+#title.wide .title-shade {
   background: linear-gradient(90deg, rgba(12, 9, 6, 0.9), rgba(12, 9, 6, 0.72));
 }
 .title-col {
@@ -2912,6 +2912,156 @@ kbd {
   min-height: 2.6em;
   font-size: 0.8125rem;
   color: var(--m-dim);
+}
+/* A switch, its name, and in plain words what it means as it is set now. */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--m-line-hi);
+  border-radius: var(--m-r);
+  background: var(--m-tile);
+  color: inherit;
+  text-align: left;
+  transition: background 140ms ease-out, border-color 140ms ease-out;
+}
+.switch-row:hover {
+  background: var(--m-hover);
+}
+.switch-row[aria-checked='true'] {
+  border-color: rgba(242, 193, 78, 0.42);
+}
+.switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.switch-name {
+  font-size: 1rem;
+  font-weight: 680;
+}
+.switch-note {
+  /* Room for two lines, so the panel does not jump as the words change. */
+  min-height: 2.8em;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--m-dim);
+  text-wrap: pretty;
+}
+/* Flush in the panel like the breakers on a bay wall; the lit side is the same hazard tape as the title's. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 28px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.42);
+  box-shadow: inset 0 0 0 1px var(--m-line-hi);
+  overflow: hidden;
+}
+.switch::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(115deg, var(--m-gold) 0 7px, #17120a 7px 14px);
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  background: #cfc6b4;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  transition: transform 220ms var(--spring), background 140ms ease-out;
+}
+.switch-row:active .switch::after {
+  background: #fff;
+}
+[aria-checked='true'] > .switch::before {
+  opacity: 1;
+}
+[aria-checked='true'] > .switch::after {
+  transform: translateX(24px);
+  background: #fff8e8;
+}
+/* What only matters once others can join unfolds under the switch that lets them. */
+.reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-top: -10px;
+  opacity: 0;
+  transition: grid-template-rows 300ms var(--spring), margin 300ms var(--spring), opacity 180ms ease-out;
+}
+.reveal.on {
+  grid-template-rows: 1fr;
+  margin-top: 0;
+  opacity: 1;
+}
+.reveal-in {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow: hidden;
+}
+.reveal.on .reveal-in {
+  /* The focus ring of what is inside may reach past it. */
+  overflow: visible;
+}
+.title-panel .btn.primary {
+  margin-top: 4px;
+}
+.lobby-rule {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font: 700 0.6875rem/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  letter-spacing: 0.01em;
+  color: #cfe3ff;
+  background: rgba(92, 150, 235, 0.24);
+}
+.lobby-rule.pvp {
+  color: #ffd3c8;
+  background: rgba(226, 88, 62, 0.3);
+}
+.match-rule {
+  margin: 0 4px 6px;
+  font-size: 0.875rem;
+  color: var(--m-dim);
+}
+.player-list {
+  display: flex;
+  flex-direction: column;
+}
+.player {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 4px;
+}
+.player + .player {
+  border-top: 1px solid var(--m-line);
+}
+.player .name {
+  font-weight: 600;
+}
+.player .meta {
+  font-size: 0.8125rem;
+  color: var(--m-dim);
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch::after,
+  .reveal {
+    transition: none;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   #title.open .title-col,

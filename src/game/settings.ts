@@ -17,6 +17,9 @@ export interface Settings {
   weather: string;
   /** Name other pilots see in multiplayer. */
   callsign: string;
+  /** Singleplayer: others may join the world, and whether the players in it can hurt each other. As last chosen on the title screen. */
+  shareWorld: boolean;
+  pvp: boolean;
   /** The admin password has been given since the game loaded. Never saved, so every load asks again. */
   admin: boolean;
 }
@@ -34,6 +37,8 @@ export function defaultSettings(): Settings {
     hour: -1,
     weather: 'auto',
     callsign: `Pilot ${100 + Math.floor(Math.random() * 900)}`,
+    shareWorld: false,
+    pvp: false,
     admin: false,
   };
 }
@@ -50,6 +55,8 @@ export function loadSettings(): Settings {
     if (typeof raw.payload === 'number') s.payload = Math.min(1, Math.max(0, raw.payload));
     if (typeof raw.hour === 'number' && raw.hour >= -1 && raw.hour <= 24) s.hour = raw.hour;
     if (typeof raw.weather === 'string' && (raw.weather === 'auto' || Object.hasOwn(WEATHER, raw.weather))) s.weather = raw.weather;
+    if (typeof raw.shareWorld === 'boolean') s.shareWorld = raw.shareWorld;
+    if (typeof raw.pvp === 'boolean') s.pvp = raw.pvp;
     if (typeof raw.callsign === 'string' && raw.callsign.trim()) s.callsign = raw.callsign.slice(0, 16);
     if (raw.bindings && typeof raw.bindings === 'object') {
       for (const a of Object.keys(s.bindings) as Action[]) {

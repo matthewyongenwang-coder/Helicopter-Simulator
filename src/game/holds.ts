@@ -1,4 +1,4 @@
-import { HOLD } from '../data/squads';
+import { HOLD, SHARE } from '../data/squads';
 import type { Combat, CompoundState } from './combat';
 import { present, type Squad, type SquadSim } from './squads';
 import type { TransportEvent } from './transport';
@@ -12,7 +12,8 @@ export function inYard(c: CompoundState, x: number, z: number): boolean {
 /**
  * Taking and keeping compounds, in singleplayer. Once one has fallen, a friendly squad that has
  * its yard to itself for a while takes it, and the enemy does not come back for as long as
- * there is a squad there. Combat reads `taking` and `held`; nothing else is stored.
+ * there is a squad there. Combat reads `taking` and `held`. In a world shared with other players
+ * each game sees to the compounds its own player and squads are in, and hears about the rest.
  */
 export class Holds {
   private events: TransportEvent[] = [];
@@ -55,11 +56,27 @@ export class Holds {
   /** Where the player is, when they are there on foot. */
   man: { x: number; z: number } | null = null;
 
+  /** Other players' word on compounds they are in, by its id: how far they have got (1: held), and until when that counts. */
+  private theirs = new Map<string, { v: number; until: number }>();
+  private now = 0;
+  /** Compounds this player is taking or holding, with a squad of theirs or in person. */
+  readonly mine = new Set<CompoundState>();
+
+  /** Another player is taking or holding this compound. */
+  told(id: string, v: number): void {
+    this.theirs.set(id, { v, until: this.now + SHARE.stale });
+  }
+
   update(dt: number): void {
     if ((this.timer += dt) < 0.25) return;
     const step = this.timer;
     this.timer = 0;
+    this.now += step;
+    this.mine.clear();
     for (const c of this.combat.compounds.values()) {
+      const word = this.theirs.get(c.site.id), said = word && word.until > this.now ? word.v : 0;
+      // Nobody can stand in the yard of one that has not fallen.
+      if (said > 0 && !c.destroyed) this.combat.applyRemoteCompound(c.site.id);
       if (!c.destroyed) continue;
       const s = c.site;
       // The player on foot counts like a squad.
@@ -67,9 +84,22 @@ export class Holds {
       for (const q of this.sim.squads) {
         if (!present(q)) continue;
         if (q.team === this.combat.side) {
-          if (inYard(c, q.x, q.z)) ours = !!(squad = q.id);
+          // Another player's squad there comes in their word on it.
+          if (!q.remote && inYard(c, q.x, q.z)) ours = !!(squad = q.id);
         }
         else theirs ||= Math.hypot(q.x - s.x, q.z - s.z) < s.half * 1.5 + 20;
+      }
+      if (ours) this.mine.add(c);
+      if (said > 0) {
+        c.taking = Math.max(c.taking, said);
+        if (c.taking >= 1 && !c.held) {
+          c.held = true;
+          this.events.push({ type: 'captured', name: s.name, squad });
+        }
+        if (!ours) {
+          if (said < 1 && !c.held) c.taking = said;
+          continue;
+        }
       }
       if (c.held) {
         if (ours) continue;

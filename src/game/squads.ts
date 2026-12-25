@@ -58,6 +58,8 @@ export interface Squad {
   eager: boolean;
   /** How well they shoot at other squads, 1 being usual. */
   skill: number;
+  /** Another player's game decides about it (a shared singleplayer world, see SquadShare): here it only follows. */
+  remote: boolean;
 }
 
 /** A rope from a helicopter to the ground (Transport moves it): its top end, its foot, and how much of it is out (0–1). */
@@ -192,7 +194,7 @@ export class SquadSim {
   private make(team: 0 | 1, x: number, z: number, heading: number): Squad {
     const y = this.ground(x, z);
     return {
-      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, jog: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null, ride: null, inside: 0, roped: 0, stranded: false, eager: false, skill: 1,
+      id: this.nextId++, team, x, y, z, heading, state: 'hold', run: false, jog: false, alive: (1 << SQUAD.size) - 1, goal: null, blocked: false, target: null, ride: null, inside: 0, roped: 0, stranded: false, eager: false, skill: 1, remote: false,
       soldiers: Array.from({ length: SQUAD.size }, (_, k) => {
         const a = heading + (k / SQUAD.size) * TAU;
         const sx = x + Math.sin(a) * SQUAD.holdRadius, sz = z - Math.cos(a) * SQUAD.holdRadius;
@@ -273,6 +275,12 @@ export class SquadSim {
   bound(q: Squad): { x: number; z: number } | null {
     const p = this.walks.get(q.id)?.path;
     return p?.length ? { x: p[p.length - 2], z: p[p.length - 1] } : null;
+  }
+
+  /** Where it is on its way to, stopped to fight or not, or null. */
+  going(q: Squad): { x: number; z: number } | null {
+    const w = this.walks.get(q.id);
+    return w && (w.job || w.paused || q.state === 'move') ? q.goal : null;
   }
 
   private send(id: number, x: number, z: number, run: boolean, jog = false): void {

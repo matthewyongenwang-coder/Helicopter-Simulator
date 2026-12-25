@@ -46,9 +46,10 @@ try {
 
   // Spawn menu: pages for deploy and the hangar, hover details, selecting an aircraft shows its model, Fly starts the flight.
   if (args.menu !== '0') {
-    // The title screen comes first: Singleplayer opens the deploy menu.
+    // The title screen comes first: Singleplayer, then Start, opens the deploy menu.
     await page.waitForSelector('#title.open');
     await page.click('#title .title-item.sp');
+    await page.click('#title .title-panel:not([hidden]) .btn.primary');
     await page.waitForSelector('#menu.open');
     const cards = await page.$$eval('#menu [aria-label="Vehicles"] .card', (r) => r.map((n) => n.textContent));
     check(cards.length === 24, 'hangar lists all twenty-four vehicles', cards.join(' | '));
@@ -92,6 +93,7 @@ try {
     await page.waitForFunction(() => window.__game && window.__game.ready, null, { timeout: 90000 });
     await page.waitForSelector('#title.open');
     await page.click('#title .title-item.sp');
+    await page.click('#title .title-panel:not([hidden]) .btn.primary');
     await page.waitForSelector('#menu.open');
     await page.click('#menu #tab-hangar');
     await (await card(count - 1)).click();
