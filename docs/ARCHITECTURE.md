@@ -124,10 +124,16 @@ One seed drives everything. All generation is a deterministic function of positi
   flight instruments (`ui/flightDisplay.ts`) are drawn without boxes, as head-up symbology.
 - Audio graph per aircraft: blade-pass thump, turbine whine, wind, warnings. One-shot sounds
   (`audio/synth.ts`) are baked once in `audio/synthWorker.ts` and played from buffers.
+- Ground vehicles: `data/motorSounds.ts` describes each engine, `audio/drivetrain.ts` works out its
+  revs and gear for the ear, and three loops at rising engine speeds are blended to match. Build
+  loops from soft swells, never struck knocks: a beat of sharp knocks is heard as ticking.
+- One event, one sound: `audio/blasts.ts` keeps the biggest of several blasts in one place, and
+  `FlightAudio.impact` treats a contact reported on every physics step as a single knock.
 
 ## Verification
 
 - `npm test`: Vitest physics and world tests (headless, scripted inputs).
+- `node tests/e2e/sound.mjs`: records every ground vehicle's drive to a WAV and fails if one ticks.
 - `npm run e2e`: Playwright loads the built game, checks console errors and frame
   rate, drives a flight, and saves screenshots.
 - `tests/e2e/bench.mjs`: GPU frame cost of fixed scenes, for before and after comparisons.

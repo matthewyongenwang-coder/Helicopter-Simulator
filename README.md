@@ -500,7 +500,8 @@ fly it over flat ground with scripted key presses.
   the fuselage when you move the cyclic. The internal resolution drops by itself when the
   frame rate does, and climbs back.
 - **Audio**: blade slap from noise modulated at each aircraft's blade-passing frequency,
-  turbine whine, gearbox rumble, wind and rain. Gunfire, explosions, impacts and collapses
+  turbine whine, gearbox rumble, wind and rain. Each ground vehicle has its own engine (cylinders,
+  revs, gear changes, or the tank's turbine) over the rumble of its tracks or tyres. Gunfire, explosions, impacts and collapses
   are modelled and baked in a worker at start, then played with distance delay, muffling
   and stereo position. All synthesised.
 

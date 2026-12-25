@@ -403,6 +403,13 @@ graphics quality reloads the page too). Firing its guns at the ground close by f
 Chromium on this machine: about 600 rounds and 50 frames a second. Its 100 bursts a second are
 shown as at most two at a time, or the flashes would hide everything.
 
+## Ground vehicle sound
+
+- The clicking had three causes: a metal knock baked into every diesel firing (50 to 74 a second),
+  track links made of struck steel, and a full crash thud for every physics step a bump lasted.
+  Rebuilt, no vehicle ticks more than once a second in `tests/e2e/sound.mjs`; it was up to 74.
+- Checked by measurement and spectrogram, not against recordings of the real vehicles.
+
 ## Known issues
 
 - The 2 s autohover figure depends on the entry state. On the medium, 10 m/s drift takes

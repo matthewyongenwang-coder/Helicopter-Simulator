@@ -1,4 +1,5 @@
-import { FlightAudio } from './audio/audio';
+import { FlightAudio, OWN_BLAST } from './audio/audio';
+import { BlastLog, type Blast } from './audio/blasts';
 import { isAdminVehicle, kindOf, VEHICLES } from './data/vehicles';
 import type { Action } from './data/controls';
 import type { QualityName } from './data/graphics';
@@ -480,8 +481,10 @@ const whistled = new WeakSet<object>();
 let crackTimer = 0;
 let impactTimer = 0;
 let rifleTimer = 0;
-let tickTimer = 0;
 let mapTimer = 0;
+/** Blasts heard lately, so that one bang is played once. */
+const blastLog = new BlastLog();
+let audioClock = 0;
 
 /** Soldiers through the door so far, for the sound of each. */
 let boots = 0;
@@ -496,9 +499,12 @@ function combatAudio(dt: number): void {
     return (dx * m[0] + dy * m[1] + dz * m[2]) / Math.max(1, Math.hypot(dx, dy, dz));
   };
   crackTimer -= dt;
-  tickTimer -= dt;
   impactTimer -= dt;
   rifleTimer -= dt;
+  audioClock += dt;
+  const blasts: Blast[] = [];
+  // Our own hull being struck is heard from the inside (`playerHit`), not as a round landing nearby too.
+  const struck = game.combatEvents.some((e) => e.type === 'playerHit');
   for (const e of game.combatEvents) {
     const dist = 'x' in e ? Math.hypot(e.x - h.pos.x, e.y - h.pos.y, e.z - h.pos.z) : 0;
     const pan = 'x' in e ? side(e.x, e.y, e.z) : 0;
@@ -508,10 +514,12 @@ function combatAudio(dt: number): void {
       case 'cannonFire': audio.cannonShot(e.remote ? Math.max(12, dist) : 0, pan); break;
       case 'batteryFire': audio.batteryShot(e.size, c.loadout.battery?.[e.gun]?.rate ?? 1); break;
       case 'impact':
-        // Shells (armour-piercing especially, which make no blast of their own) strike with a crack and a thud.
-        if (e.shell) audio.shellImpact(dist, e.hit || !!e.wall, pan);
-        else if (!e.water && !e.soft && impactTimer <= 0 && dist < 260) {
-          audio.bulletImpact(dist, e.hit || !!e.wall, pan);
+        if (struck && !e.player && dist < 9) break;
+        if (e.shell) {
+          // A shell that bursts is heard as its blast; one that does not strikes with a crack and a thud.
+          if (!game.combatEvents.some((b) => b.type === 'explosion' && Math.hypot(b.x - e.x, b.y - e.y, b.z - e.z) < 6)) audio.shellImpact(dist, e.hit ? 'steel' : e.wall ? 'stone' : 'dirt', pan);
+        } else if (!e.water && !e.soft && impactTimer <= 0 && dist < 260) {
+          audio.bulletImpact(dist, e.hit ? 'steel' : e.wall ? 'stone' : 'dirt', pan);
           impactTimer = 0.03;
         }
         break;
@@ -535,35 +543,34 @@ function combatAudio(dt: number): void {
         combatHud.say('No lock · hold the sight on an aircraft', 'warn');
         break;
       case 'flare': if (!e.remote) audio.flarePop(); break;
-      case 'explosion': audio.boom(dist, e.size, pan); break;
-      case 'partDestroyed': audio.boom(dist, e.size + 0.5, pan); break;
+      case 'explosion': blasts.push(e); break;
+      case 'partDestroyed': blasts.push({ x: e.x, y: e.y, z: e.z, size: e.size + 0.5 }); break;
       case 'compoundDestroyed': {
-        const s = e.compound.site;
-        audio.boom(Math.hypot(s.x - h.pos.x, s.z - h.pos.z), 4.5);
+        const at = e.compound.site;
+        blasts.push({ x: at.x, y: game.env.ground(at.x, at.z), z: at.z, size: 4.5 });
         break;
       }
-      case 'flak': audio.boom(dist, 0.35, pan); break;
+      case 'flak': blasts.push({ x: e.x, y: e.y, z: e.z, size: 0.35 }); break;
       case 'nearMiss':
         if (crackTimer <= 0) {
           audio.crack();
           crackTimer = 0.06;
         }
         break;
-      case 'playerHit': audio.ping(e.missile); break;
-      case 'hitConfirm':
-        if (tickTimer <= 0 || e.kill) {
-          audio.tone(e.kill ? 1500 : 2300, 0.035, e.kill ? 0.09 : 0.04);
-          tickTimer = 0.07;
-        }
+      case 'playerHit':
+        audio.ping(e.missile);
+        if (e.missile) blasts.push({ x: h.pos.x, y: h.pos.y, z: h.pos.z, size: 1.3 });
         break;
+      case 'hitConfirm': if (e.kill) audio.kill(); break;
       case 'locked': audio.chime([1760, 1760], 0.07, 0.06); break;
       case 'empty':
         if (c.hands) audio.handling(true);
-        else audio.tone(260, 0.05, 0.1, 'square');
+        else audio.empty();
         break;
       default: break;
     }
   }
+  for (const b of blastLog.heard(audioClock, blasts)) audio.boom(Math.hypot(b.x - h.pos.x, b.y - h.pos.y, b.z - h.pos.z), b.size, side(b.x, b.y, b.z));
   for (const e of game.transportEvents) {
     const line = squadLine(e);
     if (line) {
@@ -898,14 +905,20 @@ game.onFrame = (dt) => {
     autohover: h.autohover.engaged,
     afterburner: h instanceof Jet && h.afterburner,
     groundSpeed: h.tel.groundSpeed,
+    steer: h instanceof GroundVehicle ? h.steer : 0,
+    soft: t.surfaceKind === SurfaceKind.Terrain,
     servo: flying && !h.destroyed ? game.sim.shape?.joints.motion ?? 0 : 0,
   });
+  // Before the knock below: the blow that destroyed us is drowned in the blast.
+  if (h.destroyed && !wasDestroyed && !game.foot.body) {
+    audio.explode();
+    blastLog.note(audioClock, { x: h.pos.x, y: h.pos.y, z: h.pos.z, size: OWN_BLAST }, 0.35);
+  }
   if (t.impactCount !== lastImpacts) {
     lastImpacts = t.impactCount;
     if (!game.foot.body) audio.impact(t.lastImpact);
     else if (t.lastImpact > 5) audio.footstep(t.surfaceKind === SurfaceKind.Terrain ? 'soft' : 'hard', true);
   }
-  if (h.destroyed && !wasDestroyed && !game.foot.body) audio.explode();
   wasDestroyed = h.destroyed;
 };
 
