@@ -29,7 +29,7 @@ export interface PerkEffects {
   /** Chance a hit takes out a critical system (the tail rotor), as a multiple of the usual. */
   critTaken: number;
   // ---- Its own weapons and crew ---------------------------------------------------
-  /** Its missiles' seeker: time to lock, and lock range, as multiples of the loadout's. */
+  /** Its missiles' seeker: time to lock, and lock range (for drones, how far their radio reaches), as multiples of the loadout's. */
   lockTime: number;
   lockRange: number;
   /** Seconds between its missile or rocket launches, as a multiple. */
@@ -157,6 +157,10 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Precision guidance', text: 'Rockets land in half the scatter around the aim point.', effects: { artySpread: 0.5 } },
     { name: 'Shoot and scoot', text: 'Rockets leave the rails 30% faster, so you can fire and move sooner.', effects: { launchInterval: 0.7 } },
   ],
+  drone: [
+    { name: 'Long aerial', text: 'Drones fly 25% farther from the truck before the picture goes.', effects: { lockRange: 1.25 } },
+    { name: 'Ready crew', text: 'The next drone is set to launch in half the time.', effects: { launchInterval: 0.5 } },
+  ],
   repair: [
     { name: 'Own workshop', text: 'The crew mends the truck itself, all the way, after 8 s without taking a hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.02, fieldRepairDelay: 8 } },
     { name: 'Behind the lines', text: 'Enemy machine guns and flak hold fire until you are within 75% of their range.', effects: { spotRange: 0.75 } },
@@ -226,6 +230,7 @@ export function perkLoadout(id: string, l: Loadout): Loadout {
       reload: l.missile.reload * e.launchInterval,
       lockTime: l.missile.lockTime * e.lockTime,
       lockRange: l.missile.lockRange * e.lockRange,
+      ...(l.missile.drone ? { drone: { ...l.missile.drone, reach: l.missile.drone.reach * e.lockRange } } : {}),
     };
   }
   if (l.gun?.lead) out.gun = { ...l.gun, lead: l.gun.lead * e.gunLead };

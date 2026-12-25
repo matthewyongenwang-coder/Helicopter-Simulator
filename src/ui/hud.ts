@@ -35,6 +35,8 @@ export interface HudState {
     /** In the water: swimming, or in deeper than it should be. */
     water?: 'afloat' | 'deep' | null;
   };
+  /** The drone truck: ready to launch, or its driver is flying a drone. */
+  drone?: 'ready' | 'flying';
   /** The Osprey: its shape (null for everything else). */
   shape?: FormState | null;
   engine: EngineState;
@@ -259,6 +261,8 @@ export class Hud {
     if (s.destroyed) hint = [[k.respawn, 'Respawn'], [k.pause, 'Menu']];
     else if (kind === 'foot') hint = !s.mouseLook ? [['Click', 'Look around'], [k.toggleControls, 'Controls']] : [[`${k.pitchDown} ${k.rollLeft} ${k.pitchUp} ${k.rollRight}`, 'Walk'], [k.collectiveDown, 'Sprint'], [k.autohoverToggle, 'Kneel'], [k.yawLeft, 'Aim'], [k.cameraNext, 'Camera']];
     else if (kind === 'ground' && isGround(s.aircraft) && s.aircraft.class === 'mlrs') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], [`${k.toggleMap} or ${k.fireGun}`, 'Fire map'], [k.toggleControls, 'Controls']];
+    else if (s.drone === 'flying') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Fly where you look'], [`${k.collectiveUp}/${k.collectiveDown}`, 'Up, down'], ['Click', 'Set it off'], ['Right click', 'Give it up']];
+    else if (s.drone === 'ready') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], ['Stop, then click', 'Launch a drone'], [k.toggleControls, 'Controls']];
     else if (kind === 'ground') hint = [[`${k.pitchDown}/${k.pitchUp}`, 'Drive'], [`${k.rollLeft}/${k.rollRight}`, 'Steer'], ['Mouse', 'Aim'], [k.cameraNext, 'Sight'], [k.toggleControls, 'Controls']];
     else if (kind === 'jet' && s.tel.onGround && s.tel.airspeed < 5) hint = [[k.collectiveUp, 'Throttle up'], [k.wheelBrake, s.brake ? 'Release brake' : 'Parking brake'], [k.toggleControls, 'Controls']];
     else if (kind === 'jet' && s.tel.onGround) hint = [[k.pitchUp, 'Pull up to take off'], [k.collectiveUp, 'Throttle'], [k.gearToggle, 'Gear']];

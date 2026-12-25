@@ -107,6 +107,12 @@ export interface BombSpec {
   guided?: { accel: number; reach: number };
 }
 
+/** The drone truck's launch trays, in the order they are emptied: four steps, the highest at the front, two to a step. */
+export const DRONE_TRAYS: V3[] = Array.from({ length: 8 }, (_, i): V3 => {
+  const step = 3 - (i >> 1);
+  return [i % 2 ? 0.62 : -0.62, 1.42 - step * 0.3 + 0.17, 1.62 + step * 0.86];
+});
+
 export interface MissileSpec {
   name: string;
   /** Rails in firing order (alternate sides). Their count is the load. */
@@ -129,9 +135,22 @@ export interface MissileSpec {
   /**
    * How it finds its target: 'lock' (the default) locks what is under the sight, ground or air;
    * 'air' locks only aircraft (heat-seeking or radar air-to-air, and surface-to-air);
-   * 'saclos' flies down the sight line for as long as the gunner holds it on the target.
+   * 'saclos' flies down the sight line for as long as the gunner holds it on the target;
+   * 'drone' is flown by the player, from its own camera (see `drone`).
    */
-  guidance?: 'lock' | 'air' | 'saclos';
+  guidance?: 'lock' | 'air' | 'saclos' | 'drone';
+  /** How a drone flies: `speed` is its fastest forward, `life` its battery. */
+  drone?: {
+    /** Sideways or backward, and straight up or down, m/s. */
+    side: number;
+    climb: number;
+    /** Added to the top speed in a vertical dive, m/s. */
+    dive: number;
+    /** Hardest change of velocity, m/s². */
+    pull: number;
+    /** How far from the truck its radio reaches, m. */
+    reach: number;
+  };
   pen?: number;
   /** Damage to other players, as a multiple of PVP.missileDamage (default 1). */
   pvpScale?: number;
@@ -495,6 +514,15 @@ Object.assign(LOADOUTS, {
     },
     flares: 0, salvo: 0, dispensers: [],
   },
+  drone: {
+    missile: {
+      name: 'Attack drone', rails: DRONE_TRAYS,
+      speed: 36, accel: 0, burn: 0, turn: 0, life: 90, damage: 700, radius: 7, reload: 3,
+      lockTime: 0, lockRange: 0, lockCone: 0, guidance: 'drone', pen: 520, pvpScale: 1.5,
+      drone: { side: 18, climb: 13, dive: 14, pull: 24, reach: 2600 },
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
   repair: {
     gun: {
       name: '.50 cal M2', caliber: 12.7, rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,
@@ -609,11 +637,11 @@ export function armamentText(id: string): string {
   if (l.arms) return l.arms.map((a) => a.name).join(' · ');
   const parts: string[] = [];
   if (l.gun) parts.push(l.gun.name);
-  if (l.missile) parts.push(l.missile.infinite ? 'endless missiles' : `${l.missile.rails.length} missiles`);
+  if (l.missile) parts.push(l.missile.guidance === 'drone' ? `${l.missile.rails.length} attack drones` : l.missile.infinite ? 'endless missiles' : `${l.missile.rails.length} missiles`);
   if (l.artillery) parts.push(`${l.artillery.rocket.count} rockets`, `${l.artillery.heavy.count} heavy missile`);
   if (l.bombs) parts.push(`${bombCount(l)} bombs`);
   if (l.battery) parts.push(...l.battery.map((g) => `${g.short} mm`.replace('7.62 mm', '2× 7.62 mm')));
-  parts.push(`${l.flares} flares`);
+  if (l.flares) parts.push(`${l.flares} flares`);
   if (l.chaff) parts.push(`${l.chaff} chaff`);
   return parts.join(' · ');
 }

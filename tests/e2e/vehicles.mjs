@@ -3,7 +3,7 @@
 //
 //   node tests/e2e/vehicles.mjs            all of them
 //   RELAY=ws://localhost:8787 node tests/e2e/vehicles.mjs    shared worlds and matches too
-//   node tests/e2e/vehicles.mjs lav        one (a10, lav, repair)
+//   node tests/e2e/vehicles.mjs lav        one (a10, lav, repair, drone), or 'match': all four in a match
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +70,15 @@ async function open(id, extra = '', name = 'Pilot') {
     },
   };
 }
+
+/** The left button, held as long as a hand holds it, then a moment for it to show. */
+const press = async (t, after = 500) => {
+  await t.page.mouse.move(640, 300);
+  await t.page.mouse.down();
+  await t.page.waitForTimeout(180);
+  await t.page.mouse.up();
+  await t.page.waitForTimeout(after);
+};
 
 const RUNS = {
   async a10() {
@@ -216,6 +225,179 @@ const RUNS = {
     const told = await a.wait(() => /^Repairing Tanker/.test(window.__game.workshop.text ?? ''), 8000).then(() => true, () => false);
     check(told, 'repair: and the truck\u2019s driver is told');
     await a.snap('driver');
+    await a.close();
+    await b.close();
+  },
+
+  async drone() {
+    const t = await open('drone');
+    await t.look(11, 5, 2.5);
+    await t.page.waitForTimeout(300);
+    await t.snap('truck');
+    await t.free();
+    await press(t);
+    if (!(await t.page.evaluate(() => window.__game.drones.on))) await press(t);
+    await t.wait(() => window.__game.drones.on, 8000);
+    check(await t.page.evaluate(() => window.__game.combat.missilesLeft === 7), 'drone: a click launches one');
+    await t.page.waitForTimeout(1500);
+    const from = await t.page.evaluate(() => { const g = window.__game, m = g.combat.drone; return { x: m.x, z: m.z, tx: g.sim.body.pos.x, tz: g.sim.body.pos.z }; });
+    await t.page.keyboard.down('Space');
+    await t.page.waitForTimeout(1500);
+    await t.page.keyboard.up('Space');
+    await t.page.keyboard.down('KeyW');
+    await t.page.waitForTimeout(3000);
+    await t.snap('flying');
+    const s = await t.page.evaluate((from) => {
+      const g = window.__game, m = g.combat.drone, b = g.sim.body;
+      return { gone: Math.round(Math.hypot(m.x - from.x, m.z - from.z)), truck: +Math.hypot(b.pos.x - from.tx, b.pos.z - from.tz).toFixed(2), signal: +m.drone.signal.toFixed(2), battery: Math.round(m.drone.battery), hud: document.querySelector('.drone-overlay').classList.contains('on') };
+    }, from);
+    check(s.gone > 40 && s.truck < 0.5 && s.hud, 'drone: flies on the truck\u2019s keys while the truck stands still', JSON.stringify(s));
+    // Out near the edge of its radio, then turned round and the truck seen from it.
+    await t.page.keyboard.up('KeyW');
+    await t.page.evaluate(() => { const g = window.__game, m = g.combat.drone, b = g.sim.body.pos; m.x = b.x + 2380; m.z = b.z; m.y = Math.max(0, g.env.ground(m.x, m.z)) + 60; });
+    await t.page.waitForTimeout(2500);
+    await t.snap('weak');
+    await t.page.evaluate(() => { const g = window.__game, m = g.combat.drone, b = g.sim.body.pos; m.x = b.x; m.z = b.z + 45; m.y = b.y + 22; g.rig.aimYaw = 0; g.rig.aimPitch = -0.42; });
+    await t.page.waitForTimeout(3500);
+    await t.snap('home');
+    await press(t, 0);
+    await t.snap('ending');
+    await t.wait(() => !window.__game.drones.on, 6000);
+    check(await t.page.evaluate(() => !window.__game.rig.drone && !window.__game.sim.hold), 'drone: a second click sets it off, and the driver is back in the truck');
+    await t.close();
+
+    if (!relay) return console.log('SKIP  drone: the shared world (no relay running: set RELAY)');
+    const room = '&mp=COOP-37M2-QX8';
+    const a = await open('drone', room, 'Flyer'), b = await open('mbt', room, 'Watcher');
+    const met = () => window.__net()?.peers.size === 1 && [...window.__net().peers.values()][0].known;
+    await a.wait(met, 40000);
+    await b.wait(met, 40000);
+    await press(a);
+    if (!(await a.page.evaluate(() => window.__game.drones.on))) await press(a);
+    await a.wait(() => window.__game.drones.on, 8000);
+    const seen = await b.wait(() => window.__game.combat.missiles.some((m) => m.theirs), 8000).then(() => true, () => false);
+    check(seen, 'drone: another player sees it as a drone');
+    await a.page.waitForTimeout(1500);
+    await b.page.evaluate(() => {
+      const g = window.__game;
+      const m = () => g.combat.missiles.find((q) => q.theirs) ?? g.renderPos;
+      g.debugCam = { get x() { return m().x + 1.6; }, get y() { return m().y + 0.9; }, get z() { return m().z + 2; }, get tx() { return m().x; }, get ty() { return m().y; }, get tz() { return m().z; } };
+    });
+    await b.page.waitForTimeout(400);
+    await b.snap('seen');
+    // Players on one side cannot hurt each other; with PvP on, a tank can shoot it down.
+    const foe = await b.page.evaluate(() => window.__game.combat.missiles.find((m) => m.theirs)?.theirs.foe);
+    check(foe === false, 'drone: friendly in a shared world without PvP', String(foe));
+    await press(a);
+    const over = await b.wait(() => !window.__game.combat.missiles.some((m) => m.theirs && m.alive), 8000).then(() => true, () => false);
+    check(over, 'drone: and sees it go');
+    await a.close();
+    await b.close();
+  },
+
+  /** All four in a match, against a tank of the other team. */
+  async match() {
+    if (!relay) return console.log('SKIP  match (no relay running: set RELAY)');
+    const code = Array.from({ length: 7 }, () => '23456789ABCDEFGHJKMNPQRSTVWXYZ'[Math.floor(Math.random() * 30)]).join('');
+    const room = `&mp=DOM-${code.slice(0, 4)}-${code.slice(4)}`;
+    const [a, b] = await Promise.all([open('lav', room, 'Alpha'), open('mbt', room, 'Bravo')]);
+    const start = (t, id, team) => t.page.evaluate(async ([id, team]) => {
+      const { VEHICLES } = await import('/src/data/vehicles.ts');
+      const g = window.__game;
+      window.__net().setTeam(team);
+      g.deploy(VEHICLES[id], g.findSpawn());
+    }, [id, team]).then(() => t.wait((id) => window.__game.ready && window.__game.mode === 'fly' && window.__game.aircraft.id === id, 40000, id));
+    await Promise.all([a, b].map((t) => t.wait(() => window.__net()?.client.status === 'online', 40000)));
+    await start(b, 'mbt', 1);
+    for (const id of ['lav', 'a10', 'repair', 'drone']) {
+      await start(a, id, 0);
+      const seen = await b.wait((id) => [...window.__net().peers.values()].some((p) => p.vehicle === id && p.known), 15000, id).then(() => true, () => false);
+      await a.page.waitForTimeout(1200);
+      const s = await a.page.evaluate(() => { const g = window.__game, h = g.sim.body; return { match: !!g.match, dead: h.destroyed, y: Math.round(h.pos.y - Math.max(0, g.env.ground(h.pos.x, h.pos.z))) }; });
+      check(seen && s.match && !s.dead, `match: ${id} starts at its base and the other team sees it`, JSON.stringify(s));
+      await a.snap(`match-${id}`);
+    }
+    // The drone against the tank: out on open ground, a dive on its roof, then one shot down.
+    const spot = await a.page.evaluate(() => {
+      const g = window.__game, w = g.env, h = g.sim.body.pos;
+      // The flattest clear place within reach of the base.
+      let best = null, least = 6;
+      for (let r = 200; r < 2000; r += 40) for (let k = 0; k < 24; k++) {
+        const x = h.x + Math.cos(k / 3.82) * r, z = h.z + Math.sin(k / 3.82) * r, y = w.ground(x, z);
+        if (y < 2) continue;
+        let n = 0, rough = 0;
+        w.colliders.near(x, y, z, 45, () => n++);
+        for (let q = 0; q < 6; q++) for (const d of [15, 30, 60]) rough = Math.max(rough, Math.abs(w.ground(x + Math.cos(q) * d, z + Math.sin(q) * d) - y));
+        let trees = 0;
+        for (let q = 0; q < 8; q++) for (const d of [0, 20, 45, 70]) trees = Math.max(trees, g.world.density(x + Math.cos(q * 0.785) * d, z + Math.sin(q * 0.785) * d));
+        if (n === 0 && trees < 0.03 && rough < least) { least = rough; best = { x, z }; }
+      }
+      return best;
+    });
+    check(!!spot, 'match: found open ground', JSON.stringify(spot));
+    if (!spot) return;
+    await b.put({ ...spot, heading: 0 });
+    await b.page.waitForTimeout(1500);
+    const launch = async () => {
+      for (let k = 0; k < 4 && !(await a.page.evaluate(() => window.__game.drones.on)); k++) await press(a, 900);
+      await a.page.waitForTimeout(900);
+    };
+    /** Our drone put somewhere from the tank, looking down at it. */
+    const over = (back, up) => a.page.evaluate(([back, up]) => {
+      const g = window.__game, m = g.combat.drone, t = g.combat.pilots.find((p) => p.vehicle === 'mbt');
+      if (!m || !t) return `drone ${!!m}, tank ${!!t}`;
+      m.x = t.x; m.z = t.z + back; m.y = t.y + up;
+      m.drone.vx = m.drone.vy = m.drone.vz = 0;
+      g.rig.aimYaw = 0; g.rig.aimPitch = -Math.atan2(up, back);
+      return null;
+    }, [back, up]);
+    const health = () => b.page.evaluate(() => { const h = window.__game.sim.body; return h.destroyed ? 0 : h.health; });
+    await launch();
+    const before = await health(), why = await over(45, 40);
+    await a.page.waitForTimeout(400);
+    await a.snap('diving');
+    await a.page.keyboard.down('KeyW');
+    await a.wait(() => !window.__game.combat.drone, 9000).catch(() => {});
+    await a.page.keyboard.up('KeyW');
+    await a.page.waitForTimeout(1200);
+    const after = await health();
+    check(!why && after < before - 0.25, 'match: a drone dived onto the tank does it real harm', `${before.toFixed(2)} to ${after.toFixed(2)} ${why ?? ''}`);
+    await b.snap('struck');
+    await a.wait(() => !window.__game.drones.on, 6000);
+    if (after > 0) {
+      // Out of the crater first: its nose is down in it.
+      await b.put({ x: spot.x + 25, z: spot.z, heading: 0 });
+      await launch();
+      await over(-60, 14);
+      await b.page.waitForTimeout(700);
+      // The first click only takes the mouse.
+      await press(b, 200);
+      // The tank's machine gun follows it: aim is kept on the drone as a player would.
+      await b.page.evaluate(() => {
+        const g = window.__game;
+        const track = () => {
+          requestAnimationFrame(track);
+          const m = g.combat.missiles.find((q) => q.theirs), r = g.combatInput.ray;
+          if (!m || !r) return;
+          const yaw = Math.atan2(m.x - r.ox, -(m.z - r.oz)), pitch = Math.atan2(m.y - r.oy, Math.hypot(m.x - r.ox, m.z - r.oz));
+          g.rig.aimYaw += Math.atan2(Math.sin(yaw - Math.atan2(r.dx, -r.dz)), Math.cos(yaw - Math.atan2(r.dx, -r.dz))) * 0.5;
+          g.rig.aimPitch += (pitch - Math.asin(r.dy)) * 0.5;
+        };
+        track();
+      });
+      const foe = await b.page.evaluate(() => window.__game.combat.missiles.find((m) => m.theirs)?.theirs.foe);
+      check(foe === true, 'match: the tank sees an enemy drone', String(foe));
+      await b.page.waitForTimeout(1500);
+      const hangs = await a.page.evaluate(() => !!window.__game.combat.drone);
+      check(hangs, 'match: the drone hovers when its pilot lets go');
+      await b.page.mouse.down({ button: 'right' });
+      await b.page.waitForTimeout(600);
+      await b.snap('shooting');
+      const down = await a.wait(() => !window.__game.combat.drone, 12000).then(() => true, () => false);
+      await b.page.mouse.up({ button: 'right' });
+      const said = await a.page.evaluate(() => [...document.querySelectorAll('.toast')].map((e) => e.textContent).join(' | '));
+      check(down && /shot down/.test(said), 'match: and shoots it down with its machine gun', `${down} ${said}`);
+    }
     await a.close();
     await b.close();
   },

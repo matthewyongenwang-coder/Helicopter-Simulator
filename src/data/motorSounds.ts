@@ -44,6 +44,8 @@ const MOTORS: Record<GroundData['class'], MotorSound> = {
   light: { kind: 'diesel', cylinders: 8, litres: 0.81, idle: 700, top: 3400, gears: FOUR_SPEED, level: 0.75 },
   // Detroit Diesel's 8V92: another two-stroke, bigger and slower.
   repair: { kind: 'diesel', cylinders: 16, litres: 1.5, idle: 600, top: 2200, gears: SIX_SPEED, level: 1 },
+  // The lighter carrier has the 8V92's smaller brother, the six-cylinder 6V92.
+  drone: { kind: 'diesel', cylinders: 12, litres: 1.5, idle: 640, top: 2300, gears: SIX_SPEED, level: 0.92 },
   // The Osprey on its wheels still runs on its two turboshafts.
   apc: { kind: 'turbine', whine: 3100, level: 0.85 },
 };

@@ -104,7 +104,7 @@ export interface JetData extends Common {
   };
 }
 
-export type GroundClass = 'mbt' | 'ifv' | 'lav' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc' | 'repair';
+export type GroundClass = 'mbt' | 'ifv' | 'lav' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc' | 'repair' | 'drone';
 
 export interface GroundData extends Common {
   kind: 'ground';
@@ -395,8 +395,22 @@ const repairTruck: GroundData = {
   armor: { front: 10, side: 8, rear: 6, top: 5 },
 };
 
+const droneTruck: GroundData = {
+  id: 'drone', kind: 'ground', class: 'drone', tracked: false, name: 'M977', designation: 'Drone carrier', role: 'Attack drone truck',
+  blurb: 'Eight small exploding drones on launch trays. Park out of sight, then fly them one at a time by camera into whatever you find. The truck has no gun, and nobody watches it while you fly.',
+  mass: { empty: 17500, maxTakeoff: 18500, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 480, burnRated: 90, idleFraction: 0.22 },
+  body: { length: 9.2, width: 2.5, height: 3.0 },
+  damage: { fragility: 1.05, hardLanding: 6, crash: 20 },
+  engine: { powerKW: 330 },
+  perf: { topSpeedKmh: 115, reverseKmh: 32, turn: 33 },
+  running: { z: [-3.05, -1.65, 1.65, 3.05], track: 2.08, y: -0.85, radius: 0.6, stroke: 0.3, steered: 2 },
+  turret: { y: 2.5, z: 0.0, traverse: 110, elevate: 80, elevMin: -20, elevMax: 85, gunY: 0.3, barrel: 0.5 },
+  armor: { front: 10, side: 8, rear: 6, top: 5 },
+};
+
 export const JETS: Record<string, JetData> = { f16, f22, f35, a10, b52, ac130 };
-export const GROUND: Record<string, GroundData> = { mbt, ifv, lav, spaa, samtruck: samTruck, rocket: rocketTruck, repair: repairTruck, humvee };
+export const GROUND: Record<string, GroundData> = { mbt, ifv, lav, spaa, samtruck: samTruck, rocket: rocketTruck, drone: droneTruck, repair: repairTruck, humvee };
 
 export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND, ...SOLDIERS, [OSPREY_ID]: OSPREY_FORMS.heli };
 
@@ -410,7 +424,7 @@ export function specFor(id: string, kind: VehicleKind | undefined): VehicleSpec 
 }
 export const isAdminVehicle = (id: string): boolean => Object.hasOwn(VEHICLES, id) && !!VEHICLES[id].admin;
 export const JET_ORDER = ['f16', 'f22', 'f35', 'a10', 'b52', 'ac130'];
-export const GROUND_ORDER = ['mbt', 'ifv', 'lav', 'spaa', 'samtruck', 'rocket', 'repair', 'humvee'];
+export const GROUND_ORDER = ['mbt', 'ifv', 'lav', 'spaa', 'samtruck', 'rocket', 'drone', 'repair', 'humvee'];
 export const ADMIN_ORDER = [OSPREY_ID];
 export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER, ...SOLDIER_ORDER, ...ADMIN_ORDER];
 

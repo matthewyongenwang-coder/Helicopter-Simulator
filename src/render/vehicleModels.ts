@@ -15,7 +15,8 @@ import { weather } from './weathering';
 import { buildB52Model } from './b52Model';
 import { buildA10Model } from './a10Model';
 import { lavBody, type BodyKit } from './lavModel';
-import { wreckerBody } from './truckModels';
+import { carrierBody, wreckerBody } from './truckModels';
+
 /**
  * Models for the jets and ground vehicles. They return the helicopter model's
  * shape (so shared code can pose, scorch and light any vehicle) with the rotor
@@ -1081,7 +1082,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
 
   const parts: BodyKit = { d, kit, exterior, shell, turret, gun, cockpit, body, bodyDark, mud, dark, steel, bare, rubber, cloth, glass, optic, lamp, amber, soot, smokeLaunchers, periscope, antenna };
   let screws: THREE.Object3D[] | undefined;
-  let cabSkin: THREE.Object3D[] = [];
+  let cabSkin: THREE.Object3D[] = [], trays: THREE.Object3D[] = [];
 
   if (d.tracked) {
     const mbt = d.class === 'mbt';
@@ -1339,6 +1340,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
 
     if (lav) ({ crew, muzzleZ, screws } = lavBody(parts));
     else if (wrecker) ({ crew, muzzleZ, hide: cabSkin } = wreckerBody(parts));
+    else if (d.class === 'drone') ({ crew, muzzleZ, hide: cabSkin, missiles: trays = [] } = carrierBody(parts));
     else if (light) {
       // Humvee: wide, low hood; armoured cab; cargo bed; flared fenders.
       const yb = run.y + 0.25, yh = run.y + 0.98, yr = t.y - 0.02;
@@ -1582,7 +1584,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
 
   // Lights: tail lights (red), a blackout marker (green, small), a headlight (white); the beacon sits inside the hull.
   const H = d.body.height;
-  const lt = lights(exterior, [[-W / 2 + 0.25, run.y + 0.9, L / 2 + 0.03], [W / 2 - 0.3, run.y + 0.9, L / 2 + 0.03], d.class === 'lav' ? [0.91, run.y + 1.03, -L / 2 + 0.25] : d.class === 'repair' ? [W / 2 - 0.39, run.y + 0.32, -L / 2 - 0.16] : [W / 2 - 0.35, run.y + 0.95, -L / 2 - 0.05]], [0, run.y + 0.5, 0], 0.045);
+  const lt = lights(exterior, [[-W / 2 + 0.25, run.y + 0.9, L / 2 + 0.03], [W / 2 - 0.3, run.y + 0.9, L / 2 + 0.03], d.class === 'lav' ? [0.91, run.y + 1.03, -L / 2 + 0.25] : d.class === 'repair' || d.class === 'drone' ? [W / 2 - 0.39, run.y + 0.32, -L / 2 - 0.16] : [W / 2 - 0.35, run.y + 0.95, -L / 2 - 0.05]], [0, run.y + 0.5, 0], 0.045);
   lt.landingLight.position.set(0, run.y + 1, -L / 2);
   lt.landingLight.target.position.set(0, run.y - 1, -L / 2 - 30);
   root.add(lt.landingLight, lt.landingLight.target);
@@ -1601,7 +1603,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
     kind: 'ground', root, exterior, shell, cockpit, ...noRotor(),
     eye: new THREE.Vector3(0, t.y + 1.2, t.z),
     crewLocal, crewEye: crewLocal ? crewLocal.clone().add(turret.position) : crew.eye.clone(), hideInside,
-    ...lt, exhaust: new THREE.Vector3(0, H * 0.3 + run.y, L / 2), materials, missiles: [],
+    ...lt, exhaust: new THREE.Vector3(0, H * 0.3 + run.y, L / 2), materials, missiles: trays,
     turret, gun, wheels, spinners, gatlings, screws,
     updateCockpit: (f: CockpitFrame) => {
       if (!station) {

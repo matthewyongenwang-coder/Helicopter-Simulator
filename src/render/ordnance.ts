@@ -45,6 +45,50 @@ export function missileGeometry(): THREE.BufferGeometry {
   ]);
 }
 
+/**
+ * An attack drone, nose toward −Z and 0.8 m across the propellers: a carbon X frame on four
+ * motors, the battery strapped on top, a camera at the nose, and a shaped charge with its
+ * copper-nosed probe slung underneath. `props`: the blades at rest (in flight they are a blur).
+ */
+export function droneGeometry(props: boolean): THREE.BufferGeometry {
+  const along = (g: THREE.BufferGeometry) => g.rotateX(-Math.PI / 2);
+  const carbon = 0x17191b, metal = 0x6d7176, olive = 0x4c5440;
+  const parts = [
+    paint(new THREE.BoxGeometry(0.15, 0.02, 0.34).translate(0, 0, 0), carbon),
+    paint(new THREE.BoxGeometry(0.12, 0.014, 0.26).translate(0, 0.055, 0.01), carbon),
+    paint(new THREE.BoxGeometry(0.1, 0.065, 0.2).translate(0, 0.097, 0.03), 0x2b3b57),
+    paint(new THREE.BoxGeometry(0.112, 0.07, 0.025).translate(0, 0.097, 0.0), 0xc9a227),
+    paint(new THREE.BoxGeometry(0.07, 0.06, 0.05).translate(0, 0.03, -0.18), 0x24272a),
+    paint(along(new THREE.CylinderGeometry(0.02, 0.024, 0.03, 10)).translate(0, 0.036, -0.215), 0x5b2d7a),
+    // The charge: a fat body, a cone, a stand-off probe, and the tail it once flew on cut short.
+    paint(along(new THREE.CylinderGeometry(0.062, 0.062, 0.2, 14)).translate(0, -0.085, -0.02), olive),
+    paint(along(new THREE.ConeGeometry(0.062, 0.17, 14)).translate(0, -0.085, -0.205), olive),
+    paint(along(new THREE.CylinderGeometry(0.014, 0.018, 0.09, 8)).translate(0, -0.085, -0.32), 0xb87333),
+    paint(along(new THREE.CylinderGeometry(0.03, 0.055, 0.14, 12)).translate(0, -0.085, 0.15), 0x3b412f),
+    paint(new THREE.BoxGeometry(0.14, 0.13, 0.022).translate(0, -0.045, -0.07), 0x9a2d22),
+    paint(new THREE.BoxGeometry(0.14, 0.13, 0.022).translate(0, -0.045, 0.06), 0x9a2d22),
+    // The aerial, raked back.
+    paint(new THREE.CylinderGeometry(0.005, 0.005, 0.16, 5).rotateX(0.5).translate(0, 0.14, 0.19), carbon),
+    paint(new THREE.SphereGeometry(0.018, 8, 6).translate(0, 0.21, 0.23), 0xb8bcc0),
+  ];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const x = sx * 0.2, z = sz * 0.2, a = Math.atan2(sx, sz);
+    parts.push(
+      paint(new THREE.BoxGeometry(0.035, 0.016, 0.3).rotateY(a).translate(x / 2, 0, z / 2), carbon),
+      paint(new THREE.CylinderGeometry(0.026, 0.026, 0.045, 12).translate(x, 0.028, z), metal),
+      paint(new THREE.CylinderGeometry(0.012, 0.018, 0.02, 10).translate(x, 0.06, z), 0xa33a26),
+      paint(new THREE.CylinderGeometry(0.008, 0.012, 0.05, 6).translate(x, -0.03, z), carbon),
+    );
+    if (props) for (let k = 0; k < 3; k++) parts.push(paint(new THREE.BoxGeometry(0.018, 0.005, 0.13).translate(0, 0, 0.07).rotateZ(0.25).rotateY((k * 2 * Math.PI) / 3 + sx * 0.4 + sz).translate(x, 0.066, z), 0x33373b));
+  }
+  return merge(parts);
+}
+
+/** The blur of a drone's four propellers. */
+export function dronePropGeometry(): THREE.BufferGeometry {
+  return merge([-1, 1].flatMap((sx) => [-1, 1].map((sz) => paint(new THREE.CircleGeometry(0.15, 20).rotateX(-Math.PI / 2).translate(sx * 0.2, 0.068, sz * 0.2), 0x9aa0a6))));
+}
+
 /** Mk 82 low-drag bomb: olive body, yellow nose band, conical tail with four fins. */
 export function bombGeometry(): THREE.BufferGeometry {
   const r = 0.137;

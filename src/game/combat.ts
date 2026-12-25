@@ -10,6 +10,7 @@ import { FIRE, GUNS } from '../data/squads';
 import { isGround, VEHICLES, type FormKind } from '../data/vehicles';
 import { Grenades } from './grenades';
 import { Hands } from './hands';
+import { DRONE_BUMP, DRONE_PLUNGE, DRONE_SEEN, droneRisk, flyDrone, newDrone, type DroneFlight, type DroneLoss, type DroneStick, type DroneWorld } from './drone';
 import { NO_PERKS, perkEffects, perkLoadout, type PerkEffects } from '../data/perks';
 
 /**
@@ -204,6 +205,9 @@ export interface CompoundState {
   /** The compound can see the aircraft. */
   sees: boolean;
   seeTimer: number;
+  /** It can see the player's drone, and when it next looks. */
+  seesDrone: boolean;
+  droneTimer: number;
   /** Distance to the aircraft. */
   dist: number;
   /** Some weapon here is in range and shooting. */
@@ -395,6 +399,10 @@ export interface Missile {
   arty?: boolean;
   /** Top speed for this flight (short artillery shots fly slower, so they can bend into the arc). */
   vmax?: number;
+  /** A drone, flown by its pilot (ours) or followed from reports (another's: `theirs`). */
+  drone?: DroneFlight;
+  /** Another player's drone: whether they are on the other side, and when a round of ours last struck it. */
+  theirs?: { foe: boolean; struckAt: number };
 }
 
 /** A missile coming for this aircraft: a SAM, or another pilot's missile locked on to it. */
@@ -456,6 +464,9 @@ export type CombatEvent =
   | { type: 'compoundDestroyed'; compound: CompoundState; remote?: boolean }
   | { type: 'compoundRespawned'; compound: CompoundState }
   | { type: 'missileLaunch'; enemy: boolean; x: number; y: number; z: number; remote?: boolean; at?: number }
+  /** Our drone left its tray, or ended without being flown into something. */
+  | { type: 'droneLaunch'; x: number; y: number; z: number }
+  | { type: 'droneLost'; x: number; y: number; z: number; why: DroneLoss | 'shot' }
   | { type: 'flare'; x: number; y: number; z: number; remote?: boolean }
   /** A gunship's battery fired: which gun (its index), from where and along which line. */
   | { type: 'batteryFire'; gun: number; size: number; x: number; y: number; z: number; dx: number; dy: number; dz: number }
@@ -1009,7 +1020,7 @@ export class Combat {
       };
     });
     const maxHp = parts.reduce((s, q) => s + q.hp, 0);
-    const c: CompoundState = { site, parts, hp: maxHp, maxHp, structural: 0, destroyed: false, sees: false, seeTimer: this.rand() * 0.4, dist: Infinity, engaged: false, respawnAt: Infinity, taking: 0, held: false };
+    const c: CompoundState = { site, parts, hp: maxHp, maxHp, structural: 0, destroyed: false, sees: false, seeTimer: this.rand() * 0.4, seesDrone: false, droneTimer: 0, dist: Infinity, engaged: false, respawnAt: Infinity, taking: 0, held: false };
     this.compounds.set(site.id, c);
     // Wrecked by another pilot before this aircraft came near: it is already a ruin, no blasts.
     const dead = this.remoteParts.get(site.id);
@@ -1256,6 +1267,14 @@ export class Combat {
       if (off < q.radius * 2) t = along;
       foe = off < q.radius * (this.hands ? 1 : 2);
     }
+    // So is an enemy player's drone, or a gun below the camera would shoot under something that small.
+    for (const m of this.missiles) {
+      if (!m.alive || !m.theirs?.foe) continue;
+      const along = (m.x - r.ox) * r.dx + (m.y - r.oy) * r.dy + (m.z - r.oz) * r.dz;
+      if (along <= 0 || along >= t || Math.hypot(r.ox + r.dx * along - m.x, r.oy + r.dy * along - m.y, r.oz + r.dz * along - m.z) > 1.5 + along * 0.008) continue;
+      t = along;
+      foe = true;
+    }
     // On foot the shot leaves from the shoulder, not the camera: what the sights rest on has to be exact.
     if (this.hands) {
       // Walls, a stretch at a time: one long line crosses more ground than a single test will look over.
@@ -1303,8 +1322,8 @@ export class Combat {
     const cone = Math.cos((m.lockCone * Math.PI) / 180);
     // Another pilot inside the seeker's cone comes first: whoever sits closest to the sight line.
     let pilot: PilotTarget | null = null, pilotScore = cone;
-    if (m.guidance === 'saclos') {
-      // Wire-guided: no lock, the gunner flies it with the sight.
+    if (m.guidance === 'saclos' || m.guidance === 'drone') {
+      // Wire-guided, or a drone: no lock, the gunner flies it.
       L.pilot = null;
       L.part = null;
       L.compound = null;
@@ -2279,8 +2298,64 @@ export class Combat {
     return this.missileTimer > 0 && (this.launches - 1) % n === i;
   }
 
+  /** The drone this player is flying, or null. */
+  get drone(): Missile | null {
+    return this.missiles.find((m) => m.drone && !m.remote && m.alive) ?? null;
+  }
+
+  /** What the drone's pilot asks of it (set by the game each frame). */
+  readonly droneStick: DroneStick = { x: 0, y: 0, z: 0, yaw: 0 };
+
+  /** Set the drone off where it is. */
+  setOffDrone(): void {
+    const m = this.drone;
+    if (m) this.detonate(m, 0.7, true);
+  }
+
+  /** Give the drone up: its motors stop. */
+  dropDrone(): void {
+    const d = this.drone?.drone;
+    if (d && !d.lost) d.lost = 'dropped';
+  }
+
+  /** Something brought the drone down in the air: its own charge does no harm there. */
+  private downDrone(m: Missile): void {
+    this.events.push({ type: 'droneLost', x: m.x, y: m.y, z: m.z, why: 'shot' });
+    this.detonate(m, 0.6, false);
+  }
+
+  /** An enemy player's round or blast went off here: it takes our drone with it if it is close. */
+  blastDrone(x: number, y: number, z: number, size: number): void {
+    const m = this.drone;
+    if (m && Math.hypot(m.x - x, m.y - y, m.z - z) < 7 + size * 2.5) this.downDrone(m);
+  }
+
+  /** The first enemy player's drone within `slack` of a round's path this step. */
+  private droneOnSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, slack: number): Missile | null {
+    for (const m of this.missiles) if (m.alive && m.theirs?.foe && segPointDist(ax, ay, az, bx, by, bz, m.x, m.y, m.z) < slack) return m;
+    return null;
+  }
+
+  private launchDrone(p: PlayerState, spec: MissileSpec): void {
+    const tray = spec.rails[spec.rails.length - this.missilesLeft];
+    this.missilesLeft--;
+    this.missileTimer = spec.reload;
+    const o = this.rotate(p, tray[0], tray[1] + 0.3, tray[2], this.v), f = this.rotate(p, 0, 0, -1, this.u);
+    const x = p.x + o[0], y = p.y + o[1], z = p.z + o[2], yaw = Math.atan2(f[0], -f[2]);
+    Object.assign(this.droneStick, { x: 0, y: 0, z: 0, yaw });
+    this.missiles.push({
+      enemy: false, x, y, z, dx: Math.sin(yaw), dy: 0, dz: -Math.cos(yaw), speed: 0, vx: 0, vy: 0, vz: 0, age: 0, delay: 0,
+      target: { kind: 'none' }, minDist: Infinity, alive: true, source: null, id: this.nextMissileId++, spec, drone: newDrone(yaw, spec.life),
+    });
+    this.events.push({ type: 'droneLaunch', x, y, z });
+  }
+
   private fireMissile(p: PlayerState): void {
     const spec = this.loadout.missile!;
+    if (spec.guidance === 'drone') {
+      if (!this.drone) this.launchDrone(p, spec);
+      return;
+    }
     const rail = spec.rails[spec.infinite ? this.launches++ % spec.rails.length : spec.rails.length - this.missilesLeft];
     if (!spec.infinite) this.missilesLeft--;
     this.missileTimer = spec.reload;
@@ -2434,6 +2509,12 @@ export class Combat {
         c.seeTimer = 0.35 + this.rand() * 0.15;
         c.sees = p.alive && this.lineOfSight(c.site.x, c.site.y + 9, c.site.z, p.x, p.y, p.z);
       }
+      c.droneTimer -= dt;
+      if (c.droneTimer <= 0) {
+        c.droneTimer = 0.4;
+        const m = this.drone;
+        c.seesDrone = !!m && Math.hypot(m.x - c.site.x, m.z - c.site.z) < DRONE_SEEN.aaa + c.site.half && this.lineOfSight(c.site.x, c.site.y + 9, c.site.z, m.x, m.y + 1.5, m.z);
+      }
       for (const q of c.parts) {
         const w = q.type.weapon;
         if (!w || q.dead) continue;
@@ -2442,6 +2523,7 @@ export class Combat {
         const dx = p.x - q.mx, dy = p.y - q.my, dz = p.z - q.mz;
         const d = Math.hypot(dx, dy, dz);
         // Perks: a stealthy aircraft is locked from closer in, a small one fired on from closer in.
+        if (w !== 'sam' && c.seesDrone && this.gunDrone(dt, q, ENEMY[w], w)) continue;
         if (w !== 'sam' && this.gunSquad(dt, q, ENEMY[w], w, c.sees && p.alive ? d : Infinity)) continue;
         const seen = p.foot ? ON_FOOT.spot + (ON_FOOT.spotKneeling - ON_FOOT.spot) * (p.kneel ?? 0) : Infinity;
         const range = w === 'sam' ? ENEMY.sam.range * this.perk.seekerRange : Math.min(seen, ENEMY[w].range * this.perk.spotRange);
@@ -2495,6 +2577,39 @@ export class Combat {
       }
       if (c.engaged) this.threats.push(Math.atan2(c.site.x - p.x, c.site.z - p.z));
     }
+  }
+
+  /** A gun turns on the player's drone while it can see it. True while it is busy with one. */
+  private gunDrone(dt: number, q: PartState, g: EnemyGun, w: 'mg' | 'aaa'): boolean {
+    const m = this.drone, range = DRONE_SEEN[w];
+    if (!m) return false;
+    const dx = m.x - q.mx, dy = m.y - q.my, dz = m.z - q.mz, d = Math.hypot(dx, dy, dz);
+    if (d > range) return false;
+    let dYaw = Math.atan2(dx, dz) - q.aimYaw;
+    dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+    q.aimYaw += Math.max(-g.slew * dt, Math.min(g.slew * dt, dYaw));
+    q.aimPitch += Math.max(-g.slew * dt, Math.min(g.slew * dt, Math.atan2(dy, Math.hypot(dx, dz)) - q.aimPitch));
+    q.cool -= dt;
+    if (q.burst <= 0) {
+      if (q.cool > 0 || Math.abs(dYaw) > 0.25) return true;
+      q.burst = g.burstMin + Math.floor(this.rand() * (g.burstMax - g.burstMin + 1));
+      q.shot = 0;
+      q.biasX = this.gauss() * g.bias;
+      q.biasY = this.gauss() * g.bias;
+      q.biasZ = this.gauss() * g.bias;
+    }
+    q.shot -= dt;
+    while (q.shot <= 0 && q.burst > 0) {
+      this.fireEnemyGun(q, g, w === 'aaa' ? Owner.Aaa : Owner.Mg, { x: m.x, y: m.y, z: m.z, vx: m.dx * m.speed, vy: m.dy * m.speed, vz: m.dz * m.speed }, d, true);
+      q.burst--;
+      q.shot += 1 / g.rate;
+      if (this.rand() < droneRisk(w, d, range, m.speed, m.y - this.surface(m.x, m.z))) {
+        this.downDrone(m);
+        break;
+      }
+    }
+    if (q.burst <= 0) q.cool = g.pauseMin + this.rand() * (g.pauseMax - g.pauseMin);
+    return true;
   }
 
   /** A gun turns on a friendly squad that is nearer to it than the player is (at `playerD`). True while it is busy with one. */
@@ -2639,6 +2754,13 @@ export class Combat {
         const pilot = direct ?? near;
         const hit = pilot ? null : this.segmentPart(ax, ay, az, b.x, b.y, b.z);
         const man = pilot ? null : this.soldierHit(b, ax, ay, az);
+        // Another player's drone is small: a hit, or a proximity burst beside it, and it is gone. Its own game hears the blast and ends it.
+        const uav = pilot || hit || man || b.bomb ? null : this.droneOnSegment(ax, ay, az, b.x, b.y, b.z, 0.9 + (b.shell ? 0 : b.splash));
+        if (uav && this.time - uav.theirs!.struckAt > 1) {
+          uav.theirs!.struckAt = this.time;
+          this.events.push({ type: 'explosion', x: uav.x, y: uav.y, z: uav.z, size: 0.5 }, { type: 'hitConfirm', kill: true });
+          gone = true;
+        }
         if (man && man.t < (hit?.t ?? Infinity)) {
           const hx = ax + (b.x - ax) * man.t, hy = ay + (b.y - ay) * man.t, hz = az + (b.z - az) * man.t;
           // Anything bigger than what is held in the hands is the end of them.
@@ -2760,7 +2882,8 @@ export class Combat {
   }
 
   private hitPilot(q: PilotTarget, amount: number, crit: number, missile: boolean, m?: Missile): void {
-    const pen = m ? (m.spec ?? this.loadout.missile)?.pen ?? 100 : undefined;
+    // A drone that dives onto a vehicle meets its roof.
+    const pen = m ? penOn({ pen: (m.spec ?? this.loadout.missile)?.pen ?? 100, plunge: m.drone ? DRONE_PLUNGE : undefined, vx: m.dx, vy: m.dy, vz: m.dz }, q.vehicle) : undefined;
     this.pvpHits.push({ id: q.id, amount, crit, missile, pen, fx: m ? m.x - m.dx * 20 : undefined, fy: m ? m.y - m.dy * 20 : undefined, fz: m ? m.z - m.dz * 20 : undefined });
     this.events.push({ type: 'hitConfirm', kill: false });
   }
@@ -2873,7 +2996,7 @@ export class Combat {
    * A report of another pilot's missile: where it is, which way it points,
    * how fast it goes. Returns true when this is the first word of it.
    */
-  trackRemoteMissile(from: number, id: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, speed: number, age: number, atMe: boolean): boolean {
+  trackRemoteMissile(from: number, id: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, speed: number, age: number, atMe: boolean, drone?: { foe: boolean }): boolean {
     const dl = Math.hypot(dx, dy, dz) || 1;
     let m = this.missiles.find((q) => q.remote?.from === from && q.remote.id === id);
     const fresh = !m;
@@ -2892,6 +3015,10 @@ export class Combat {
     m.speed = Math.max(0, Math.min(2000, speed));
     m.age = Math.max(m.age, age);
     r.atMe = atMe;
+    if (drone) {
+      m.theirs ??= { foe: drone.foe, struckAt: -9 };
+      m.theirs.foe = drone.foe;
+    }
     r.seenAt = this.time;
     const ex = x - m.x, ey = y - m.y, ez = z - m.z;
     if (fresh || Math.hypot(ex, ey, ez) > 80) {
@@ -2989,6 +3116,12 @@ export class Combat {
     q.length = n;
   }
 
+  private readonly droneWorld: DroneWorld = {
+    truck: { x: 0, y: 0, z: 0, alive: false }, solids: null,
+    sight: (ax, ay, az, bx, by, bz) => this.lineOfSight(ax, ay, az, bx, by, bz),
+    surface: (x, z) => this.surface(x, z),
+  };
+
   private stepMissile(m: Missile, dt: number, p: PlayerState): void {
     const spec = m.enemy ? ENEMY.sam : (m.spec ?? this.loadout.missile ?? LOADOUTS.attack.missile!);
     const ax = m.x, ay = m.y, az = m.z;
@@ -3000,7 +3133,13 @@ export class Combat {
       m.target.y = this.aim.y;
       m.target.z = this.aim.z;
     }
-    if (m.age < m.delay) {
+    if (m.drone) {
+      const was = m.drone.lost;
+      this.droneWorld.truck = p;
+      this.droneWorld.solids = this.solids;
+      flyDrone(m, m.drone, m.spec!, this.droneStick, this.droneWorld, dt, this.solidHit);
+      if (m.drone.lost && !was) this.events.push({ type: 'droneLost', x: m.x, y: m.y, z: m.z, why: m.drone.lost });
+    } else if (m.age < m.delay) {
       // Dropping clear of the rail.
       m.vy -= G * dt;
       m.x += m.vx * dt;
@@ -3085,7 +3224,7 @@ export class Combat {
     }
 
     // A wall on this step ends the flight there; the fuzes only see what lies before it.
-    const wall = !!this.solids && m.age > m.delay && this.solids.test(ax, ay, az, m.x, m.y, m.z, this.solidHit);
+    const wall = !!this.solids && m.age > m.delay && !(m.drone && !m.drone.lost && m.speed < DRONE_BUMP) && this.solids.test(ax, ay, az, m.x, m.y, m.z, this.solidHit);
     if (wall) {
       // Burst just outside the wall it struck.
       const h = this.solidHit;
@@ -3134,7 +3273,7 @@ export class Combat {
       const other = this.pilotOnSegment(ax, ay, az, m.x, m.y, m.z, 1);
       if (other) {
         this.hitPilot(other, this.missileHit(m), PVP.missileCrit, true, m);
-        this.detonate(m, 1.2, true);
+        this.detonate(m, 1.2, true, other);
         return;
       }
       if (t0.kind === 'flare' && Math.hypot(t0.flare.x - m.x, t0.flare.y - m.y, t0.flare.z - m.z) < 7) {
@@ -3165,13 +3304,14 @@ export class Combat {
       this.detonate(m, m.enemy ? 0.9 : 1.2, !m.enemy);
       return;
     }
-    if (m.age > spec.life) this.detonate(m, 0.7, !m.enemy);
+    if (m.age > spec.life && !m.drone) this.detonate(m, 0.7, !m.enemy);
   }
 
-  private detonate(m: Missile, size: number, byPlayer: boolean): void {
+  private detonate(m: Missile, size: number, byPlayer: boolean, struck?: PilotTarget): void {
     m.alive = false;
     const heavy = !!m.arty && (m.spec?.damage ?? 0) > 4000;
-    this.events.push({ type: 'explosion', x: m.x, y: m.y, z: m.z, size: m.arty ? (heavy ? 4 : 2.2) : size });
+    // A drone carries a few kilograms: a sharp crack, not a missile's fireball.
+    this.events.push({ type: 'explosion', x: m.x, y: m.y, z: m.z, size: m.arty ? (heavy ? 4 : 2.2) : m.drone ? Math.min(size, 0.7) : size });
     if (m.arty) {
       this.events.push({ type: 'artyImpact', x: m.x, y: m.y, z: m.z, heavy });
       this.artySplashes.push({ x: m.x, z: m.z, t: this.time, heavy });
@@ -3180,14 +3320,15 @@ export class Combat {
     if (byPlayer) {
       const spec = m.spec ?? this.loadout.missile ?? LOADOUTS.attack.missile!;
       this.blast(m.x, m.y, m.z, spec.damage, spec.radius, true);
-      if (m.arty) {
-        // Everyone inside the burst is caught by it (from above: the roof takes it).
+      if (m.arty || m.drone) {
+        // Everyone inside the burst is caught by it (from above: the roof takes it). A drone's charge only goes through armour it meets.
+        const through = m.drone ? 40 : (spec.pen ?? 100);
         for (const q of this.pilots) {
-          if (!q.alive) continue;
+          if (!q.alive || q === struck) continue;
           const d = Math.hypot(q.x - m.x, q.y - m.y, q.z - m.z);
           if (d >= spec.radius || this.occluded(m.x, m.y + 2, m.z, q.x, q.y, q.z)) continue;
           const k = 1 - d / spec.radius;
-          this.pvpHits.push({ id: q.id, amount: PVP.missileDamage * (spec.pvpScale ?? 1) * k, crit: PVP.missileCrit * k, missile: true, pen: (spec.pen ?? 100) * (0.4 + 0.6 * k), fx: q.x + (q.x - m.x) * 0.01, fy: q.y + 5, fz: q.z + (q.z - m.z) * 0.01 });
+          this.pvpHits.push({ id: q.id, amount: PVP.missileDamage * (spec.pvpScale ?? 1) * k, crit: PVP.missileCrit * k, missile: true, pen: through * (0.4 + 0.6 * k), fx: q.x + (q.x - m.x) * 0.01, fy: q.y + 5, fz: q.z + (q.z - m.z) * 0.01 });
           this.events.push({ type: 'hitConfirm', kill: false });
         }
       }

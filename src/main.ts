@@ -12,6 +12,7 @@ import { CombatHud } from './ui/combatHud';
 import { FootHud } from './ui/footHud';
 import { SurfaceKind } from './sim/types';
 import { SensorOverlay } from './ui/sensorOverlay';
+import { DroneOverlay } from './ui/droneOverlay';
 import { SENSOR_LABEL } from './render/thermal';
 import { Hud } from './ui/hud';
 import { el, Menu } from './ui/menu';
@@ -393,6 +394,7 @@ const hud = new Hud(ui, game.world, game.pool, (x, z, r) => game.helipads(x, z, 
 const combatHud = new CombatHud(ui, hud.pills);
 const footHud = new FootHud(ui);
 game.foot.say = (text, tone) => combatHud.say(text, tone);
+game.drones.say = (text, tone) => combatHud.say(text, tone);
 /** Where a player is (this one or another), for flags carried in capture the flag. */
 const carrierAt = (id: number) => {
   if (mp && id === mp.client.id) return game.sim.body.pos;
@@ -406,6 +408,7 @@ const sightOverlay = el('div', { class: 'sight-overlay', 'aria-hidden': 'true' }
 ui.append(sightOverlay, barrelMark);
 /** The gunship's sensor view: its symbology over the picture. */
 const sensorOverlay = new SensorOverlay(ui);
+const droneOverlay = new DroneOverlay(ui);
 const matchView = game.match ? new MatchView(game.engine, game.match, (x, z) => game.env.ground(x, z), carrierAt) : null;
 if (game.world.arena) hud.minimap.bounds = game.world.arena.half;
 const pilotTags = new PilotTags(ui);
@@ -492,6 +495,8 @@ let boots = 0;
 /** Sounds for this frame's shooting and blasts. */
 function combatAudio(dt: number): void {
   const h = game.sim.body, c = game.combat;
+  /** Where the player hears from: the vehicle, or the drone they are flying. */
+  const ear = game.drones.at ?? h.pos;
   const gun = c.loadout.gun, cam = game.engine.camera;
   /** Which side of the listener a point is on, -1 (left) to 1. */
   const side = (x: number, y: number, z: number): number => {
@@ -506,7 +511,7 @@ function combatAudio(dt: number): void {
   // Our own hull being struck is heard from the inside (`playerHit`), not as a round landing nearby too.
   const struck = game.combatEvents.some((e) => e.type === 'playerHit');
   for (const e of game.combatEvents) {
-    const dist = 'x' in e ? Math.hypot(e.x - h.pos.x, e.y - h.pos.y, e.z - h.pos.z) : 0;
+    const dist = 'x' in e ? Math.hypot(e.x - ear.x, e.y - ear.y, e.z - ear.z) : 0;
     const pan = 'x' in e ? side(e.x, e.y, e.z) : 0;
     switch (e.type) {
       case 'gunFire': if (gun) audio.gunShot(gun.caliber, gun.rate); break;
@@ -559,7 +564,7 @@ function combatAudio(dt: number): void {
         break;
       case 'playerHit':
         audio.ping(e.missile);
-        if (e.missile) blasts.push({ x: h.pos.x, y: h.pos.y, z: h.pos.z, size: 1.3 });
+        if (e.missile) blasts.push({ x: ear.x, y: ear.y, z: ear.z, size: 1.3 });
         break;
       case 'hitConfirm': if (e.kill) audio.kill(); break;
       case 'locked': audio.chime([1760, 1760], 0.07, 0.06); break;
@@ -570,7 +575,7 @@ function combatAudio(dt: number): void {
       default: break;
     }
   }
-  for (const b of blastLog.heard(audioClock, blasts)) audio.boom(Math.hypot(b.x - h.pos.x, b.y - h.pos.y, b.z - h.pos.z), b.size, side(b.x, b.y, b.z));
+  for (const b of blastLog.heard(audioClock, blasts)) audio.boom(Math.hypot(b.x - ear.x, b.y - ear.y, b.z - ear.z), b.size, side(b.x, b.y, b.z));
   for (const e of game.transportEvents) {
     const line = squadLine(e);
     if (line) {
@@ -589,7 +594,7 @@ function combatAudio(dt: number): void {
   for (const e of game.buildingEvents) {
     if ((e.type !== 'collapsed' && e.type !== 'sheared') || e.quiet) continue;
     const b = e.b, y = b.base;
-    audio.collapse(Math.hypot(b.x - h.pos.x, y - h.pos.y, b.z - h.pos.z), Math.min(1, b.height / (e.type === 'collapsed' ? 45 : 80)), side(b.x, y, b.z));
+    audio.collapse(Math.hypot(b.x - ear.x, y - ear.y, b.z - ear.z), Math.min(1, b.height / (e.type === 'collapsed' ? 45 : 80)), side(b.x, y, b.z));
   }
   const knocks = game.wreckHits;
   for (const k of knocks) audio.wreckHit(Math.hypot(k.x - game.rig.world.x, k.y - game.rig.world.y, k.z - game.rig.world.z), k.speed, k.size, side(k.x, k.y, k.z));
@@ -603,9 +608,28 @@ function combatAudio(dt: number): void {
       const fall = (b.vy + Math.sqrt(b.vy * b.vy + 2 * 9.81 * above)) / 9.81;
       if (fall > 3.6) continue;
       whistled.add(b);
-      const d = Math.hypot(b.x + b.vx * fall - h.pos.x, g - h.pos.y, b.z + b.vz * fall - h.pos.z);
+      const d = Math.hypot(b.x + b.vx * fall - ear.x, g - ear.y, b.z + b.vz * fall - ear.z);
       audio.whistle(fall, d, b.size ?? 3);
     }
+  }
+  // Drones: the one being flown, or the nearest of anyone's within earshot.
+  {
+    const mine = game.drones.at;
+    let level = 0, effort = 0.6, pan = 0, far = 0;
+    if (game.mode === 'fly' && !game.paused) {
+      if (mine) level = game.drones.effort > 0 ? 0.75 : 0;
+      if (mine) effort = game.drones.effort;
+      else for (const m of c.missiles) {
+        if (!m.theirs) continue;
+        const d = Math.hypot(m.x - game.rig.world.x, m.y - game.rig.world.y, m.z - game.rig.world.z), k = Math.max(0, 1 - d / 320) ** 2;
+        if (k <= level) continue;
+        level = k;
+        effort = 0.5 + 0.4 * Math.min(1, m.speed / 40);
+        pan = side(m.x, m.y, m.z);
+        far = d / 320;
+      }
+    }
+    audio.drone(level, effort, pan, far);
   }
   // Warning tones: fast for a missile in the air, slow for a radar lock.
   beepTimer -= dt;
@@ -635,12 +659,15 @@ function vehicleInstruments() {
       throttle: b.throttle, turretYaw: b.turretYaw,
       water: b.afloat ? 'afloat' as const : !b.data.swim && b.wet > 0.3 ? 'deep' as const : null,
       reload: C ? c.reloading / C.reload : 0,
-      shell: C ? C.shells[c.shell].name : c.loadout.artillery ? 'Rockets' : isAdminVehicle(game.aircraft.id) ? 'Miniguns' : c.loadout.gun?.name,
-      shellsLeft: C ? `${c.shellsLeft[c.shell]} left` : c.loadout.artillery ? `${c.rocketsLeft} + ${c.heavyLeft}` : c.loadout.gun ? `${c.gunAmmo}` : `${c.missilesLeft} msl`,
+      shell: c.loadout.missile?.guidance === 'drone' ? 'Aerial' : C ? C.shells[c.shell].name : c.loadout.artillery ? 'Rockets' : isAdminVehicle(game.aircraft.id) ? 'Miniguns' : c.loadout.gun?.name,
+      shellsLeft: C ? `${c.shellsLeft[c.shell]} left` : c.loadout.artillery ? `${c.rocketsLeft} + ${c.heavyLeft}` : c.loadout.gun ? `${c.gunAmmo}` : `${c.missilesLeft} ${c.loadout.missile?.guidance === 'drone' ? 'drones' : 'msl'}`,
     };
   }
   return undefined;
 }
+
+/** Seconds more to warn that the truck is being hit while its driver flies a drone. */
+let truckHit = 0;
 
 /** Warning pills for the HUD. */
 function combatPills(): [string, string][] {
@@ -651,6 +678,9 @@ function combatPills(): [string, string][] {
   if (c.threats.length > 0 && c.incoming === 0) out.push(['caution', 'Under fire']);
   const work = game.kind === 'foot' ? null : game.workshop.text ?? game.aid.text;
   if (work) out.push(['info', work]);
+  const uav = game.drones.picture;
+  if (uav && truckHit > 0) out.push(['warning blink', 'Truck under attack']);
+  if (uav && !uav.ending && uav.signal < 0.35) out.push(['caution', 'Weak signal · turn back']);
   if (game.radarLock) out.push(['info', 'Radar tracking']);
   return out;
 }
@@ -755,6 +785,7 @@ game.onFrame = (dt) => {
     else fireMap.render();
   }
   game.rig.looking = mouseLooking() || dragging;
+  truckHit = game.combatEvents.some((e) => e.type === 'playerHit') ? 4 : truckHit - dt;
   const h = game.sim.body, t = h.tel, W = game.weather;
   // Free the cursor for the crash banner's buttons.
   if (h.destroyed && mouseCaptured()) releaseMouse();
@@ -787,6 +818,7 @@ game.onFrame = (dt) => {
       mouseLook: mouseLooking(),
       combat: combatPills(),
       vehicle: vehicleInstruments(),
+      drone: game.drones.on ? 'flying' : game.combat.loadout.missile?.guidance === 'drone' ? 'ready' : undefined,
     }, dt);
     updateFoot();
     const cam = game.engine.camera;
@@ -820,7 +852,9 @@ game.onFrame = (dt) => {
       barrelMark.style.display = sp && sp.front ? '' : 'none';
       if (sp) barrelMark.style.transform = `translate(${sp.x}px, ${sp.y}px)`;
       barrelMark.classList.toggle('loading', game.combat.reloading > 0);
-      sightOverlay.classList.toggle('on', game.rig.freeAim && game.rig.mode === 'cockpit' && game.rig.sight && !h.destroyed);
+      sightOverlay.classList.toggle('on', game.rig.freeAim && game.rig.mode === 'cockpit' && game.rig.sight && !game.rig.drone && !h.destroyed);
+      droneOverlay.update(game.drones.picture, dt, (game.engine.camera.fov * Math.PI) / 180);
+      ui.classList.toggle('drone-view', game.drones.on);
       const sensor = game.rig.sensor && !h.destroyed;
       sensorOverlay.visible = sensor;
       ui.classList.toggle('sensor-view', sensor);
@@ -867,6 +901,7 @@ game.onFrame = (dt) => {
         ...game.spotting.seen.map((o) => o.q),
       ].map((q) => ({ x: q.x, z: q.z, color: TEAM_COLORS[q.team === 0 ? 0 : 1] }));
       hud.minimap.supplies = game.supply.sites;
+      hud.minimap.drones = game.combat.missiles.filter((m) => m.drone || (m.theirs && !m.theirs.foe)).map((m) => ({ x: m.x, z: m.z, heading: m.drone ? m.drone.yaw : Math.atan2(m.dx, -m.dz), mine: !!m.drone }));
       hud.minimap.runways = game.world.airfieldsNear(h.pos.x, h.pos.z, 40000);
       hud.minimap.pilots = mp ? [...mp.peers.values()].filter(noticed).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, fixes: game.friend(p.team) && p.vehicle === 'repair', color: TEAM_COLORS[game.match ? p.team : game.friend(p.team) ? 0 : 1] })) : [];
     }
@@ -911,6 +946,7 @@ game.onFrame = (dt) => {
     steer: h instanceof GroundVehicle ? h.steer : 0,
     soft: t.surfaceKind === SurfaceKind.Terrain,
     servo: flying && !h.destroyed ? game.sim.shape?.joints.motion ?? 0 : 0,
+    away: game.drones.at ? Math.min(1, Math.hypot(game.drones.at.x - h.pos.x, game.drones.at.y - h.pos.y, game.drones.at.z - h.pos.z) / 160) : 0,
   });
   // Before the knock below: the blow that destroyed us is drowned in the blast.
   if (h.destroyed && !wasDestroyed && !game.foot.body) {

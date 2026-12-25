@@ -669,7 +669,7 @@ export class Menu {
             : [];
     const main = l?.cannon ? `${l.cannon.name}` : l?.gun ? l.gun.name : 'None';
     const mainSub = l?.cannon ? l.cannon.shells.map((q) => `${q.ammo} ${q.short}`).join(' · ') : l?.gun ? `${fmt(l.gun.ammo)} rounds` : 'Unarmed';
-    const missileSub = l?.missile ? (l.missile.guidance === 'saclos' ? 'Wire-guided' : l.missile.guidance === 'air' ? 'Air targets' : 'Lock-on') : 'Unarmed';
+    const missileSub = l?.missile ? (l.missile.guidance === 'saclos' ? 'Wire-guided' : l.missile.guidance === 'drone' ? 'Flown by camera' : l.missile.guidance === 'air' ? 'Air targets' : 'Lock-on') : 'Unarmed';
     const selected = id === this.aircraft;
     // A bomber with no gun or missiles: its bomb load and decoys instead.
     const bomber = !!l?.bombs && l.bombs.length > 1 && !l.gun && !l.cannon && !l.missile;

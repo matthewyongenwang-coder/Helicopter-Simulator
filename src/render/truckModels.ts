@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { BodyKit } from './lavModel';
 import { plated } from './lavModel';
+import { DRONE_TRAYS } from '../data/weapons';
+import { droneGeometry } from './ordnance';
 import type { CrewGeo } from './vehicleInteriors';
 
 type V3 = [number, number, number];
@@ -11,6 +13,8 @@ export interface TruckBody {
   muzzleZ: number;
   /** The cab's skin, not drawn from the seat: the interior has its own walls, roof and windows. */
   hide: THREE.Object3D[];
+  /** What it launches, in firing order. */
+  missiles?: THREE.Object3D[];
 }
 
 /**
@@ -257,4 +261,93 @@ export function wreckerBody(b: BodyKit): TruckBody {
   kit.geo(shell, steel, new THREE.TorusGeometry(0.085, 0.024, 8, 16, 4.6), 0, yBed + 0.28, tz + 0.55, 0, Math.PI / 2);
   b.antenna(shell, -W / 2 + 0.2, y1 - 0.1, zCab - 0.15, 2.2);
   return { ...cab, muzzleZ };
+}
+
+/**
+ * The drone carrier, after the M977 cargo truck: the same cab and engine, then the pilots' shelter
+ * with its mast, and behind it four launch steps going down to the tail, two drones on each, so
+ * that every one has open sky above it.
+ */
+export function carrierBody(b: BodyKit): TruckBody {
+  const { d, kit, shell, turret, gun, body, bodyDark, dark, steel, bare, cloth, glass, optic, amber } = b;
+  const L = d.body.length, W = d.body.width, zf = -L / 2, zr = L / 2, run = d.running, t = d.turret;
+  const yFrame = run.y + run.radius * 0.3, y0 = yFrame + 0.12, zCab = zf + 2.12, zEng = zCab + 1.5, yBed = yFrame + 0.62;
+  const cab = flatCab(b, zf, zCab - zf, y0, 1.22);
+  chassis(b, zCab, zEng, yFrame, yFrame + 1.28);
+
+  // The shelter: a ribbed box with a door and a ladder on the right, an air conditioner on its brow, a shaded window.
+  const zs0 = zEng + 0.22, zs1 = zs0 + 1.95, top = 1.6, zs = (zs0 + zs1) / 2, hs = top - yBed;
+  kit.box(shell, dark, W - 0.5, 0.1, zr - zs0, 0, yBed - 0.03, (zs0 + zr) / 2);
+  kit.box(shell, body, W - 0.06, hs, zs1 - zs0, 0, yBed + hs / 2, zs);
+  kit.box(shell, bodyDark, W, 0.07, zs1 - zs0 + 0.05, 0, top, zs);
+  for (const sx of [-1, 1]) {
+    for (const z of [zs0 + 0.05, zs1 - 0.05]) kit.box(shell, bodyDark, 0.06, hs, 0.08, sx * (W / 2 - 0.02), yBed + hs / 2, z);
+    for (let k = 0; k < 4; k++) kit.box(shell, bodyDark, 0.035, 0.03, zs1 - zs0 - 0.2, sx * (W / 2 - 0.02), yBed + 0.22 + k * 0.38, zs);
+    for (const z of [zs0 + 0.1, zs1 - 0.1]) kit.cyl(shell, steel, 0.05, 0.05, 0.05, sx * (W / 2 - 0.12), top + 0.05, z, 'y', 10);
+  }
+  kit.box(shell, bodyDark, 0.04, 1.36, 0.74, W / 2 - 0.01, yBed + 0.78, zs + 0.28);
+  kit.box(shell, dark, 0.05, 0.03, 0.8, W / 2, yBed + 1.49, zs + 0.28);
+  kit.box(shell, steel, 0.05, 0.16, 0.05, W / 2 + 0.03, yBed + 0.76, zs + 0.02);
+  kit.box(shell, glass, 0.03, 0.26, 0.34, W / 2 + 0.012, yBed + 1.18, zs + 0.28);
+  for (let k = 0; k < 4; k++) kit.box(shell, steel, 0.05, 0.03, 0.5, W / 2 + 0.03, yBed - 0.12 - k * 0.24, zs + 0.28);
+  for (const dz of [-0.26, 0.26]) kit.rod(shell, steel, 0.018, [W / 2 + 0.03, yBed, zs + 0.28 + dz], [W / 2 + 0.03, yBed - 0.88, zs + 0.28 + dz]);
+  kit.box(shell, cloth, 0.86, 0.44, 0.5, -0.55, top + 0.24, zs0 + 0.36);
+  kit.cyl(shell, dark, 0.17, 0.17, 0.03, -0.55, top + 0.47, zs0 + 0.36, 'y', 20);
+  for (let k = 0; k < 3; k++) kit.box(shell, steel, 0.34, 0.01, 0.02, -0.55, top + 0.49, zs0 + 0.36, 0, (k * Math.PI) / 3);
+  // Cable drums on the left wall, and a rolled net along the roof.
+  for (const z of [zs - 0.42, zs + 0.42]) {
+    kit.cyl(shell, dark, 0.27, 0.27, 0.05, -W / 2 - 0.02, yBed + 0.62, z, 'x', 22);
+    kit.cyl(shell, steel, 0.19, 0.19, 0.06, -W / 2 - 0.02, yBed + 0.62, z, 'x', 20);
+    kit.cyl(shell, dark, 0.07, 0.07, 0.09, -W / 2 - 0.02, yBed + 0.62, z, 'x', 12);
+  }
+  kit.cyl(shell, cloth, 0.14, 0.14, 1.7, W / 2 - 0.3, top + 0.15, zs, 'z', 12);
+  for (const dz of [-0.5, 0.5]) kit.cyl(shell, dark, 0.147, 0.147, 0.05, W / 2 - 0.3, top + 0.15, zs + dz, 'z', 12);
+
+  // The mast through the roof, stayed at three corners, and its head: a flat aerial that follows the drone, two rods, and a camera.
+  kit.cyl(shell, bodyDark, 0.15, 0.18, 0.2, 0, top + 0.1, t.z, 'y', 18);
+  kit.cyl(shell, steel, 0.075, 0.085, t.y - top - 0.1, 0, (t.y + top) / 2, t.z, 'y', 16);
+  kit.cyl(shell, dark, 0.1, 0.1, 0.06, 0, (t.y + top) / 2 + 0.05, t.z, 'y', 16);
+  for (const [x, z] of [[-W / 2 + 0.14, zs1 - 0.12], [W / 2 - 0.5, zs1 - 0.12], [0.7, zs0 + 0.12]]) kit.rod(shell, bare, 0.007, [x, top + 0.04, z], [0, t.y - 0.12, t.z], 5);
+  kit.cyl(turret, dark, 0.14, 0.14, 0.12, 0, 0.0, 0, 'y', 18);
+  kit.box(turret, body, 0.12, 0.34, 0.14, 0, 0.2, 0.06);
+  kit.box(gun, body, 0.62, 0.46, 0.07, 0, 0, -0.08);
+  kit.box(gun, dark, 0.56, 0.4, 0.02, 0, 0, -0.12);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) kit.box(gun, bare, 0.075, 0.075, 0.012, -0.2 + i * 0.133, -0.13 + j * 0.13, -0.133);
+  for (const sx of [-1, 1]) {
+    kit.box(gun, steel, 0.05, 0.05, 0.05, sx * 0.36, 0.1, -0.05);
+    kit.cyl(gun, dark, 0.014, 0.018, 0.7, sx * 0.36, 0.45, -0.05, 'y', 8);
+  }
+  kit.box(gun, body, 0.17, 0.15, 0.24, 0, 0.34, -0.06);
+  kit.cyl(gun, optic, 0.045, 0.045, 0.02, 0, 0.34, -0.185, 'z', 16);
+
+  // The steps: a sloping frame, a tray for each drone with its rails, clamps and a hazard edge.
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.3 }), shape = droneGeometry(true);
+  const missiles: THREE.Object3D[] = [];
+  for (let k = 0; k < 4; k++) {
+    const [, ty, z] = DRONE_TRAYS[(3 - k) * 2], y = ty - 0.17, h = y - yBed;
+    kit.box(shell, body, W - 0.1, h - 0.03, 0.84, 0, yBed + h / 2 - 0.015, z);
+    kit.box(shell, bodyDark, W - 0.04, 0.05, 0.86, 0, y - 0.02, z);
+    // Louvres in the riser, and a drawer for spare batteries in each side.
+    for (let q = 0; q < 3; q++) kit.box(shell, dark, W - 0.7, 0.03, 0.02, 0, y - 0.11 - q * 0.065, z + 0.425, 0.5);
+    for (const sx of [-1, 1]) {
+      if (h > 0.4) {
+        kit.box(shell, bodyDark, 0.03, h - 0.22, 0.66, sx * (W / 2 - 0.045), yBed + h / 2 - 0.02, z);
+        kit.box(shell, steel, 0.03, 0.03, 0.2, sx * (W / 2 - 0.02), yBed + h / 2 + 0.02, z);
+      }
+      const x = sx * 0.62;
+      kit.box(shell, dark, 0.94, 0.02, 0.74, x, y + 0.012, z);
+      for (const dx of [-0.2, 0.2]) kit.box(shell, steel, 0.03, 0.06, 0.66, x + dx, y + 0.05, z);
+      for (const dz of [-0.3, 0.3]) for (const dx of [-0.42, 0.42]) kit.box(shell, amber, 0.1, 0.012, 0.035, x + dx * 0.92, y + 0.025, z + dz);
+    }
+  }
+  for (const [x, y, z] of DRONE_TRAYS) {
+    const m = new THREE.Mesh(shape, material);
+    m.position.set(x, y, z);
+    m.scale.setScalar(1.25);
+    shell.add(m);
+    missiles.push(m);
+  }
+  stripes(b, W - 0.3, 0, DRONE_TRAYS[0][1] - 0.25, zr - 0.02, 0.1);
+  b.antenna(shell, -W / 2 + 0.2, 1.12, zCab - 0.15, 2.2);
+  return { ...cab, muzzleZ: -t.barrel, missiles };
 }

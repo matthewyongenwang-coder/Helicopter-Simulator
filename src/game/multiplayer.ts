@@ -770,6 +770,7 @@ export class Multiplayer {
       case 'boom':
         g.injected.push({ type: 'explosion', x: e.x, y: e.y, z: e.z, size: Math.min(7, Math.max(0.1, e.s)), remote: true });
         g.combat.remoteBlast(from, e.x, e.y, e.z);
+        if (!g.friend(this.teamOf(from)!)) g.combat.blastDrone(e.x, e.y, e.z, e.s);
         break;
       case 'wx':
         // From whoever keeps the room's weather (anyone here longer than this game), or a change made by hand.
@@ -863,11 +864,12 @@ export class Multiplayer {
   private takeTracks(m: number[], from: number): void {
     if (!this.peers.has(from)) return;
     const c = this.game.combat, me = this.client.id, alive = !this.game.sim.body.destroyed;
+    const peer = this.peers.get(from)!, uav = LOADOUTS[peer.vehicle]?.missile?.guidance === 'drone' ? { foe: !this.game.friend(peer.team) } : undefined;
     const live = new Set<number>();
     for (let i = 0; i + MSL_STRIDE <= m.length; i += MSL_STRIDE) {
       const id = m[i], atMe = alive && m[i + 9] === me;
       live.add(id);
-      const fresh = c.trackRemoteMissile(from, id, m[i + 1], m[i + 2], m[i + 3], m[i + 4], m[i + 5], m[i + 6], m[i + 7], m[i + 8], atMe);
+      const fresh = c.trackRemoteMissile(from, id, m[i + 1], m[i + 2], m[i + 3], m[i + 4], m[i + 5], m[i + 6], m[i + 7], m[i + 8], atMe, uav);
       if (fresh && atMe) {
         const k = this.threats.findIndex((t) => t.from === from);
         if (k >= 0) this.threats.splice(k, 1);

@@ -42,6 +42,7 @@ import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './
 import { KeyboardInput } from './input';
 import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
 import { Workshop } from './workshop';
+import { DronePilot } from './dronePilot';
 import { Spotting } from './spotting';
 import { SquadMatch } from './squadMatch';
 import { SquadShare } from './squadShare';
@@ -283,6 +284,8 @@ export class Game {
   /** Medics and engineers at work on and near this player. */
   readonly aid = new Aid();
   readonly workshop = new Workshop();
+  /** Flying the drone truck's drones. */
+  readonly drones = new DronePilot(this);
   /** Where everyone else in the match is, so a start can keep clear of them (set by Multiplayer). */
   others: (() => Fellow[]) | null = null;
   /** Events from other pilots' worlds, shown with this frame's combat effects. */
@@ -1006,6 +1009,7 @@ export class Game {
       this.env.setAgl(h.tel.radarAlt);
       if (h instanceof Jet && h.autoland.engaged && !h.autoland.runway) this.findRunway(h);
       this.foot.before(dt);
+      this.drones.before();
       this.sim.advance(dt);
       h = this.sim.body;
       const ask = this.sim.shapeAsk;
@@ -1048,7 +1052,7 @@ export class Game {
     this.updateWreck(live ? dt : 0);
     // Multiplayer: other aircraft are posed once the origin for this frame is set.
     this.onNet?.(dt);
-    const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside;
+    const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside && !this.rig.drone;
     const eye = inside && m.crewEye ? m.crewEye : sight && this.rig.freeAim && m.sightEye ? m.sightEye : m.eye;
     const S = this.combat.bombSight;
     this.rig.bombDip = S.on && S.run && live && !h.destroyed
@@ -1462,6 +1466,10 @@ export class Game {
       inp.missile = false;
       inp.missileHeld = false;
       if (live && this.missileQueued && h instanceof Jet) this.lockArea(h);
+    } else if (L.missile?.guidance === 'drone') {
+      // The drone truck: the fire buttons launch one, then set it off (left) or give it up (right).
+      inp.cannon = inp.gun = inp.missileHeld = false;
+      inp.missile = this.drones.trigger(primary, secondary || this.missileQueued, live);
     } else if (!L.gun && L.missile) {
       // Launchers only: either button fires.
       inp.cannon = false;
@@ -1485,7 +1493,13 @@ export class Game {
       b.x = this.bPos.x; b.y = this.bPos.y; b.z = this.bPos.z;
       b.dx = this.bDir.x; b.dy = this.bDir.y; b.dz = this.bDir.z;
       inp.barrel = b;
-      if (L.artillery) {
+      const uav = this.drones.at;
+      if (L.missile?.guidance === 'drone') {
+        // No gun: the mast's aerial keeps on the drone, or rests along the truck.
+        this.barrelMark.on = this.radarLock = false;
+        h.aimDir = uav ? this.aimDir.set(uav.x - b.x, uav.y - b.y, uav.z - b.z).normalize() : this.aimDir.set(Math.sin(h.att.heading), 0, -Math.cos(h.att.heading));
+        inp.lead = null;
+      } else if (L.artillery) {
         this.layLauncher(h, b, L.artillery.layTolerance);
       } else {
       // Point the gun at what is under the sight, raised for the shell's drop.
@@ -1526,6 +1540,7 @@ export class Game {
     }
     if (live) c.update(dt, p, inp, true);
     else if ((this.mode === 'menu' || this.squadMatch || c.shared) && dt > 0) c.update(dt, p, inp, false);
+    this.drones.update(dt, live);
     this.combatEvents = c.takeEvents();
     for (const e of this.combatEvents) {
       if (e.type === 'bombRelease') this.bayTimer = 4;
@@ -1568,6 +1583,7 @@ export class Game {
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
     this.airfieldView.update(dt, w.x, w.z);
+    this.combatView.ownDrone = !this.drones.on;
     this.combatView.firstPerson = !!this.foot.body && this.rig.shoulder < 0.1;
     this.combatView.update(this.paused ? 0 : dt, this.combatEvents, w.x, w.y, w.z);
     if (this.combatView.kick > 0) {
@@ -1854,7 +1870,7 @@ export class Game {
   /** Where the reticle sits on screen (normalised device y) for this vehicle and camera. */
   get aimNdcY(): number {
     if (this.rig.gunship) return this.rig.sensor ? 0 : this.sensorNdc.y;
-    if (this.rig.foot) return 0;
+    if (this.rig.foot || this.rig.drone) return 0;
     if (this.rig.freeAim) return this.rig.mode === 'cockpit' ? 0 : AIM_NDC_GROUND;
     // Jets: the guns are fixed, so the reticle sits where the nose points (from the cockpit too).
     if (this.rig.bodyChase && this.rig.mode !== 'orbit') return this.boresightY;
@@ -1967,9 +1983,10 @@ export class Game {
 
   /** The anti-aircraft radar: the aircraft nearest the sight line, within 10° of it and 3 km. */
   private radarTrack(ray: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }, b: { x: number; y: number; z: number }) {
-    let best: (typeof this.combat.pilots)[number] | null = null, bestDot = Math.cos((10 * Math.PI) / 180);
-    for (const q of this.combat.pilots) {
-      if (!q.alive || !q.air) continue;
+    let best: { x: number; y: number; z: number; vx: number; vy: number; vz: number } | null = null, bestDot = Math.cos((10 * Math.PI) / 180);
+    // Aircraft, and other players' drones.
+    const uavs = this.combat.missiles.filter((m) => m.alive && m.theirs?.foe).map((m) => ({ x: m.x, y: m.y, z: m.z, vx: m.dx * m.speed, vy: m.dy * m.speed, vz: m.dz * m.speed }));
+    for (const q of [...this.combat.pilots.filter((o) => o.alive && o.air), ...uavs]) {
       const dx = q.x - ray.ox, dy = q.y - ray.oy, dz = q.z - ray.oz, d = Math.hypot(dx, dy, dz);
       if (d < 20 || Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z) > 3000) continue;
       const dot = (dx * ray.dx + dy * ray.dy + dz * ray.dz) / d;
@@ -2021,6 +2038,7 @@ export class Game {
   private handleAction(a: Action): void {
     if (this.mode === 'fly' && !this.paused && this.foot.key(a)) return;
     if (a === 'cameraNext' && this.mode === 'fly') {
+      if (this.rig.drone) return;
       if (this.sim.body.destroyed && this.rig.foot) return;
       this.rig.next();
       if (this.rig.freeAim && !this.rig.foot) this.rig.reset();

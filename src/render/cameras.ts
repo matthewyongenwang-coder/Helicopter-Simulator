@@ -127,6 +127,9 @@ export class CameraRig {
     return this.foot ? this.out : 0;
   }
 
+  /** Flying a drone: the view is from its camera, wide and tipping with it. The game fills this in each frame; null otherwise. */
+  drone: { x: number; y: number; z: number; roll: number; shake: number } | null = null;
+
   /** The muzzle threw the view: `up` and `side` in radians; part of it comes back by itself. */
   recoil(up: number, side: number): void {
     this.aimPitch = Math.min(1.45, this.aimPitch + up);
@@ -142,7 +145,7 @@ export class CameraRig {
 
   /** The interior is in view: a cockpit, or a ground vehicle's crew station (not its sight). */
   get inside(): boolean {
-    return !this.foot && this.mode === 'cockpit' && !((this.freeAim || this.gunship) && this.sight);
+    return !this.foot && !this.drone && this.mode === 'cockpit' && !((this.freeAim || this.gunship) && this.sight);
   }
 
   /** The gunship's sensor view is up. */
@@ -214,6 +217,11 @@ export class CameraRig {
    * and mouse up looks up, in every camera. Positive `lookYaw` is a turn to the left.
    */
   lookBy(dx: number, dy: number): void {
+    if (this.drone) {
+      this.aimYaw += dx * 0.0034;
+      this.aimPitch = THREE.MathUtils.clamp(this.aimPitch - dy * 0.0034, -1.45, 1.1);
+      return;
+    }
     if (this.sensor) {
       this.slew(dx, dy);
       return;
@@ -268,12 +276,16 @@ export class CameraRig {
     this.jolt *= Math.exp(-dt * 3.5);
     const sh = this.shake * 0.035 + this.jolt * 0.12;
     const sx = Math.sin(time * 61) * sh, sy = Math.sin(time * 47 + 1.3) * sh;
-    const near = this.inside || this.foot ? this.insideNear : this.baseNear;
+    const near = this.inside || this.foot || this.drone ? this.insideNear : this.baseNear;
     if (cam.near !== near) {
       cam.near = near;
       cam.updateProjectionMatrix();
     }
 
+    if (this.drone) {
+      this.droneView(this.drone, time);
+      return;
+    }
     if (this.foot) {
       this.onFoot(dt, pos, this.foot, sx, sy);
       return;
@@ -419,6 +431,23 @@ export class CameraRig {
       cam.updateProjectionMatrix();
     }
     this.snap = false;
+  }
+
+  /** The drone's own picture: a wide lens that tips with the airframe and trembles with its motors. */
+  private droneView(d: NonNullable<CameraRig['drone']>, time: number): void {
+    const cam = this.engine.camera, w = this.world, cp = Math.cos(this.aimPitch);
+    w.x = d.x; w.y = d.y; w.z = d.z;
+    this.engine.toScene(d.x, d.y, d.z, cam.position);
+    this.engine.toScene(d.x + Math.sin(this.aimYaw) * cp * 100, d.y + Math.sin(this.aimPitch) * 100, d.z - Math.cos(this.aimYaw) * cp * 100, this.v);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(this.v);
+    cam.rotateZ(-d.roll + Math.sin(time * 71) * d.shake);
+    cam.rotateX(Math.sin(time * 83 + 2) * d.shake);
+    if (cam.fov !== 84) {
+      cam.fov = 84;
+      cam.updateProjectionMatrix();
+    }
+    this.snap = true;
   }
 
   /** From a soldier's eyes, or over the right shoulder and clear of whatever is behind them. */
