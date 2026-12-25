@@ -13,6 +13,7 @@ import { CrewStation, GunshipDeck, JetCockpit, jetTub, type CrewGeo } from './ve
 import { bodyGeometry, clothe, heldGeometry, roleOf, Stuff } from './soldierModel';
 import { weather } from './weathering';
 import { buildB52Model } from './b52Model';
+import { buildA10Model } from './a10Model';
 
 /**
  * Models for the jets and ground vehicles. They return the helicopter model's
@@ -378,6 +379,7 @@ function aamGeometry(): THREE.BufferGeometry {
 
 export function buildJetModel(d: JetData): VehicleModel {
   if (d.id === 'b52') return buildB52Model(d);
+  if (d.id === 'a10') return buildA10Model(d);
   const sh = JET_SHAPE[d.id] ?? JET_SHAPE.f16;
   const L = d.body.length, span = d.wing.span, z0 = -L / 2;
   const root = new THREE.Group(), exterior = new THREE.Group(), shell = new THREE.Group(), cockpit = new THREE.Group();

@@ -332,6 +332,7 @@ export function isPose(m: unknown): m is PoseMsg {
  */
 export const VEHICLE_CODES = [
   'scout', 'utility', 'medium', 'heavy', 'attack', 'rescue', 'gunship', 'f16', 'f22', 'f35', 'b52', 'ac130', 'mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee', 'osprey', 'rifleman', 'medic', 'engineer', 'marksman', 'gunner',
+  'a10',
 ] as const;
 
 /**

@@ -36,6 +36,11 @@ export interface GunSpec {
   /** Mounted in a ground vehicle's turret: fires along its barrel (or coaxial with it). */
   onTurret?: boolean;
   /**
+   * Fired from above: a round coming down at least this steeply (degrees below level) strikes a
+   * ground vehicle's roof, its thinnest plate, instead of the face it came from.
+   */
+  plunge?: number;
+  /**
    * Radar-laid: with an aircraft tracked, a round from a barrel within this many degrees of
    * the computed lead goes along the lead instead, so a gunner who is close puts rounds on it.
    */
@@ -378,6 +383,19 @@ Object.assign(LOADOUTS, {
     bombs: [mk82(4)],
     flares: 60, salvo: 6, dispensers: [[-0.9, -0.4, 4.5], [0.9, -0.4, 4.5]],
   },
+  a10: {
+    gun: {
+      name: '30 mm GAU-8', caliber: 30, rate: 65, ammo: 1174, speed: 1010, damage: 30, splash: 2.2, spread: 0.0028, muzzles: [[0, -0.62, -8.45]],
+      yawLimit: 1.6, pitchMin: -1.8, pitchMax: 1.6, tracerEvery: 5, pen: 70, plunge: 12,
+    },
+    // Mavericks: made for tanks. Slow and wide in the turn, so a poor shot at anything that flies.
+    missile: {
+      name: 'AGM-65', rails: [[-4.55, -0.98, -0.5], [4.55, -0.98, -0.5], [-5.15, -0.94, -0.45], [5.15, -0.94, -0.45]], speed: 380, accel: 260, burn: 3.5, turn: 70, life: 22, damage: 2300, radius: 20,
+      reload: 1, lockTime: 1.1, lockRange: 6000, lockCone: 10, guidance: 'lock', pen: 800,
+    },
+    bombs: [mk82(6)],
+    flares: 240, salvo: 8, dispensers: [[-8.5, -0.1, 1.6], [8.5, -0.1, 1.6], [-2.6, -0.8, 2.2], [2.6, -0.8, 2.2]],
+  },
   b52: {
     bombs: b52Bombs,
     // Big buckets along the fuselage and in the tail: a long burst of decoys per press.
@@ -501,7 +519,7 @@ function gunshipRails(): V3[] {
 export const MATCH_RULES = {
   lockRange: 1500,
   longLockRange: 2000,
-  longLock: ['samtruck', 'f16', 'f22', 'f35', 'b52'],
+  longLock: ['samtruck', 'f16', 'f22', 'f35', 'a10', 'b52'],
   /** The admin vehicle keeps its full reach. */
   freeLock: [OSPREY_ID],
   artillery: {

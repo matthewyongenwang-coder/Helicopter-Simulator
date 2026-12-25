@@ -753,8 +753,10 @@ export class FlightAudio {
       const wet = this.gain(0.16);
       gain.connect(wet).connect(this.reverbIn);
       // The barrels take a moment to come up to speed.
-      src.playbackRate.setValueAtTime(0.72, now);
-      src.playbackRate.linearRampToValueAtTime(1, now + 0.22);
+      // The tank-killer's 30 mm runs a fifth lower than the fighters' guns: a growl, not a zip.
+      const pitch = mm >= 30 && rate <= 75 ? 0.8 : 1;
+      src.playbackRate.setValueAtTime(0.72 * pitch, now);
+      src.playbackRate.linearRampToValueAtTime(pitch, now + 0.22);
       src.start(now, Math.random() * 0.4);
       this.burst = { src, gain, key, until: 0, mm };
     }

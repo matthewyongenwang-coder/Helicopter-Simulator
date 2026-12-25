@@ -932,6 +932,23 @@ export class JetCockpit {
       kit.screen(jetSystems, 0.085, 0.085, on(0, -0.37), { bezel: 0.014 });
       kit.face('lights', 0.15, 0.075, on(-0.25, -0.37, 0.002));
       kit.face('xpdr', 0.15, 0.075, on(0.25, -0.37, 0.002));
+    } else if (s.id === 'a10') {
+      // The A-10: a wall of round gauges, one for each engine's speed and heat, with a pair of colour displays let into it.
+      kit.face('keys', 0.17, 0.075, on(0, -0.06, 0.002));
+      kit.screen(textPage(dedLines, 2.8), 0.13, 0.046, on(0, -0.135), { bezel: 0.01 });
+      kit.screen(mapPage, 0.12, 0.12, on(-0.17, -0.12), { keys: true });
+      kit.screen(jetStores, 0.12, 0.12, on(0.17, -0.12), { keys: true });
+      kit.dial('att', 0.044, on(0, -0.225));
+      kit.dial('alt', 0.033, on(-0.1, -0.265));
+      kit.dial('vsi', 0.033, on(0.1, -0.265));
+      kit.dial('nr', 0.029, on(0.21, -0.25));
+      kit.dial('tot', 0.029, on(0.21, -0.32));
+      kit.dial('nr', 0.029, on(0.285, -0.25));
+      kit.dial('tot', 0.029, on(0.285, -0.32));
+      kit.dial('fuel', 0.033, on(-0.21, -0.255));
+      kit.screen(rwrPage, 0.075, 0.075, on(-0.21, -0.345), { bezel: 0.014 });
+      kit.face('lights', 0.13, 0.065, on(0, -0.335, 0.002));
+      kit.face('annun', 0.3, 0.032, on(0.12, -0.4, 0.002));
     } else {
       // F-16: up-front controls and data entry display under the HUD, two displays, standbys.
       kit.face('keys', 0.17, 0.075, on(0, -0.06, 0.002));

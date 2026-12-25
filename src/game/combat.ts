@@ -7,7 +7,7 @@ import type { CraterField } from '../world/craters';
 import { newSolidHit, type SolidHit } from './colliders';
 import { dropAt, fade, GRENADES, ON_FOOT, type HandArm } from '../data/arms';
 import { FIRE, GUNS } from '../data/squads';
-import type { FormKind } from '../data/vehicles';
+import { isGround, VEHICLES, type FormKind } from '../data/vehicles';
 import { Grenades } from './grenades';
 import { Hands } from './hands';
 import { NO_PERKS, perkEffects, perkLoadout, type PerkEffects } from '../data/perks';
@@ -264,6 +264,8 @@ export interface Bullet {
   team?: 0 | 1;
   /** Armour it goes through, mm. */
   pen?: number;
+  /** Falling at least this steeply (deg) it meets the roof (see GunSpec.plunge). */
+  plunge?: number;
   /** A tank shell (bigger tracer and impact), or a bomb (bursts on whatever it meets). */
   shell?: boolean;
   /** A gunship's explosive round: the size of its burst (overrides the size from its splash). */
@@ -290,6 +292,20 @@ export interface Bullet {
   /** A guided bomb's aim: a point, or another pilot followed as they move. */
   guide?: { x: number; y: number; z: number; pilot: number | null; accel: number };
 }
+
+/**
+ * The penetration a round is reported with against a vehicle. The target's game judges it by the
+ * face it came from; one plunging onto a ground vehicle whose roof it beats goes in whatever
+ * that face is, so it is sent as more than any plate.
+ */
+export function penOn(b: Pick<Bullet, 'pen' | 'plunge' | 'vx' | 'vy' | 'vz'>, vehicle?: string): number {
+  const pen = b.pen ?? 12;
+  if (b.plunge === undefined || !vehicle || !Object.hasOwn(VEHICLES, vehicle)) return pen;
+  const spec = VEHICLES[vehicle];
+  const steep = Math.atan2(-b.vy, Math.hypot(b.vx, b.vz)) >= (b.plunge * Math.PI) / 180;
+  return isGround(spec) && steep && pen >= spec.armor.top ? THROUGH_ROOF : pen;
+}
+const THROUGH_ROOF = 2000;
 
 /** Where a bomb will strike the ground, and when (combat time). */
 export interface BombFall {
@@ -1808,7 +1824,7 @@ export class Combat {
     this.bullets.push({
       x: ox, y: oy, z: oz,
       vx: (gx / gl) * gun.speed + p.vx, vy: (gy / gl) * gun.speed + p.vy, vz: (gz / gl) * gun.speed + p.vz,
-      life: gun.blast ? 7 : 4, owner: Owner.Player, damage: gun.damage, splash: gun.splash, pen: gun.pen ?? 12,
+      life: gun.blast ? 7 : 4, owner: Owner.Player, damage: gun.damage, splash: gun.splash, pen: gun.pen ?? 12, plunge: gun.plunge,
       shell: gun.blast ? true : undefined, blast: gun.blast, rapid: gun.blast ? true : undefined,
       tracer: this.gunAmmo % gun.tracerEvery === 0, nearMissed: true,
     });
@@ -2619,7 +2635,7 @@ export class Combat {
           else if (b.splash > 0) this.blast(hx, hy, hz, b.damage * 0.35, b.splash, true);
           gone = true;
         } else if (pilot) {
-          this.pvpHits.push({ id: pilot.id, amount: pilot.tall ? this.flesh(b, struckAt(pilot.x, pilot.y - 0.9, pilot.z, pilot.tall, ax, ay, az, b.x, b.y, b.z)) : b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: b.pen ?? 12, fx: ax, fy: ay, fz: az });
+          this.pvpHits.push({ id: pilot.id, amount: pilot.tall ? this.flesh(b, struckAt(pilot.x, pilot.y - 0.9, pilot.z, pilot.tall, ax, ay, az, b.x, b.y, b.z)) : b.damage * (b.shell ? PVP.shellScale : PVP.gunScale), crit: PVP.gunCrit, missile: false, pen: penOn(b, pilot.vehicle), fx: ax, fy: ay, fz: az });
           this.events.push({ type: 'hitConfirm', kill: false });
           this.events.push({ type: 'impact', shell: b.shell, x: b.x, y: b.y, z: b.z, water: false, hit: true, player: true, cal: b.damage });
           if (b.bomb || (b.shell && b.splash > 0)) this.burst(b, b.x, b.y, b.z, mark);

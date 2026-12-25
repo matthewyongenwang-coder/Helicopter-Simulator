@@ -113,9 +113,9 @@ export function windowCut<T extends THREE.Material>(mat: T, keep: 'skin' | 'glas
   return mat;
 }
 
-type Section = { x: number; y: number; le: number; c: number; t: number };
+export type Section = { x: number; y: number; le: number; c: number; t: number };
 /** A tapered panel: an airfoil lofted through spanwise sections along +X, capped at both ends. */
-function airfoilGeo(sections: Section[], n = 16): THREE.BufferGeometry {
+export function airfoilGeo(sections: Section[], n = 16): THREE.BufferGeometry {
   const half = (u: number, t: number) => 5 * t * (0.2969 * Math.sqrt(u) - 0.126 * u - 0.3516 * u * u + 0.2843 * u ** 3 - 0.1036 * u ** 4);
   const us: number[] = [];
   for (let i = 0; i <= n; i++) us.push((1 - Math.cos((Math.PI * i) / n)) / 2);
@@ -134,7 +134,7 @@ function airfoilGeo(sections: Section[], n = 16): THREE.BufferGeometry {
   for (let j = 0; j < sections.length - 1; j++) {
     for (let i = 0; i < m; i++) {
       const a = j * m + i, b = j * m + ((i + 1) % m), c = a + m, d = b + m;
-      idx.push(a, b, c, b, d, c);
+      idx.push(a, c, b, b, c, d);
     }
   }
   for (const [j, root] of [[0, true], [sections.length - 1, false]] as const) {
@@ -142,8 +142,8 @@ function airfoilGeo(sections: Section[], n = 16): THREE.BufferGeometry {
     pos.push(s.x, s.y + 0.012 * s.c, s.le + s.c * 0.4);
     for (let i = 0; i < m; i++) {
       const a = j * m + i, b = j * m + ((i + 1) % m);
-      if (root) idx.push(centre, b, a);
-      else idx.push(centre, a, b);
+      if (root) idx.push(centre, a, b);
+      else idx.push(centre, b, a);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -154,7 +154,7 @@ function airfoilGeo(sections: Section[], n = 16): THREE.BufferGeometry {
 }
 
 /** Mirror a geometry across x = 0, keeping its faces outward. */
-function mirrorX(g: THREE.BufferGeometry): THREE.BufferGeometry {
+export function mirrorX(g: THREE.BufferGeometry): THREE.BufferGeometry {
   const out = g.clone();
   out.scale(-1, 1, 1);
   const idx = out.index;

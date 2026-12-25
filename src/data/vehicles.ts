@@ -143,6 +143,10 @@ export const isHeli = (v: VehicleSpec): v is HeliData => kindOf(v) === 'heli';
 export const isFoot = (v: VehicleSpec): v is SoldierData => kindOf(v) === 'foot';
 /** A side-firing gunship (the AC-130): flown like a jet, fought from its sensor. */
 export const isGunship = (v: VehicleSpec): v is JetData & { gunship: NonNullable<JetData['gunship']> } => isJet(v) && !!v.gunship;
+/** The jet lights an afterburner past 95 % throttle. */
+export const hasAfterburner = (d: JetData): boolean => !d.handling.heavy && d.engine.abKN > d.engine.dryKN;
+/** How fast a jet starts when it starts in the air, m/s: `usual`, or an easy cruise for one too slow for that. */
+export const airStartSpeed = (d: JetData, usual: number): number => Math.min(usual, (d.perf.topSpeedKmh / 3.6) * 0.8);
 /** A heavy aircraft (the B-52, the AC-130): too big and fast for the battlefield, so in a match it starts far out. */
 export const isHeavyAircraft = (v: VehicleSpec): v is JetData => isJet(v) && (!!v.handling.heavy || !!v.gunship);
 
@@ -188,6 +192,29 @@ const f35: JetData = {
   handling: { pitchRate: 48, rollRate: 105, yawRate: 28, gLimit: 9, controlSpeed: 60, vectoring: false, rotateKmh: 290 },
   perf: { topSpeedKmh: 1930, ceiling: 15000 },
   gear: { points: [[0, -1.6, -4.6], [-1.45, -1.65, 0.6], [1.45, -1.65, 0.6]], stroke: 0.26 },
+};
+
+/**
+ * The A-10C: a straight wing and two big turbofans built round a cannon the size of a car.
+ * No afterburner, and slow: anything with one runs it down. In return the thick wing turns it
+ * inside a fighter at low speed, and the pilot sits in a titanium tub.
+ */
+const a10: JetData = {
+  id: 'a10', kind: 'jet', name: 'A-10C', designation: 'Thunderbolt II', role: 'Attack jet',
+  blurb: 'A 30 mm cannon with wings on it. Dive on a tank and the rounds go in through the roof. Slow, tough and tight in the turn; stay low, because fighters easily catch it.',
+  mass: { empty: 11300, maxTakeoff: 23000, crew: 100, payloadStd: 3000 },
+  fuel: { capacity: 4900, burnRated: 3000, idleFraction: 0.15 },
+  body: { length: 16.26, width: 17.53, height: 4.47 },
+  damage: { fragility: 0.62, hardLanding: 7, crash: 14 },
+  wing: { area: 47, span: 17.53, clAlpha: 4.7, cl0: 0.22, clMax: 1.9, alphaStall: 22, aoaLimit: 19, cd0: 0.05, k: 0.056, gearDrag: 0.02, brakeDrag: 0.11 },
+  engine: { count: 2, dryKN: 2 * 34, abKN: 2 * 34, spool: 3.4 },
+  handling: { pitchRate: 40, rollRate: 92, yawRate: 26, gLimit: 7, controlSpeed: 46, vectoring: false, rotateKmh: 215 },
+  perf: { topSpeedKmh: 750, ceiling: 13700 },
+  gear: { points: [[0, -1.92, -4.9], [-2.62, -1.95, 0.5], [2.62, -1.95, 0.5]], stroke: 0.3 },
+  hull: [
+    [0, -0.75, -7.2, 0.4], [0, -0.55, -2, 0.55], [0, -0.35, 3.2, 0.5], [0, 0.2, 7.0, 0.32],
+    [-8.4, 0.1, 0.2, 0.3], [8.4, 0.1, 0.2, 0.3], [-2.85, 1.9, 7.2, 0.35], [2.85, 1.9, 7.2, 0.35],
+  ],
 };
 
 /**
@@ -331,7 +358,7 @@ const humvee: GroundData = {
   armor: { front: 8, side: 6, rear: 5, top: 4 },
 };
 
-export const JETS: Record<string, JetData> = { f16, f22, f35, b52, ac130 };
+export const JETS: Record<string, JetData> = { f16, f22, f35, a10, b52, ac130 };
 export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
 
 export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND, ...SOLDIERS, [OSPREY_ID]: OSPREY_FORMS.heli };
@@ -345,7 +372,7 @@ export function specFor(id: string, kind: VehicleKind | undefined): VehicleSpec 
   return Object.hasOwn(VEHICLES, id) ? VEHICLES[id] : undefined;
 }
 export const isAdminVehicle = (id: string): boolean => Object.hasOwn(VEHICLES, id) && !!VEHICLES[id].admin;
-export const JET_ORDER = ['f16', 'f22', 'f35', 'b52', 'ac130'];
+export const JET_ORDER = ['f16', 'f22', 'f35', 'a10', 'b52', 'ac130'];
 export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee'];
 export const ADMIN_ORDER = [OSPREY_ID];
 export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER, ...SOLDIER_ORDER, ...ADMIN_ORDER];

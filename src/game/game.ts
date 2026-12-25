@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
-import { canTransform, isFoot, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { airStartSpeed, canTransform, isFoot, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { ON_FOOT } from '../data/arms';
 import { NAV, TRANSPORT } from '../data/squads';
 import { bombCount, MATCH_RULES } from '../data/weapons';
@@ -880,16 +880,16 @@ export class Game {
       else if (kind === 'jet') {
         // Fighters start out behind the base, flying in: a run in before the fight.
         const { spot: start, up: high } = Match.clearStart(12, 3, 150, 90, (k) => m.fighterStart(this.team, k), (p) => ground(p) + MATCH_AIR_START.jet, others);
-        this.spawn(data, start, MATCH_AIR_START.jet + high + (Math.random() - 0.5) * 40, MATCH_AIR_START.jetSpeed);
+        this.spawn(data, start, MATCH_AIR_START.jet + high + (Math.random() - 0.5) * 40, isJet(data) ? airStartSpeed(data, MATCH_AIR_START.jetSpeed) : MATCH_AIR_START.jetSpeed);
       } else this.spawn(data, spot, 0, 0);
       this.lastPad = spot;
       return;
     }
-    const kind = kindOf(data);
-    if (at.air) this.spawn(data, open, at.air + up, kind === 'jet' ? 230 : 0);
+    const kind = kindOf(data), jetSpeed = isJet(data) ? airStartSpeed(data, 230) : 230;
+    if (at.air) this.spawn(data, open, at.air + up, kind === 'jet' ? jetSpeed : 0);
     else if (kind === 'jet') {
       if (at.kind === 'runway') this.spawn(data, open);
-      else this.spawn(data, open, 700 + up, 230);
+      else this.spawn(data, open, 700 + up, jetSpeed);
     } else if (kind === 'ground') {
       const from = at.kind === 'garage' ? open : this.groundSpawn(open);
       this.spawn(data, from);
@@ -1757,11 +1757,12 @@ export class Game {
           (p.blur.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.smoothstep(this.propSpin, 0.3, 0.9) * 0.32;
         }
       }
-      // The gunship's rotary guns spin while their trigger is held.
-      if (m.gatlings?.length && this.combat.loadout.battery) {
-        const c = this.combat, firing = this.combatInput.gun && c.battery.bears && (c.batteryAmmo[c.gunSel] ?? 0) > 0 && !b.destroyed;
+      // Rotary guns spin while their trigger is held (the gunship's: the one selected).
+      if (m.gatlings?.length) {
+        const c = this.combat, side = !!c.loadout.battery;
+        const firing = this.combatInput.gun && !b.destroyed && (side ? c.battery.bears && (c.batteryAmmo[c.gunSel] ?? 0) > 0 : c.gunAmmo > 0);
         this.gatlingSpin += ((firing ? 60 : 0) - this.gatlingSpin) * Math.min(1, dt * (firing ? 8 : 1.5));
-        for (const g of m.gatlings) if (g.userData.gun === c.gunSel) g.rotation.z += this.gatlingSpin * dt;
+        for (const g of m.gatlings) if (!side || g.userData.gun === c.gunSel) g.rotation.z += this.gatlingSpin * dt;
       }
     } else if (b instanceof GroundVehicle) {
       if (m.turret) m.turret.rotation.y = -b.turretYaw;
