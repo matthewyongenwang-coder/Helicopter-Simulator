@@ -15,6 +15,13 @@ uniform float uCloudTop;
 uniform float uCover;
 uniform vec2 uCloudWind;
 uniform vec2 uCloudOrigin;
+// A nuclear burst's hole in the clouds: its middle (scene), how far they are swept, and how thoroughly (0: no hole).
+uniform vec4 uCloudHole;
+float cloudSwept(vec2 xz) {
+  if (uCloudHole.w <= 0.0) return 0.0;
+  float d = distance(xz - uCloudOrigin, uCloudHole.xy), R = uCloudHole.z;
+  return uCloudHole.w * 1.3 * smoothstep(R, R * 0.82 - 200.0, d);
+}
 float c_noise(vec2 p) { return fieldLod(p); }
 float c_fbm(vec2 p) {
   float s = 0.0, a = 0.5;
@@ -33,14 +40,14 @@ float cloudColumn(vec2 xz) {
   float top = smoothstep(thr, thr + 0.28, n) * (0.5 + 0.5 * uCover);
   // Eroded edges and cauliflower tops.
   top -= 0.16 * (c_noise(q * 7.3 + 1.7) - 0.35) * (1.0 - 0.6 * uCover);
-  return top;
+  return top - cloudSwept(xz);
 }
 // A cheaper, coarser column for light samples toward the sun.
 float cloudColumnLo(vec2 xz) {
   vec2 q = (xz + uCloudWind) / 1900.0;
   float n = (c_noise(q) * 0.5 + c_noise(q * 2.07 + vec2(17.13, 9.71)) * 0.25) / 0.75;
   float thr = mix(0.82, 0.08, uCover);
-  return smoothstep(thr, thr + 0.28, n) * (0.5 + 0.5 * uCover);
+  return smoothstep(thr, thr + 0.28, n) * (0.5 + 0.5 * uCover) - cloudSwept(xz);
 }
 `;
 
@@ -51,6 +58,7 @@ export interface CloudUniforms {
   uCover: { value: number };
   uCloudWind: { value: THREE.Vector2 };
   uCloudOrigin: { value: THREE.Vector2 };
+  uCloudHole: { value: THREE.Vector4 };
 }
 
 /** The cloud layer: two big planes (base and top) that ray-march the slab between them. */
@@ -61,6 +69,7 @@ export class Clouds {
     uCover: { value: 0.4 },
     uCloudWind: { value: new THREE.Vector2() },
     uCloudOrigin: { value: new THREE.Vector2() },
+    uCloudHole: { value: new THREE.Vector4() },
   };
   private planes: THREE.Mesh[] = [];
   private mat: THREE.ShaderMaterial;

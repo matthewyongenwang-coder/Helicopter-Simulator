@@ -239,6 +239,43 @@ export function farBlast(sr: number, seed: number): Float32Array {
   return finish(out, sr, 1.6, 1.2);
 }
 
+/**
+ * The shock of a nuclear burst going over: two fronts a breath apart (the blast, and its echo off
+ * the ground), each a wall rather than a crack; a hurricane behind them full of what it has torn
+ * loose; then the pull back toward the fire, and a roll that will not stop.
+ */
+export function nuclearShock(sr: number, seed: number): Float32Array {
+  const r = random(seed + 1377), out = new Float32Array(Math.ceil(sr * 15));
+  shock(out, sr, 0.002, 0.012, 1.1);
+  shock(out, sr, 0.004, 0.085, 1.9);
+  shock(out, sr, 0.46, 0.02, 0.8);
+  shock(out, sr, 0.465, 0.11, 1.5);
+  for (const at of [0.001, 0.46]) {
+    layer(out, sr, r, { at, level: 1.1, color: 'white', band: 'low', f0: 5200, f1: 130, attack: 0.002, decay: 0.5, q: 0.6 });
+    layer(out, sr, r, { at, level: 1.2, color: 'pink', band: 'low', f0: 900, f1: 60, attack: 0.02, decay: 2.2, gust: [0.6, 18] });
+  }
+  // The wind behind the front, and the grit in it.
+  layer(out, sr, r, { at: 0.3, level: 1.1, color: 'pink', band: 'low', f0: 2100, f1: 330, attack: 0.5, decay: 4.6, gust: [0.7, 6] });
+  layer(out, sr, r, { at: 0.5, level: 0.45, color: 'white', band: 'band', f0: 2600, f1: 900, attack: 0.6, decay: 3.4, q: 0.7, gust: [0.8, 11] });
+  layer(out, sr, r, { at: 0.02, level: 1.5, color: 'brown', band: 'low', f0: 190, f1: 34, attack: 0.05, decay: 6, gust: [0.5, 5] });
+  // It turns round and blows the other way, up into the cloud.
+  layer(out, sr, r, { at: 5.2, level: 0.55, color: 'pink', band: 'low', f0: 500, f1: 1500, attack: 2.4, decay: 3.4, gust: [0.7, 3] });
+  grains(out, sr, r, 0.25, 7, 620, 0.2, 180, 3200, 0.04);
+  echoes(out, sr, r, 9, 0.3);
+  layer(out, sr, r, { at: 1, level: 0.9, color: 'brown', band: 'low', f0: 150, f1: 38, attack: 1.4, decay: 9, gust: [0.8, 2] });
+  return finish(out, sr, 2.4, 2.5);
+}
+
+/** The same from tens of kilometres: a door slammed under the horizon, and thunder that goes on and on. */
+export function nuclearRoll(sr: number, seed: number): Float32Array {
+  const r = random(seed + 1477), out = new Float32Array(Math.ceil(sr * 16));
+  shock(out, sr, 0.02, 0.11, 1.5);
+  shock(out, sr, 0.75, 0.13, 1.1);
+  layer(out, sr, r, { at: 0.01, level: 1.3, color: 'brown', band: 'low', f0: 210, f1: 36, attack: 0.09, decay: 4.5, gust: [0.6, 4] });
+  for (let i = 0; i < 13; i++) layer(out, sr, r, { at: 0.9 + i * 0.85 + 0.6 * r(), level: 0.85 * Math.exp(-i * 0.17) * (0.5 + r()), color: 'brown', band: 'low', f0: 190 - i * 8, f1: 36, attack: 0.25, decay: 1.7, gust: [0.7, 3] });
+  return finish(out, sr, 1.9, 2.5);
+}
+
 /** Armour or airframe hit hard: a crack, then plate ringing for a moment, dulled by all that is bolted to it. */
 export function steelHit(sr: number, weight: number, seed: number): Float32Array {
   const r = random(seed + 77), out = new Float32Array(Math.ceil(sr * (0.45 + 0.9 * weight)));
@@ -564,6 +601,8 @@ export const BANK: Record<string, [takes: number, make: (sr: number, seed: numbe
   blast2: [3, (sr, s) => explosion(sr, 1.2, s)],
   blast3: [2, (sr, s) => explosion(sr, 3.4, s)],
   far: [2, farBlast],
+  nuke: [1, nuclearShock],
+  nukeFar: [1, nuclearRoll],
   steel: [4, (sr, s) => steelHit(sr, 0.2 + 0.25 * s, s)],
   dirt: [3, dirtHit],
   crunch: [3, (sr, s) => crunch(sr, 0.25 + 0.35 * s, s)],

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Engine } from './engine';
 import { broadleafTree, coniferTree } from './foliage';
 import { foliageDepthMaterial, foliageMaterial } from './foliageMaterial';
+import { nukeProof, Warp } from './nukeWarp';
 
 /** Ranges of the two detailed levels, m, and the width of the cross-fade between levels. */
 export const TREE_LOD = { near: 110, mid: 400, blend: 24 };
@@ -58,7 +59,7 @@ export class TreeLod {
     this.fallMaterial = foliageMaterial(engine, { fade: new THREE.Vector4(-2, -1, 1e6, 2e6), eye, sway: 0 });
     for (let lod = 0; lod < 2; lod++) {
       const o = { fade: fades[lod], eye, sway: 1 };
-      const mat = foliageMaterial(engine, o), depth = foliageDepthMaterial(engine, o);
+      const mat = nukeProof(foliageMaterial(engine, o), Warp.Topple), depth = nukeProof(foliageDepthMaterial(engine, o), Warp.Topple);
       this.meshes.push(geos[lod].map((g) => {
         const m = new THREE.InstancedMesh(g, mat, ROOM[lod]);
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

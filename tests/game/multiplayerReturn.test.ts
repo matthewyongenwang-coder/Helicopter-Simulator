@@ -6,6 +6,7 @@ import { NetClient } from '../../src/net/netClient';
 import { BuildingDamage, buildingId } from '../../src/game/buildings';
 import { ColliderSet } from '../../src/game/colliders';
 import { Arena } from '../../src/world/arena';
+import { flatNukes } from './nukeStub';
 
 // Remote vehicles are drawn with three.js models; here only their bookkeeping matters.
 vi.mock('../../src/render/remoteView', () => ({
@@ -55,6 +56,7 @@ function harness(mode: 'ctf' | 'koth' = 'ctf', buildings = new BuildingDamage(ne
   const match = new Match(mode, arena);
   const game = {
     foot: { riding: 0, body: null, stay() {} }, footfall: [], playerRopes: [], squadView: { people: [] },
+    nukes: flatNukes().war,
     combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], extraIncoming: 0, dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {}, takeEvents: () => [] },
     weather: { revision: 0, skip() {} },
     team: 0 as 0 | 1,
@@ -93,6 +95,7 @@ describe('a host returning from a long hidden spell, through Multiplayer.update'
     const match = new Match('ctf', arena);
     const game = {
       foot: { riding: 0, body: null, stay() {} }, footfall: [], playerRopes: [], squadView: { people: [] },
+      nukes: flatNukes().war,
       combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], extraIncoming: 0, dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {}, takeEvents: () => [] },
       weather: { revision: 0, skip() {} },
       team: 0,

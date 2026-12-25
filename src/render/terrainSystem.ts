@@ -7,6 +7,7 @@ import { CLOUD_GLSL } from './clouds';
 import { DEFORM_MASK, DeformTiles } from './deformTiles';
 import type { CraterField } from '../world/craters';
 import { NOISE_CELLS, NOISE_GLSL, noiseUniforms } from './noise';
+import { NUKE_GLSL, nukeUniforms } from './nukeWarp';
 import { Water } from './water';
 
 const enum State {
@@ -66,12 +67,19 @@ export class TerrainSystem {
     this.material.onBeforeCompile = (shader) => {
       shader.uniforms.uOffset = originUniform;
       shader.uniforms.uOffsetFar = farUniform;
-      Object.assign(shader.uniforms, maskUniforms, noiseUniforms());
+      Object.assign(shader.uniforms, maskUniforms, noiseUniforms(), nukeUniforms());
       shader.uniforms.uDeep = { value: Water.DEEP };
       const shadows = !!cloudUniforms && !!sunDir;
       if (shadows) Object.assign(shader.uniforms, cloudUniforms, { uSunDir: sunDir, uCloudShadow: this.cloudShadow });
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform vec2 uOffset;\nuniform vec2 uOffsetFar;\nvarying vec2 vDetail;\nvarying vec2 vFar;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;')
+        .replace('#include <common>', '#include <common>\nuniform vec2 uOffset;\nuniform vec2 uOffsetFar;\nvarying vec2 vDetail;\nvarying vec2 vFar;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\n' + NUKE_GLSL)
+        // A nuclear burst's crater, dug as the ground is drawn (Game digs the same one for the wheels, see nuke.ts).
+        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+          vec2 nukeAt = (modelMatrix * vec4(position, 1.0)).xz;
+          // Never dug below the sea: the floor of a crater in low ground is level.
+          float nukeDug = nukeAny() ? max(position.y + nukeDig(nukeAt), min(position.y, 0.05)) - position.y : 0.0;
+          if (nukeDug != 0.0 && position.y + nukeDug > 0.06) { vec2 ns = nukeSlope(nukeAt); objectNormal = normalize(objectNormal - vec3(ns.x, 0.0, ns.y)); }`)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y += nukeDug;')
         .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = pow(vColor.rgb, vec3(2.2));')
         .replace(
           '#include <project_vertex>',
@@ -80,7 +88,7 @@ export class TerrainSystem {
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
-          '#include <common>\nuniform vec3 uDeep;\nuniform sampler2D uDeformMask;\nuniform vec2 uDeformCorner;\nvarying vec2 vDetail;\nvarying vec2 vFar;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\n' + NOISE_GLSL +
+          '#include <common>\nuniform vec3 uDeep;\nuniform sampler2D uDeformMask;\nuniform vec2 uDeformCorner;\nvarying vec2 vDetail;\nvarying vec2 vFar;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\nvec3 nukeEmber = vec3(0.0);\n' + NUKE_GLSL + NOISE_GLSL +
             (shadows ? '#define CLOUD_SHADOWS 1\nuniform vec3 uSunDir;\nuniform float uCloudShadow;\n' + CLOUD_GLSL : ''),
         )
         .replace(
@@ -228,10 +236,36 @@ export class TerrainSystem {
             diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, coverSnow);
             // Hollows keep a little of their own shade.
             diffuseColor.rgb *= 0.86 + 0.27 * gMid.b;
+            // Where a nuclear burst has been: the flash chars it, the shock scours it and lays down
+            // streaks of ash running away from the burst, and close in the glassy ground glows on.
+            if (nukeAny()) {
+              vec3 burn = nukeBurn(vLocalXZ) * step(-0.5, vHeight);
+              if (burn.x + burn.y > 0.0) {
+                vec2 to = vLocalXZ - nukeZ0.xy, dir = normalize(to + 1e-3);
+                float far_ = length(to);
+                // Streaks: noise laid out on the bearing from the burst, stretched along it.
+                float ray = field4(dir * 31.0 + far_ * 0.0011).r * 0.6 + field4(dir * 97.0 + vec2(far_ * 0.004, 3.1)).g * 0.4;
+                float mottle = nMid.r * 0.4 + nNear.g * 0.35 + gFine.b * 0.25;
+                vec3 soot = mix(vec3(0.012, 0.011, 0.01), vec3(0.05, 0.043, 0.036), mottle);
+                vec3 ash = mix(vec3(0.075, 0.07, 0.064), vec3(0.2, 0.188, 0.17), smoothstep(0.3, 0.75, mottle));
+                vec3 swept = mix(soot, ash, smoothstep(0.46, 0.7, ray) * 0.6 * smoothstep(400.0, 2600.0, far_));
+                // Fused, almost black, in and round the crater.
+                swept = mix(swept, vec3(0.016, 0.017, 0.015) + 0.03 * gMid.b * vec3(0.8, 1.0, 0.85), smoothstep(1500.0, 500.0, far_));
+                float sear = burn.x * (0.62 + 0.38 * smoothstep(0.3, 0.6, mottle));
+                diffuseColor.rgb = mix(diffuseColor.rgb, soot * 1.6, sear);
+                diffuseColor.rgb = mix(diffuseColor.rgb, swept, burn.y * (0.75 + 0.25 * smoothstep(0.25, 0.55, mottle + burn.y - 0.6)));
+                coverSnow *= 1.0 - max(burn.x, burn.y);
+                // Heat: cracks of light where the noise folds, dimming from the outside in.
+                float crack = 1.0 - smoothstep(0.0, 0.085, abs(nNear.r - 0.5) + (1.0 - burn.z) * 0.06);
+                float pool = smoothstep(0.5, 0.9, burn.z * 0.75 + nMid.b * 0.5);
+                nukeEmber = vec3(2.8, 0.55, 0.06) * burn.z * (crack * 0.9 + pool * 0.5) * (0.5 + gFine.b);
+              }
+            }
             // rg of the hummocks rides along for the normal below.
             gMicro.rg = gMicro.rg * closeUp * 0.055 + gMid.rg * 0.02 * (1.0 - smoothstep(600.0, 5000.0, gDist));
           }`,
         )
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += nukeEmber;')
         .replace(
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>

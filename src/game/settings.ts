@@ -22,6 +22,9 @@ export interface Settings {
   pvp: boolean;
   /** The admin password has been given since the game loaded. Never saved, so every load asks again. */
   admin: boolean;
+  /** The nuclear bomb's password has been given (never saved either), and whether the B-52 carries it. */
+  nuke: boolean;
+  nukeLoaded: boolean;
 }
 
 const KEY = 'helisim.settings.v1';
@@ -40,6 +43,8 @@ export function defaultSettings(): Settings {
     shareWorld: false,
     pvp: false,
     admin: false,
+    nuke: false,
+    nukeLoaded: false,
   };
 }
 
@@ -72,7 +77,7 @@ export function loadSettings(): Settings {
 
 export function saveSettings(s: Settings): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...s, admin: undefined }));
+    localStorage.setItem(KEY, JSON.stringify({ ...s, admin: undefined, nuke: undefined, nukeLoaded: undefined }));
   } catch {
     // Private windows may refuse: the game still works, it just forgets.
   }

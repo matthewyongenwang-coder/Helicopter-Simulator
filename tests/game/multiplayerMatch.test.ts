@@ -6,6 +6,7 @@ import { FlagState, Match } from '../../src/game/match';
 import { Multiplayer } from '../../src/game/multiplayer';
 import { NetClient, type Incoming } from '../../src/net/netClient';
 import { Arena } from '../../src/world/arena';
+import { flatNukes } from './nukeStub';
 
 const arena = new Arena(0x1234567);
 
@@ -36,7 +37,7 @@ function fakeGame() {
   const match = new Match('ctf', arena);
   return {
     foot: { riding: 0, body: null, stay() {} }, footfall: [], playerRopes: [], squadView: { people: [] },
-    combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {} },
+    nukes: flatNukes().war, combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {} },
     weather: { revision: 0 },
     team: 0,
     mode: 'menu',

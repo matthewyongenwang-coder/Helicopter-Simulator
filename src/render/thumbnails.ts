@@ -1,19 +1,15 @@
 import * as THREE from 'three';
 import { isFoot, VEHICLES } from '../data/vehicles';
+import { buildNuke } from './nukeModel';
 import { buildVehicleModel } from './vehicleModels';
 
-/**
- * Still pictures of each aircraft for the menu cards, rendered once with a small
- * throwaway renderer. Returns PNG data URLs keyed by aircraft id; an id is missing
- * if WebGL is unavailable.
- */
-export function renderThumbnails(ids: readonly string[], width = 360, height = 200): Record<string, string> {
-  const out: Record<string, string> = {};
+/** A small throwaway renderer with the hangar's light, or null without WebGL. */
+function studio(width: number, height: number): { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera } | null {
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
   } catch {
-    return out;
+    return null;
   }
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.setSize(width, height, false);
@@ -30,6 +26,35 @@ export function renderThumbnails(ids: readonly string[], width = 360, height = 2
   rim.position.set(-8, 4, 8);
   scene.add(key, rim);
   const camera = new THREE.PerspectiveCamera(24, width / height, 0.1, 500);
+  return { renderer, scene, camera };
+}
+
+/** The nuclear bomb on its own, side on and a little from the front, for the B-52's page. '' without WebGL. */
+export function renderNuke(width = 640, height = 230): string {
+  const S = studio(width, height);
+  if (!S) return '';
+  const { renderer, scene, camera } = S, m = buildNuke();
+  scene.add(m.root);
+  camera.position.set(9.2, 1.7, -4.4);
+  camera.lookAt(0, 0, 0);
+  camera.fov = 10.2;
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  const url = renderer.domElement.toDataURL('image/png');
+  renderer.dispose();
+  renderer.forceContextLoss();
+  return url;
+}
+
+/**
+ * Still pictures of each aircraft for the menu cards, rendered once with a small
+ * throwaway renderer. Returns PNG data URLs keyed by aircraft id; an id is missing
+ * if WebGL is unavailable.
+ */
+export function renderThumbnails(ids: readonly string[], width = 360, height = 200): Record<string, string> {
+  const out: Record<string, string> = {}, S = studio(width, height);
+  if (!S) return out;
+  const { renderer, scene, camera } = S;
   // Three-quarter view from the right, a little in front and above.
   const view = new THREE.Vector3(1, 0.32, -0.62).normalize();
   const box = new THREE.Box3(), centre = new THREE.Vector3(), size = new THREE.Vector3();
