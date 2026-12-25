@@ -161,9 +161,8 @@ export function gunReport(sr: number, mm: number, seed: number): Float32Array {
   shock(out, sr, 0.0016, 0.0034 * k, 0.55 * Math.min(1.5, k));
   layer(out, sr, r, { at: 0.001, level: 0.95, color: 'white', band: 'low', f0: 11000 / Math.pow(k, 0.35), f1: 900 / k, attack: 0.0006, decay: 0.03 + 0.028 * k, q: 0.6 });
   layer(out, sr, r, { at: 0.002, level: 0.75, color: 'pink', band: 'low', f0: 1500 / Math.pow(k, 0.4), f1: 130, attack: 0.002, decay: 0.09 + 0.07 * k, q: 0.8 });
-  // The bolt going home, or a chain gun's feed.
-  strike(out, sr, r, 0.021 + 0.004 * r(), 1500 / Math.pow(k, 0.45), 0.03, 0.055);
-  strike(out, sr, r, 0.043 + 0.006 * r(), 1050 / Math.pow(k, 0.45), 0.04, 0.05);
+  // The bolt going home, or a chain gun's feed: a heavy slide under the report, not a tick after it.
+  layer(out, sr, r, { at: 0.021 + 0.004 * r(), level: 0.14, color: 'pink', band: 'band', f0: 900 / Math.pow(k, 0.45), f1: 520 / Math.pow(k, 0.45), attack: 0.003, decay: 0.035, q: 1.1 });
   // Slap-back from whatever is standing about, then the tail.
   for (let i = 0; i < 4; i++) layer(out, sr, r, { at: 0.05 + 0.05 * i + 0.05 * r(), level: 0.16 / (1 + i * 0.5), color: 'pink', band: 'low', f0: 2400 - i * 420, f1: 260, attack: 0.004, decay: 0.09 });
   layer(out, sr, r, { at: 0.03, level: 0.15 * Math.min(1.6, k), color: 'pink', band: 'low', f0: 1300, f1: 150, attack: 0.03, decay: 0.25 + 0.2 * k, gust: [0.5, 18] });
@@ -372,34 +371,173 @@ export function rotor(sr: number, blades: number, bpf: number, slap: boolean, se
   return finish(out, sr, 1.3, 0);
 }
 
-/** A big diesel at 50 firings a second: each cylinder's thump and knock, no two the same. */
-export function diesel(sr: number, cylinders: number, seed: number): Float32Array {
-  const r = random(seed + 877), fires = cylinders * 4, N = Math.round((fires / 50) * sr), out = new Float32Array(N), one = new Float32Array(Math.ceil(sr * 0.06));
-  const cyl = Array.from({ length: cylinders }, () => 0.7 + 0.6 * r());
-  for (let k = 0; k < fires; k++) {
-    one.fill(0);
-    shock(one, sr, 0, 0.0042, 1);
-    strike(one, sr, r, 0.0006, 880, 0.014, 0.16, 6);
-    layer(one, sr, r, { level: 0.3, color: 'pink', band: 'low', f0: 1500, f1: 200, attack: 0.001, decay: 0.022 });
-    const at = Math.round((k / fires) * N + (r() - 0.5) * 0.0012 * sr) + N, a = cyl[k % cylinders];
-    for (let i = 0; i < one.length; i++) out[(at + i) % N] += one[i] * a;
-  }
-  return finish(out, sr, 1.4, 0);
+// ---- Running gear: loops -----------------------------------------------------------
+//
+// Nothing here is struck. A beat made of sharp knocks is heard as ticking, however fast it runs;
+// real engines and tracks reach the ear through a silencer, rubber and tonnes of steel, which
+// round every edge off. So each beat is a soft swell of pressure, and swells the noise around it.
+
+/** A two-pole filter with a fixed corner, fed a sample at a time. */
+function pole(sr: number, f: number, q: number, band: 'low' | 'band'): (x: number) => number {
+  const g = Math.tan(Math.PI * Math.min(0.45, f / sr)), k = 1 / q, a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+  let s1 = 0, s2 = 0;
+  return (x) => {
+    const v3 = x - s2, v1 = a1 * s1 + a2 * v3, v2 = s2 + a2 * s1 + a3 * v3;
+    s1 = 2 * v1 - s1;
+    s2 = 2 * v2 - s2;
+    return band === 'low' ? v2 : v1 * k;
+  };
 }
 
-/** Track links meeting the sprocket, 20 a second: clanks over a grinding bed, one pin squealing. */
-export function tracks(sr: number, seed: number): Float32Array {
-  const r = random(seed + 977), links = 24, N = Math.round((links / 20) * sr), out = new Float32Array(N), one = new Float32Array(Math.ceil(sr * 0.16));
-  for (let k = 0; k < links; k++) {
-    one.fill(0);
-    strike(one, sr, r, 0.0004, 330 + 240 * r(), 0.05, 0.34, 8);
-    layer(one, sr, r, { level: 0.7, color: 'pink', band: 'low', f0: 2200, f1: 260, attack: 0.001, decay: 0.045 });
-    layer(one, sr, r, { level: 0.35, color: 'brown', band: 'low', f0: 260, f1: 90, attack: 0.006, decay: 0.1 });
-    if (k % 7 === 3) layer(one, sr, r, { level: 0.35, color: 'white', band: 'band', f0: 2300, f1: 2700, attack: 0.02, decay: 0.1, q: 18 });
-    const at = Math.round((k / links) * N + (r() - 0.5) * 0.008 * sr) + N, a = 0.6 + 0.6 * r();
-    for (let i = 0; i < one.length; i++) out[(at + i) % N] += one[i] * a;
+/** Make a loop from a function of its sample index, run round twice so every filter meets its own tail. */
+function around(N: number, make: (i: number) => number): Float32Array {
+  const out = new Float32Array(N);
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < N; i++) out[i] = make(i);
+  return out;
+}
+
+/** Noise that repeats after `N` samples. */
+function noiseLoop(N: number, color: Color, r: Rng): Float32Array {
+  const src = noise(color, r), x = Math.min(N >> 1, 4096), raw = new Float32Array(N + x);
+  for (let i = 0; i < raw.length; i++) raw[i] = src();
+  return loop(raw, x, 1);
+}
+
+/** Add a soft swell at `at` samples that peaks at `a` after `tau` seconds, wrapping round the loop. */
+function swell(out: Float32Array, sr: number, at: number, tau: number, a: number): void {
+  const N = out.length, i0 = Math.round(at), n = Math.min(N, Math.ceil(tau * 9 * sr));
+  for (let i = 0; i < n; i++) {
+    const x = i / sr / tau;
+    out[(((i0 + i) % N) + N) % N] += a * x * Math.exp(1 - x);
   }
-  return finish(out, sr, 1.4, 0);
+}
+
+/** Slow uneven rise and fall round 1, repeating with the loop. `depth` 0–1, `hz` its pace. */
+function drift(N: number, sr: number, r: Rng, depth: number, hz: number): (i: number) => number {
+  const turns = Math.max(1, Math.round((hz * N) / sr)), parts = [turns, turns + 1, turns * 2 + 1].map((n) => [(2 * Math.PI * n) / N, r() * 6.28]);
+  return (i) => 1 + (depth / 3) * parts.reduce((s, [w, ph]) => s + Math.sin(w * i + ph), 0);
+}
+
+/** Centre a loop, bring it to a level by ear (its RMS, not its peak) and round off what sticks out. */
+function settle(out: Float32Array, rms = 0.24): Float32Array {
+  let mean = 0, sum = 0;
+  for (const v of out) mean += v;
+  mean /= out.length;
+  for (const v of out) sum += (v - mean) ** 2;
+  const k = rms / Math.sqrt(sum / out.length + 1e-12);
+  for (let i = 0; i < out.length; i++) out[i] = Math.tanh((out[i] - mean) * k);
+  return out;
+}
+
+/**
+ * A diesel running steadily at `rpm`: each cylinder's push down the exhaust, the pipe and silencer
+ * booming at their own pitches whatever the revs, and the rush of combustion swelling with each
+ * firing. The loop starts on the first cylinder and holds whole engine cycles, so loops of one
+ * engine at different revs stay in step when both are played at the same speed.
+ */
+export function engine(sr: number, cylinders: number, litres: number, rpm: number, seed: number): Float32Array {
+  const own = random(seed + cylinders * 31), r = random(seed + Math.round(rpm)), k = Math.cbrt(litres);
+  // No two cylinders pull alike, and they share two manifolds of different lengths: a V8's banks fire
+  // in an uneven turn, a straight six's halves alternate. That is the growl under the firing note.
+  const banks = cylinders === 8 ? [0, 1, 0, 0, 1, 0, 1, 1] : [0, 1];
+  const cyl = Array.from({ length: cylinders }, (_, c) => {
+    const far = banks[c % banks.length];
+    return [(0.85 + 0.3 * own()) * (far ? 0.62 : 1), (own() - 0.5) * 0.1 + far * 0.14];
+  });
+  const cycle = 120 / rpm, cycles = Math.max(8, Math.round(2.6 / cycle)), N = Math.round(cycles * cycle * sr), fires = cycles * cylinders, gap = cycle / cylinders;
+  const push = new Float32Array(N), heat = new Float32Array(N);
+  for (let f = 0; f < fires; f++) {
+    const [a, late] = cyl[f % cylinders], at = ((f + late) / fires) * N, g = a * (0.93 + 0.14 * r());
+    swell(push, sr, at, Math.min(0.00095 * k, gap * 0.11), g);
+    swell(heat, sr, at, Math.min(0.0036 * k, gap * 0.34), g);
+  }
+  const boom = [[74, 1.1, 0.75], [135, 1.3, 0.9], [240, 1.5, 1], [410, 1.6, 0.85], [690, 1.6, 0.5]].map(([f, q, a]) => [pole(sr, f / k, q, 'band'), a] as const);
+  const gas = noiseLoop(N, 'pink', r), works = noiseLoop(N, 'pink', r);
+  const roar = pole(sr, 620 / k, 0.5, 'band'), hush = pole(sr, 1700, 0.6, 'low'), gears = pole(sr, 1350, 0.6, 'band');
+  return settle(around(N, (i) => {
+    let y = push[i] * 0.25;
+    for (const [f, a] of boom) y += f(push[i]) * a;
+    return y + hush(roar(gas[i] * (0.4 + 0.62 * heat[i]))) * 1.9 + gears(works[i] * (0.8 + 0.2 * heat[i])) * 0.16;
+  }));
+}
+
+/**
+ * Tracks running at `rate` links a second each side: rubber pads slapping down one after another,
+ * road wheels rumbling over them, and loose steel shaking dully behind the skirts.
+ */
+export function tracks(sr: number, rate: number, seed: number): Float32Array {
+  const r = random(seed + Math.round(rate)), links = Math.round(rate * 2.8), N = Math.round((links / rate) * sr);
+  const slap = new Float32Array(N), tau = Math.max(0.0028, Math.min(0.0075, 0.16 / rate));
+  // The two sides are never quite in step.
+  for (const n of [links, links + 1]) {
+    const from = r() * N;
+    for (let k = 0; k < n; k++) swell(slap, sr, from + ((k + (r() - 0.5) * 0.16) / n) * N, tau, 0.7 + 0.6 * r());
+  }
+  const steady = Math.min(1, rate / 80);
+  const ground = noiseLoop(N, 'brown', r), pads = noiseLoop(N, 'pink', r), loose = noiseLoop(N, 'pink', r);
+  const thud = pole(sr, 130, 0.9, 'low'), low = pole(sr, 210, 0.7, 'low'), mid = pole(sr, 380, 0.55, 'band'), high = pole(sr, 980, 0.9, 'band');
+  const sway = drift(N, sr, r, 0.45, 1.4), shake = drift(N, sr, r, 0.7, 2.3);
+  return settle(around(N, (i) =>
+    thud(slap[i]) * 0.5 + low(ground[i]) * 1.1 * sway(i) + mid(pads[i] * (0.25 + 0.35 * steady + 0.75 * slap[i])) * 1.2 + high(loose[i] * (0.5 + 0.3 * slap[i])) * 0.34 * shake(i)));
+}
+
+/** Track pins binding as a tank turns: a hoarse, wandering squeal of dry steel. */
+export function squeal(sr: number, seed: number): Float32Array {
+  const r = random(seed + 1177), N = Math.round(sr * 3.7), rub = noiseLoop(N, 'pink', r);
+  const voices = [[610, 1], [1240, 0.5], [1830, 0.2]].map(([f, a]) => ({ f, a, ph: 0, wander: drift(N, sr, r, 0.07, 1.1), breath: drift(N, sr, r, 0.95, 1.7) }));
+  const body = pole(sr, 900, 0.6, 'band');
+  // Whole turns in the loop, so it closes on itself.
+  for (const v of voices) {
+    let sum = 0;
+    for (let i = 0; i < N; i++) sum += v.wander(i);
+    v.f *= Math.round((v.f * sum) / sr) / ((v.f * sum) / sr);
+  }
+  return settle(around(N, (i) => {
+    if (i === 0) for (const v of voices) v.ph = 0;
+    let y = body(rub[i]) * 0.5;
+    for (const v of voices) {
+      v.ph += (2 * Math.PI * v.f * v.wander(i)) / sr;
+      y += Math.sin(v.ph) * v.a * Math.max(0, v.breath(i)) * (0.55 + 0.9 * rub[i]);
+    }
+    return y;
+  }), 0.2);
+}
+
+/** Big lugged tyres at 15 m/s: a broad rumble with the tread blocks humming in it. */
+export function tyres(sr: number, seed: number): Float32Array {
+  const r = random(seed + 1277), lugs = 320, N = Math.round((lugs / 115) * sr), hum = new Float32Array(N);
+  for (const n of [lugs, lugs + 1, lugs + 3]) {
+    const from = r() * N;
+    for (let k = 0; k < n; k++) swell(hum, sr, from + ((k + (r() - 0.5) * 0.3) / n) * N, 0.0022, 0.5 + 0.4 * r());
+  }
+  const road = noiseLoop(N, 'pink', r), under = noiseLoop(N, 'brown', r);
+  const mid = pole(sr, 430, 0.5, 'band'), low = pole(sr, 170, 0.7, 'low'), tone = pole(sr, 150, 0.8, 'band'), sway = drift(N, sr, r, 0.3, 1.3);
+  return settle(around(N, (i) => mid(road[i] * (0.6 + 0.3 * hum[i])) * 1.3 * sway(i) + low(under[i]) * 0.9 + tone(hum[i]) * 0.16));
+}
+
+/** A small gas turbine, its main whistle at 2 kHz: blade tones that never hold quite still, in a rush of air. */
+export function turbine(sr: number, seed: number): Float32Array {
+  const r = random(seed + 1377), N = Math.round(sr * 3.3), air = noiseLoop(N, 'pink', r), rush = pole(sr, 1100, 0.45, 'band');
+  const tones = [[0.5, 0.35], [1, 1], [1.007, 0.6], [1.62, 0.4], [2.31, 0.18]].map(([m, a]) => {
+    const f = Math.round((2000 * m * N) / sr), w = (2 * Math.PI * f) / N;
+    return { w, a, ph: r() * 6.28, hiss: pole(sr, 2000 * m, 14, 'band'), wander: drift(N, sr, r, 0.6, 3), slide: drift(N, sr, r, 1, 1.3) };
+  });
+  return settle(around(N, (i) => {
+    let y = rush(air[i]) * 1.1;
+    // Half of each tone is a narrow band of the rush itself, so it whistles rather than beeps.
+    for (const t of tones) y += t.a * (Math.sin(t.w * i + t.ph + 5 * t.slide(i)) * 0.13 * t.wander(i) + t.hiss(air[i]) * 0.9);
+    return y;
+  }));
+}
+
+/** A round or a shell hitting brick or concrete: a dry smack with no ring, and chips falling. */
+export function stoneHit(sr: number, seed: number): Float32Array {
+  const r = random(seed + 1477), out = new Float32Array(Math.ceil(sr * 0.9));
+  shock(out, sr, 0.001, 0.0028, 1);
+  layer(out, sr, r, { level: 0.9, color: 'pink', band: 'low', f0: 5200, f1: 420, attack: 0.0012, decay: 0.07 });
+  layer(out, sr, r, { at: 0.003, level: 0.5, color: 'brown', band: 'low', f0: 420, f1: 90, attack: 0.004, decay: 0.16 });
+  grains(out, sr, r, 0.05, 0.6, 26, 0.12, 700, 3600);
+  return finish(out, sr, 1.5, 0.2);
 }
 
 /** A jet in full afterburner: a tearing low roar with shock crackle through it, as a loop. */
@@ -434,7 +572,12 @@ export const BANK: Record<string, [takes: number, make: (sr: number, seed: numbe
   ricochet: [4, ricochet],
   rocket: [2, rocket],
   breech: [1, breech],
-  diesel: [1, (sr, s) => diesel(sr, 8, s)],
-  tracks: [1, tracks],
+  stone: [3, stoneHit],
+  tracksSlow: [1, (sr, s) => tracks(sr, 18, s)],
+  tracksFast: [1, (sr, s) => tracks(sr, 80, s)],
+  squeal: [1, squeal],
+  tyres: [1, tyres],
+  turbine: [1, turbine],
+  // Last: the running engine is rebuilt once this lands, with every loop above it ready.
   burner: [1, afterburner],
 };
