@@ -195,6 +195,8 @@ export class SquadFight implements Troops {
 
   /** Rifles on a gun or a building: crews and thin metal soon give way, walls hardly at all. */
   private batter(q: Squad, f: Fighter, at: NonNullable<Fighter['part']>, dt: number): void {
+    // Another player's squad: what it does to the compound, their game says.
+    if (q.remote) return;
     const k = at.q.def.kind, solid = k === PartKind.Command || k === PartKind.Barracks;
     this.combat.damagePart(at.c, at.q, count(present(q)) * ASSAULT.rifle * (solid ? ASSAULT.solid : 1) * dt, false);
     if (at.q.dead) {
@@ -212,7 +214,8 @@ export class SquadFight implements Troops {
       q.target = null;
       return;
     }
-    if (!this.referee) return;
+    // Another player's squad loses people in their game, and that tells this one.
+    if (!this.referee || foe.remote) return;
     const d = Math.hypot(foe.x - q.x, foe.z - q.z), S = FIRE.squad;
     const near = Math.max(0, Math.min(1, (FIRE.rifle.range - d) / (FIRE.rifle.range - S.near)));
     f.harm += count(present(q)) * q.skill * S.kills * near * (foe.state === 'hold' ? S.dugIn : 1) * dt;
@@ -251,7 +254,7 @@ export class SquadFight implements Troops {
 
   rake(id: number, harm: number, fromX: number, fromZ: number): void {
     const q = this.sim.get(id);
-    if (!q) return;
+    if (!q || q.remote) return;
     const f = this.of(q);
     f.raked += harm * (q.state === 'hold' ? FIRE.squad.dugIn : 1);
     if (f.raked < f.toll) return;
@@ -330,7 +333,7 @@ export class SquadFight implements Troops {
     const R = FIRE.rifle, L = FIRE.launcher;
     c.bullets.push({
       x: ox, y: oy, z: oz, vx: dx * speed, vy: dy * speed, vz: dz * speed,
-      life: rocket ? L.life : (R.range * 1.4) / speed, owner: rocket ? Owner.Rocket : Owner.Rifle, damage: !rocket ? damage : at ? L.damage : ASSAULT.rocket, splash: 0,
+      life: rocket ? L.life : (R.range * 1.4) / speed, owner: rocket ? Owner.Rocket : Owner.Rifle, damage: !rocket ? damage : at ? L.damage : q.remote ? 0 : ASSAULT.rocket, splash: 0,
       pen: rocket ? L.pen : R.pen, tracer: rocket || this.rounds++ % R.tracerEvery === 0, nearMissed: !at, shell: rocket || undefined, show: !at || undefined,
       team: q.team,
     });

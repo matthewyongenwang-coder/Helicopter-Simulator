@@ -522,6 +522,10 @@ export class Combat {
   loadout: Loadout = LOADOUTS.medium;
   /** A match against other players: shorter seeker and artillery reach (MATCH_RULES). */
   matchRules = false;
+  /** The squads go on fighting while this player is in the menu or paused: others are here too. */
+  shared = false;
+  /** Another player is within `r` of a point (set by Multiplayer). */
+  company: ((x: number, z: number, r: number) => boolean) | null = null;
   gunAmmo = 0;
   missilesLeft = 0;
   /** Artillery: rounds left, the point picked on the map, rounds still to leave in this fire mission, and splashes to show. */
@@ -941,7 +945,7 @@ export class Combat {
       this.updatePlayerWeapons(dt, p, input);
       this.updateEnemies(dt, p);
       this.troops?.update(dt, p);
-    } else if (this.matchRules) this.troops?.update(dt, Object.assign(this.nobody, p, { alive: false }));
+    } else if (this.matchRules || this.shared) this.troops?.update(dt, Object.assign(this.nobody, p, { alive: false }));
     this.bombTimer -= dt;
     this.updateBombSight(dt, p, live);
     this.updateFlares(dt);
@@ -1086,7 +1090,7 @@ export class Combat {
   private respawnDue(p: PlayerState): void {
     for (const c of this.compounds.values()) {
       if (!c.destroyed || c.held || c.taking > 0 || this.time < c.respawnAt) continue;
-      if (Math.hypot(c.site.x - p.x, c.site.z - p.z) < COMPOUNDS.respawnClear) continue;
+      if (Math.hypot(c.site.x - p.x, c.site.z - p.z) < COMPOUNDS.respawnClear || this.company?.(c.site.x, c.site.z, COMPOUNDS.respawnClear)) continue;
       this.respawnCompound(c);
     }
   }

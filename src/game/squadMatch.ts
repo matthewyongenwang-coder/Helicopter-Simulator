@@ -1,9 +1,10 @@
 import { MATCH_SQUADS as M, NAV, ROPE, SQUAD, TRANSPORT } from '../data/squads';
 import { SQUAD_STRIDE, type GameEvent } from '../net/protocol';
 import { along } from '../world/bases';
-import { cabinOf, hangRopes, moveRopes, sideOf, type Footing, type Ride } from './cabin';
+import { cabinOf, sideOf, type Footing, type Ride } from './cabin';
 import type { Match, MatchPlayer, Team } from './match';
 import { count, type SquadFight } from './squadFight';
+import { letOut, loseMen, mindRopes } from './squadMirror';
 import type { Rope, Squad, SquadSim } from './squads';
 import type { Transport } from './transport';
 
@@ -408,7 +409,7 @@ export class SquadMatch implements Footing {
   private mirror(s: MatchSquad, dt: number): void {
     const T = this.transport, c = s.carrier && s.carrier !== this.me ? this.who(s.carrier) : null;
     const out = s.last && s.last !== this.me ? this.who(s.last) : null;
-    if (s.ropes.length) this.mindRopes(s, out, dt);
+    if (s.ropes.length) mindRopes(this.sim, this, s.ropes, s.q, out, dt);
     let q = s.q;
     if (this.now < s.trust) return;
     const here = !!q && this.sim.get(q.id) === q;
@@ -466,13 +467,7 @@ export class SquadMatch implements Footing {
     s.went = { x: s.x, z: s.z };
     if (q && q.alive && from && s.at === At.Ground && Math.hypot(from.x - s.x, from.z - s.z) < M.dropReach) {
       q.alive = s.alive;
-      const ride = () => this.who(s.last) ?? from;
-      const cabin = cabinOf(ride, sideOf(from, s.x, s.z));
-      const ropes = from.heli && !from.onGround ? hangRopes(from, this) : [];
-      if (ropes.length) {
-        s.ropes.push(...ropes);
-        this.sim.ropeDown(q, s.x, s.z, s.heading, cabin, ropes);
-      } else this.sim.putOut(q, s.x, s.z, s.heading, cabin);
+      s.ropes.push(...letOut(this.sim, this, q, s, from, () => this.who(s.last) ?? from));
       return q;
     }
     const fresh = this.sim.add(s.team, s.x, s.z, s.heading);
@@ -483,25 +478,8 @@ export class SquadMatch implements Footing {
   /** Who is alive, as the host has it. */
   private settleMen(s: MatchSquad, q: Squad): void {
     if (q.alive === s.alive || this.transport.leaving?.q === q) return;
-    const lost = q.alive & ~s.alive;
-    for (let k = 0; k < SQUAD.size; k++) {
-      if (!(lost & (1 << k))) continue;
-      const m = q.soldiers[k];
-      if (!this.sim.kill(q, k, m.x + Math.sin(m.heading) * 9, m.z - Math.cos(m.heading) * 9)) {
-        q.alive &= ~(1 << k);
-        q.inside &= q.alive;
-      }
-    }
+    loseMen(this.sim, q, s.alive);
     if (this.now >= s.shotUntil && s.alive & ~q.alive) this.sim.restore(q, s.alive);
-  }
-
-  /** Another player's ropes: they hang while the squad is on them, and fall when it is down or the helicopter leaves. */
-  private mindRopes(s: MatchSquad, r: Carrier | null, dt: number): void {
-    const q = s.q, D = q?.ride?.down;
-    const off = !r || !r.alive || r.speed > ROPE.loose * 1.5 || r.agl > ROPE.tooHigh * 1.2;
-    if (!D || off) for (const o of s.ropes) o.free = true;
-    if (q && D && off) this.sim.breakOff(q);
-    moveRopes(s.ropes, r, this, dt);
   }
 
   stand(x: number, z: number): number {

@@ -50,4 +50,4 @@ changes, because it shares that file.
   (ground spawn, helipads, airfield) at opposite ends; terrain rises outside; leaving the area
   starts a countdown.
 - Singleplayer keeps the infinite world and AI compounds with every vehicle available (jets start
-  airborne there).
+  airborne there). Others can be let in, with PvP on or off (`COOP-SEED` and `PVP-SEED` rooms).

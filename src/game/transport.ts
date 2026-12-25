@@ -93,7 +93,7 @@ export class Transport {
     return this.busy?.way === 'out' ? { q: this.busy.q, rope: !!this.busy.ropes } : null;
   }
 
-  /** In a match: the squad turned out to be someone else's to carry. It is off this vehicle, wherever it was in getting in or out. */
+  /** With others about: the squad turned out to be someone else's to carry. It is off this vehicle, wherever it was in getting in or out. */
   forget(q: Squad): void {
     const k = this.aboard.indexOf(q);
     if (k >= 0) this.aboard.splice(k, 1);
@@ -210,7 +210,8 @@ export class Transport {
   private nearest(v: Body): { q: Squad; d: number } | null {
     let q: Squad | null = null, d = Infinity;
     for (const s of this.sim.squads) {
-      if (s.team !== this.team || !s.alive || s.ride) continue;
+      // One waiting for another player to fetch it is theirs to fetch.
+      if (s.team !== this.team || !s.alive || s.ride || (s.remote && s.stranded)) continue;
       const e = Math.hypot(s.x - v.pos.x, s.z - v.pos.z);
       if (e < d) {
         d = e;

@@ -33,7 +33,7 @@ const LEGEND_KEYS: Partial<Record<Action, string>> = { cameraNext: 'Camera', tog
 
 const GAME: GuideRow[] = [
   { name: 'Controls', text: 'Opens this page, at any time.', keys: ['toggleControls'] },
-  { name: 'Chat', text: 'Write to everyone in the match. Return sends it, Escape closes it.', keys: ['chat'] },
+  { name: 'Chat', text: 'Write to everyone playing with you. Return sends it, Escape closes it.', keys: ['chat'] },
   { name: 'Menu', text: 'Stop, change vehicle, or change settings.', keys: ['pause'] },
 ];
 const NIGHT: GuideRow = { name: 'Night vision', keys: ['nightVision'] };

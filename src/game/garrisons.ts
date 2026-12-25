@@ -17,6 +17,9 @@ export class Garrisons {
   private held = new Map<string, Garrison>();
   private timer = 0;
 
+  /** Other players here too: another game sees to this compound's soldiers (set by SquadShare). */
+  manned: ((c: CompoundState) => boolean) | null = null;
+
   constructor(private sim: SquadSim, private combat: Combat) {}
 
   /** Forget them all (the squads themselves are cleared by the caller). */
@@ -38,6 +41,7 @@ export class Garrisons {
       if (c.dist > GARRISON.near || g?.out) continue;
       // A ruin nobody has seen defended stays empty until it is rebuilt.
       if (!g && c.destroyed) continue;
+      if (this.manned?.(c)) continue;
       const squads = g?.left ?? Array.from({ length: c.site.half >= GARRISON.largeHalf ? 2 : 1 }, () => SQUAD.size);
       const out = this.stand(c, squads);
       if (out) this.held.set(c.site.id, { out, left: squads });
@@ -45,6 +49,11 @@ export class Garrisons {
     for (const [id, g] of this.held) {
       const c = this.combat.compounds.get(id);
       if (!g.out || !c || Math.hypot(c.site.x - x, c.site.z - z) < GARRISON.far) continue;
+      // Another player's game has taken them on: how they are doing is known there.
+      if (g.out.some((n) => this.sim.get(n)?.remote)) {
+        this.held.delete(id);
+        continue;
+      }
       g.left = g.out.map((n, i) => {
         // Never sent out: already lost, or nowhere for them to stand.
         if (n < 0) return g.left[i];

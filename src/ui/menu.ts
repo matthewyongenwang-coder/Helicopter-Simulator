@@ -30,13 +30,17 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 
 export interface MenuHost {
   seed: number;
-  /** Singleplayer (open world) or a multiplayer match. */
-  session: 'single' | 'multi';
+  /** Singleplayer (the open world, alone), the open world with others let in, or a multiplayer match. */
+  session: 'single' | 'open' | 'multi';
   /** There are squads of soldiers to carry in this session. */
   squads: boolean;
-  /** Match line for the Match page, e.g. "Team Deathmatch · TDM-37M2-QX9". */
+  /** What this is, for the page about it, e.g. "Team Deathmatch · TDM-37M2-QX9". */
   matchName?: string;
-  /** Back to the title screen (leaves the match in multiplayer). */
+  /** A line on its rules. */
+  rule?: string;
+  /** The other players in an open world, and how each is doing. */
+  players?(): { name: string; meta: string }[];
+  /** Back to the title screen (leaves the match or the world shared with others). */
   mainMenu(): void;
   settings: Settings;
   /** Where this kind of vehicle can start (helipads, runways, motor pools…), the default marked. */
@@ -55,11 +59,11 @@ export interface MenuHost {
   /** Start hour, or −1 for the default morning start. */
   setHour(hour: number): void;
   setVolume(v: number): void;
-  /** Copy a link that opens this match. */
+  /** Copy a link that brings someone here. */
   copyInvite(): void;
   /** The callsign changed (reconnect if online, so others see it). */
   setCallsign(name: string): void;
-  /** This match's room code. */
+  /** The room code of this match or world. */
   room: string;
   /** Multiplayer: the two teams, which one this player is on, and switching. */
   teams?: { counts(): [number, number]; current(): 0 | 1; pick(t: 0 | 1): void };
@@ -165,7 +169,8 @@ const ALL_PAGES: { id: PageId; label: string; sub: string; icon: IconName }[] = 
   { id: 'online', label: 'Match', sub: 'Who is here, and the code to bring others in.', icon: 'online' },
   { id: 'settings', label: 'Settings', sub: 'World, picture, sound and keys.', icon: 'settings' },
 ];
-/** Pages for this session: singleplayer has no Match page. */
+const LEAVE = { single: 'Main menu', open: 'Leave world', multi: 'Leave match' } as const;
+/** Pages for this session: alone there is no page about the others, and in an open world it is about its players. */
 let PAGES = ALL_PAGES;
 
 /** The spawn menu: a rail of pages (deploy, hangar, online, settings) and a Fly button. */
@@ -201,7 +206,7 @@ export class Menu {
   private inviteBtn = el('button', { class: 'btn', onclick: () => this.host.copyInvite() }, 'Copy invite link');
 
   constructor(private root: HTMLElement, private host: MenuHost) {
-    PAGES = host.session === 'multi' ? ALL_PAGES : ALL_PAGES.filter((p) => p.id !== 'online');
+    PAGES = host.session === 'single' ? ALL_PAGES.filter((p) => p.id !== 'online') : ALL_PAGES.map((p) => (p.id === 'online' && host.session === 'open' ? { ...p, label: 'Players' } : p));
     this.aircraft = Object.hasOwn(VEHICLES, host.settings.aircraft) ? host.settings.aircraft : 'medium';
 
     const nav = el('div', { class: 'nav', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Menu pages' });
@@ -222,17 +227,17 @@ export class Menu {
     });
 
     const rail = el('nav', { class: 'rail', 'aria-label': 'Menu' },
-      el('div', { class: 'brand' }, icon('hangar', 'brand-mark'), el('div', {}, el('div', { class: 'brand-name' }, 'Combined Arms'), el('div', { class: 'brand-sub' }, host.session === 'multi' ? 'Multiplayer' : 'Singleplayer'))),
+      el('div', { class: 'brand' }, icon('hangar', 'brand-mark'), el('div', {}, el('div', { class: 'brand-name' }, 'Combined Arms'), el('div', { class: 'brand-sub' }, host.session === 'multi' ? 'Multiplayer' : host.session === 'open' ? 'Shared world' : 'Singleplayer'))),
       nav,
       el('div', { class: 'rail-foot' }, this.summary, el('div', { class: 'go' }, this.resumeBtn, this.flyBtn),
-        el('button', { class: 'link-btn', onclick: () => host.mainMenu() }, host.session === 'multi' ? 'Leave match' : 'Main menu')),
+        el('button', { class: 'link-btn', onclick: () => host.mainMenu() }, LEAVE[host.session])),
     );
 
     const pages = el('main', { class: 'pages' });
     const bodies: Record<PageId, HTMLElement> = {
       deploy: this.deployPage(),
       hangar: el('div', { class: 'hangar' }, this.cards, this.details),
-      online: host.session === 'multi' ? this.onlinePage() : el('div'),
+      online: host.session === 'single' ? el('div') : this.onlinePage(),
       settings: this.settingsPage(),
     };
     for (const p of PAGES) {
@@ -322,18 +327,21 @@ export class Menu {
     this.setNet('Connecting…', false);
     const teams = host.teams;
     const teamPanel = teams ? el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Team'), this.teamRow) : null;
+    const open = host.session === 'open';
     return el('div', { class: 'online' },
       teamPanel,
       el('div', { class: 'panel' },
-        el('div', { class: 'panel-title' }, 'Match'),
+        el('div', { class: 'panel-title' }, open ? 'World' : 'Match'),
         el('p', { class: 'match-name' }, host.matchName ?? host.room),
+        host.rule ? el('p', { class: 'match-rule' }, host.rule) : null,
         this.netStatus,
-        el('div', { class: 'net-row' }, this.inviteBtn, el('button', { class: 'btn', onclick: () => host.mainMenu() }, 'Leave match')),
+        el('div', { class: 'net-row' }, this.inviteBtn, el('button', { class: 'btn', onclick: () => host.mainMenu() }, LEAVE[host.session])),
       ),
       el('div', { class: 'panel' },
         el('div', { class: 'panel-title' }, 'Your callsign'),
         el('div', { class: 'seed callsign' }, name),
       ),
+      open ? el('div', { class: 'panel' }, el('div', { class: 'panel-title' }, 'Here with you'), this.playerList) : null,
     );
   }
 
@@ -395,7 +403,8 @@ export class Menu {
           host.setHour(s.hour);
           host.saveSettings();
         })),
-        el('div', { class: 'field stack' },
+        // Where others are, the world stays the one they are in.
+        host.session !== 'single' ? null : el('div', { class: 'field stack' },
           el('span', { class: 'field-name' }, 'World seed'),
           el('div', { class: 'seed' }, seedInput, el('button', { class: 'btn', onclick: () => host.reseed(seedInput.value) }, 'Load'), el('button', { class: 'btn', onclick: () => host.reseed(null) }, 'New')),
         ),
@@ -434,9 +443,25 @@ export class Menu {
     this.teamRow.replaceChildren(btn(0, 'West', w), btn(1, 'East', e));
   }
 
-  /** Connection line on the Online page, and which button shows. */
+  private playerList = el('div', { class: 'player-list' });
+  private lastPlayers: string | null = null;
+
+  /** An open world: who else is in it. */
+  private renderPlayers(): void {
+    const list = this.host.players?.();
+    if (!list) return;
+    const key = JSON.stringify(list);
+    if (key === this.lastPlayers) return;
+    this.lastPlayers = key;
+    this.playerList.replaceChildren(...(list.length
+      ? list.map((p) => el('div', { class: 'player' }, el('span', { class: 'name' }, p.name), el('span', { class: 'meta num' }, p.meta)))
+      : [el('p', { class: 'net-status' }, 'Nobody else yet. Send someone the link, or wait: this world is on the Multiplayer list.')]));
+  }
+
+  /** Connection line on the page about the others, and which button shows. */
   setNet(text: string, online: boolean): void {
     this.renderTeams();
+    this.renderPlayers();
     if (this.netStatus.textContent !== text) this.netStatus.textContent = text;
     this.netStatus.classList.toggle('on', online);
     this.inviteBtn.style.display = online ? '' : 'none';
@@ -731,12 +756,12 @@ export class Menu {
     const keep = this.startsFor === kind ? this.start : null;
     this.startsFor = kind;
     this.starts = this.host.starts(kind).slice(0, 15);
-    this.start = (keep && this.starts.find((s) => s.name === keep.name && s.x === keep.x && s.z === keep.z)) ?? this.starts.find((s) => s.preferred) ?? this.starts[0] ?? null;
+    this.start = (keep && this.starts.find((s) => (keep.by ? s.by === keep.by : s.name === keep.name && s.x === keep.x && s.z === keep.z))) ?? this.starts.find((s) => s.preferred) ?? this.starts[0] ?? null;
     this.supplyNote.textContent = `Resupply: ${KIND_COPY[kind].supply}`;
     this.renderPads();
   }
 
-  /** The start list again, after the team (and so the base) changed. */
+  /** The start list again, after the team (and so the base) or the players to start beside changed. */
   refreshPads(): void {
     if (!this.isOpen) return;
     // Keyboard focus on the list stays on the list: on the same start if it is still offered,
@@ -744,7 +769,7 @@ export class Menu {
     const active = document.activeElement;
     const hadFocus = !!active && this.listPads.contains(active);
     const focusedName = hadFocus ? active.querySelector('.name')?.textContent ?? null : null;
-    this.startsFor = null;
+    if (this.host.session === 'multi') this.startsFor = null;
     this.loadStarts();
     this.renderSummary();
     this.lastTeams = '';

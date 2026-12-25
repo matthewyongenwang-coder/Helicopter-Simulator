@@ -10,8 +10,8 @@ export interface PilotTag {
   dead: boolean;
   /** How far over `y` the marker hangs, m. */
   up: number;
-  /** In a match: on this player's team (blue) or the other (red). */
-  friend?: boolean;
+  /** On this player's side (blue) or not (red). */
+  friend: boolean;
 }
 
 /** Markers show for pilots within this range (the minimap still shows the rest). */
@@ -43,7 +43,7 @@ export class PilotTags {
       t.root.style.display = '';
       t.root.style.transform = `translate(${s.x}px, ${s.y}px)`;
       // The page is only touched where something changed: with a full match there are dozens of these.
-      const look = `marker pilot${p.dead ? ' dead' : ''}${p.friend === undefined ? '' : p.friend ? ' friend' : ' enemy'}`;
+      const look = `marker pilot${p.dead ? ' dead' : ''}${p.friend ? ' friend' : ' enemy'}`;
       if (look !== t.look) t.root.className = t.look = look;
       // textContent, never innerHTML: callsigns come from other players.
       const text = `${p.name} · ${km(p.dist)}`;

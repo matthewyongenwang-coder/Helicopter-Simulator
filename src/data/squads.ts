@@ -263,3 +263,24 @@ export const MATCH_SQUADS = {
   every: 1,
   burst: 0.1,
 } as const;
+
+/** Squads in a singleplayer world that others have joined. Distances in metres, times in seconds. */
+export const SHARE = {
+  /** Each player's squads go out to the others this often, and at once on a change (no closer together than `burst`). */
+  every: 1,
+  burst: 0.1,
+  /** Other players' squads are in this game's world within `near`, until they are beyond `far`. */
+  near: 1500,
+  far: 1900,
+  /** Nothing heard of a squad for this long, someone near it takes it on; after `lost` it is forgotten. */
+  stale: 4,
+  lost: 10,
+  /** One that has been wiped out is still listed for this long, so that everyone hears. */
+  gone: 5,
+  /** Further than this from where its own game has it, it is moved there. */
+  drift: 45,
+  /** Soldiers this player has hit stay down this long, whatever is said meanwhile. */
+  trust: 2,
+  /** A newcomer waits this long to hear which squads there are before adding any. */
+  hear: 1.5,
+} as const;

@@ -14,6 +14,7 @@
 | 8 | Graphics, damage, sound, interface and performance overhaul | **Done** |
 | 9 | Matches for up to 32 players | **Done** |
 | 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Stage 1 done: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, need rescuing, and hold zones in matches. Playing as a soldier, classes, interiors, and the pass over looks, gunplay and chat are done too |
+| 11 | Singleplayer worlds that others can join, with a PvP switch | **Done** |
 
 ## Milestone 1
 
@@ -382,6 +383,17 @@ kills, one player takes a zone, rides in the other's helicopter, goes down a rop
 - Squad soldiers need two rifle hits to the body, not one. Longer fights on foot, so a class's strengths show.
 - Squads write in the chat instead of speaking. Players write there too, with **/**.
 - Chat reaches one room, not every match at once, and has no word filter. `/mute` is what there is.
+
+## Shared worlds
+
+- Singleplayer on the title screen has two switches: let others join, and PvP. Off, it starts as before, offline.
+- Everyone sees the same squads, garrisons, held compounds, parked vehicles, holes and wrecks.
+- Checked in Chromium with two players on a local relay (`node tests/e2e/openworld.mjs`): joining from the list and by link,
+  PvP off and on, one squad into one vehicle only, a compound held for both, and the world going on when its owner leaves.
+- PvP cannot be changed while the world is open: it is part of the room code.
+- A rescue call is each player's own. A squad that one player is asked to fetch cannot be fetched by another.
+- An empty vehicle can be taken only by the player who left it.
+- Anyone can join a shared world from the list. There are no private worlds yet, and nobody can be thrown out.
 
 ## Admin Osprey
 
