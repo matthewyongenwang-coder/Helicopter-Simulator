@@ -52,7 +52,7 @@ try {
     await page.click('#title .title-panel:not([hidden]) .btn.primary');
     await page.waitForSelector('#menu.open');
     const cards = await page.$$eval('#menu [aria-label="Vehicles"] .card', (r) => r.map((n) => n.textContent));
-    check(cards.length === 24, 'hangar lists all twenty-four vehicles', cards.join(' | '));
+    check(cards.length === 28, 'hangar lists all twenty-eight vehicles', cards.join(' | '));
     const pads = await page.$$eval('#menu [aria-label="Start location"] .row', (r) => r.map((n) => n.textContent));
     check(pads.length >= 3 && pads.some((p) => p.includes('Free flight')), 'deploy page offers helipads and free flight', `${pads.length} choices`);
     const seedShown = await page.$eval('#menu input[aria-label="World seed"]',(i) => i.value);

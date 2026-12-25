@@ -15,7 +15,7 @@ const out = join(here, 'out');
 mkdirSync(out, { recursive: true });
 const args = process.argv.slice(2), tag = args.find((a) => a.startsWith('--tag='))?.slice(6) ?? 'drive';
 const ids = args.filter((a) => !a.startsWith('--'));
-if (!ids.length) ids.push('mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee');
+if (!ids.length) ids.push('mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee', 'lav', 'repair', 'drone');
 const SR = 48000, SECONDS = 24;
 
 const server = await createServer({ root, logLevel: 'error', server: { port: 5241, strictPort: false } });

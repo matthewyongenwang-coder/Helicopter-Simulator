@@ -40,3 +40,20 @@ describe('battlefield', () => {
     for (const [x, z] of [[0, 0], [1234, -567], [-2500, 1800]]) expect(a.height(x, z)).toBe(b.height(x, z));
   });
 });
+
+describe('river landings', () => {
+  it.each([1, 7, 1234, 99, 4321])('slope gently out of the water on both banks, clear of the bridges and the city (seed %i)', (seed) => {
+    const w = new World(seed, 'arena'), A = w.arena!;
+    expect(A.landings.length).toBe(6);
+    for (const z of A.landings) {
+      for (const b of [-1700, A.settlements[0].z, 1700]) expect(Math.abs(z - b)).toBeGreaterThan(110);
+      for (const s of [-1, 1]) {
+        let steepest = 0;
+        for (let d = 18; d < 130; d += 4) steepest = Math.max(steepest, Math.abs(w.height(A.riverX(z) + s * (d + 4), z) - w.height(A.riverX(z) + s * d, z)) / 4);
+        expect(steepest).toBeLessThan(0.55);
+      }
+      expect(A.landingAt(A.riverX(z) + 50, z)).toBe(1);
+      expect(A.landingAt(A.riverX(z) + 50, z + 90)).toBe(0);
+    }
+  });
+});

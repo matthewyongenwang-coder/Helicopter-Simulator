@@ -16,6 +16,9 @@ export const FIXED_DT = 1 / TUNING.stepHz;
 /** The keys that change an Osprey's shape. */
 const SHAPES = { formHeli: 'heli', formJet: 'jet', formGround: 'ground' } as const;
 
+/** Keys that mean something only to whoever is at the vehicle's own controls. */
+const AT_THE_WHEEL = new Set<Action>(['engineToggle', 'autohoverToggle', 'wheelBrake', 'gearToggle', 'flyByWireToggle', 'cameraNext', 'zoom', 'troops', 'landingLight']);
+
 export interface KeyEvent {
   /** Seconds from the start of the script. */
   t: number;
@@ -36,6 +39,8 @@ export class Simulation {
   shapeAsk: { form: FormKind; refused: string | null } | null = null;
   readonly actions: ActionState;
   readonly input: ControlInput = neutralInput();
+  /** The driver's hands are elsewhere (flying a drone): the vehicle stands on its brakes whatever keys are held. */
+  hold = false;
   time = 0;
   /** Fraction of a step left over after the last advance(), for render interpolation. */
   alpha = 0;
@@ -79,8 +84,13 @@ export class Simulation {
   tick(): void {
     const input = this.input;
     this.actions.readAxes(input);
+    if (this.hold) {
+      input.pitch = input.roll = input.yaw = 0;
+      input.collective = 1;
+    }
     input.engineToggle = input.autohoverToggle = input.brakeToggle = input.gearToggle = input.fbwToggle = false;
     for (const a of this.actions.takePressed()) {
+      if (this.hold && AT_THE_WHEEL.has(a)) continue;
       if (a === 'engineToggle') input.engineToggle = true;
       else if (a === 'autohoverToggle') input.autohoverToggle = true;
       else if (a === 'wheelBrake') input.brakeToggle = true;

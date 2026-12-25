@@ -34,6 +34,8 @@ export interface AudioFrame {
   soft?: boolean;
   /** The Osprey: how hard the motors that change its shape are working, 0–1. */
   servo?: number;
+  /** The player's ears are at a drone, away from the vehicle: 0 beside it, 1 out of earshot. */
+  away?: number;
 }
 
 /** What a round has struck: metal rings, masonry smacks, earth thuds. */
@@ -466,7 +468,7 @@ export class FlightAudio {
     // A moment ahead, so that everything set here takes effect together.
     const t = this.ctx!.currentTime + 0.012;
     const set = (param: AudioParam, value: number, k = 0.08) => param.setTargetAtTime(value, t, k);
-    const quiet = f.paused || f.destroyed ? 0 : 1;
+    const quiet = f.paused || f.destroyed ? 0 : 1 - (f.away ?? 0);
     const speed = f.groundSpeed ?? 0, pace = Math.min(1.1, speed / (d.perf.topSpeedKmh / 3.6));
     // The physics idles at 0.3; below that the engine is being cranked or running down.
     const n = Math.max(0, Math.min(1, (f.rotorN - 0.3) / 0.7)), alive = Math.min(1, f.rotorN / 0.3), pull = Math.min(1, f.torque);
@@ -516,6 +518,41 @@ export class FlightAudio {
       set(g.runFilter.frequency, f.soft ? 650 : 1900);
     }
     this.updateAir(g.air, f, 40, quiet * 0.7);
+  }
+
+  private rotors: { out: GainNode; tone: BiquadFilterNode; pan: StereoPannerNode; motors: OscillatorNode[]; quietAt: number } | null = null;
+
+  /**
+   * A drone's four small motors, each a little off the others so that they beat: `level` 0 to 1 at
+   * the ear, `effort` how hard they work, `far` how much of the top the air has taken.
+   */
+  drone(level: number, effort: number, pan = 0, far = 0): void {
+    const ctx = this.ctx;
+    if (!ctx || (!this.rotors && level < 0.01)) return;
+    if (!this.rotors) {
+      const out = this.gain(0), tone = this.filter('lowpass', 3000, 0.6), p = ctx.createStereoPanner();
+      const motors = [1, 1.013, 0.988, 1.031].map((k) => {
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.detune.value = 1200 * Math.log2(k);
+        o.connect(tone);
+        o.start();
+        return o;
+      });
+      tone.connect(this.filter('highpass', 170, 0.6)).connect(out).connect(p).connect(this.master);
+      this.rotors = { out, tone, pan: p, motors, quietAt: 0 };
+    }
+    const r = this.rotors, t = ctx.currentTime;
+    r.motors.forEach((o, i) => o.frequency.setTargetAtTime(150 + 260 * effort + 9 * Math.sin(t * (2.1 + i * 0.7)), t, 0.07));
+    r.tone.frequency.setTargetAtTime((900 + 2600 * effort) * (1 - 0.75 * far), t, 0.1);
+    r.out.gain.setTargetAtTime(level * 0.075, t, 0.06);
+    r.pan.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, pan)), t, 0.08);
+    if (level >= 0.01) r.quietAt = t;
+    else if (t - r.quietAt > 1) {
+      for (const o of r.motors) o.stop();
+      r.pan.disconnect();
+      this.rotors = null;
+    }
   }
 
   private servo: { out: GainNode; whine: OscillatorNode; rush: AudioBufferSourceNode; peak: number } | null = null;
@@ -753,8 +790,10 @@ export class FlightAudio {
       const wet = this.gain(0.16);
       gain.connect(wet).connect(this.reverbIn);
       // The barrels take a moment to come up to speed.
-      src.playbackRate.setValueAtTime(0.72, now);
-      src.playbackRate.linearRampToValueAtTime(1, now + 0.22);
+      // The tank-killer's 30 mm runs a fifth lower than the fighters' guns: a growl, not a zip.
+      const pitch = mm >= 30 && rate <= 75 ? 0.8 : 1;
+      src.playbackRate.setValueAtTime(0.72 * pitch, now);
+      src.playbackRate.linearRampToValueAtTime(pitch, now + 0.22);
       src.start(now, Math.random() * 0.4);
       this.burst = { src, gain, key, until: 0, mm };
     }

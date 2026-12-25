@@ -3974,6 +3974,169 @@ kbd {
   .sx-box { transition: none; }
 }
 
+/* ---- Attack drone: the pilot's goggles ---- */
+
+.drone-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+  z-index: 1;
+  color: rgba(255, 255, 255, 0.95);
+  font: 600 13px/1.2 'SF Mono', Menlo, Consolas, monospace;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.95), 0 0 7px rgba(0, 0, 0, 0.6);
+}
+.drone-overlay.on {
+  display: block;
+}
+/* The truck's own dials, cards and prompts wait until its driver is back in it. */
+#ui.drone-view .reticle,
+#ui.drone-view .marker.squad,
+#ui.drone-view .marker.supply,
+#ui.drone-view .supply-card,
+#ui.drone-view .seat-exit,
+#ui.drone-view .hud-flight,
+#ui.drone-view .hud-engine {
+  display: none;
+}
+/* A cheap wide lens: the corners fall off. */
+.dx-lens {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 52%, rgba(4, 6, 8, 0.42) 82%, rgba(2, 3, 4, 0.8) 100%);
+}
+.dx-snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.dx-horizon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 0;
+}
+.dx-horizon i {
+  position: absolute;
+  width: 11vmin;
+  height: 1.5px;
+  background: currentColor;
+  opacity: 0.75;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+}
+.dx-horizon i:first-child { right: calc(50% + 13vmin); }
+.dx-horizon i:last-child { left: calc(50% + 13vmin); }
+/* Where it is going: a small open vee, so what it is about to hit stays in sight. */
+.dx-aim {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  border: 0 solid currentColor;
+  border-width: 2px 0 0 2px;
+  transform: translate(-50%, 0) rotate(45deg);
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
+}
+.dx-home {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - 25vmin);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.dx-home i {
+  width: 11px;
+  height: 15px;
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 100%, 50% 74%, 0 100%);
+}
+.dx-read {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  gap: 2px;
+}
+.dx-read b {
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.dx-read span {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.dx-speed { right: calc(50% + 29vmin); text-align: right; }
+.dx-height { left: calc(50% + 29vmin); }
+.dx-foot {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 27vmin);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 34px;
+}
+.dx-battery,
+.dx-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.dx-battery.low,
+.dx-link.low {
+  color: var(--warn);
+}
+.dx-cells,
+.dx-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+.dx-cells {
+  padding: 2px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+}
+.dx-cells i {
+  width: 5px;
+  height: 9px;
+}
+.dx-bars i {
+  width: 4px;
+  height: 5px;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+}
+.dx-bars i:nth-child(2) { height: 8px; }
+.dx-bars i:nth-child(3) { height: 11px; }
+.dx-bars i:nth-child(4) { height: 14px; }
+.dx-bars i:nth-child(5) { height: 17px; }
+.dx-bars i { background: rgba(255, 255, 255, 0.28); }
+.dx-cells i.full,
+.dx-bars i.full { background: currentColor; }
+.dx-gone {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 7px 15px;
+  background: #0a0c0e;
+  font-size: 20px;
+  visibility: hidden;
+}
+.dx-gone.on {
+  visibility: visible;
+}
+
 /* ---- On foot ------------------------------------------------------------------- */
 
 .foot-cross,

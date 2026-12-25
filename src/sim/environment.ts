@@ -69,6 +69,8 @@ export class FlatEnvironment implements Environment {
   seed = 1;
   /** Optional strip of water for contact tests: x > waterFromX is water at height 0. */
   waterFromX = Infinity;
+  /** Its bed slopes down 1 in 4 to this depth. */
+  waterDepth = 4;
 
   surface(x: number, _z: number, _y: number, out: SurfaceHit): void {
     if (x > this.waterFromX) {
@@ -79,6 +81,9 @@ export class FlatEnvironment implements Environment {
       out.kind = SurfaceKind.Terrain;
     }
     out.nx = 0; out.ny = 1; out.nz = 0;
+  }
+  bed(x: number): number {
+    return this.groundHeight - (x > this.waterFromX ? Math.min(this.waterDepth, (x - this.waterFromX) / 4) : 0);
   }
   wind(x: number, y: number, z: number, t: number, out: Vec3): void {
     sampleWind(this.windState, y - this.groundHeight, x, y, z, t, this.seed, out);

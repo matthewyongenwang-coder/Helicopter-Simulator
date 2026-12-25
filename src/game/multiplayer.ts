@@ -24,6 +24,7 @@ const BEARING_BIN = (2 * Math.PI) / 180;
 const ORIGIN_OUT = 2000;
 import { sizeOf, type Game } from './game';
 import { packPlaces, unpackPlaces, type ParkedAt } from './squadShare';
+import type { Helper } from './aid';
 import { TREE_ID } from './trees';
 import { NUKE_ID } from './nuke';
 import { NUKE } from '../data/nuke';
@@ -798,6 +799,7 @@ export class Multiplayer {
       case 'boom':
         g.injected.push({ type: 'explosion', x: e.x, y: e.y, z: e.z, size: Math.min(7, Math.max(0.1, e.s)), remote: true });
         g.combat.remoteBlast(from, e.x, e.y, e.z);
+        if (!g.friend(this.teamOf(from)!)) g.combat.blastDrone(e.x, e.y, e.z, e.s);
         break;
       case 'wx':
         // From whoever keeps the room's weather (anyone here longer than this game), or a change made by hand.
@@ -895,11 +897,12 @@ export class Multiplayer {
   private takeTracks(m: number[], from: number): void {
     if (!this.peers.has(from)) return;
     const c = this.game.combat, me = this.client.id, alive = !this.game.sim.body.destroyed;
+    const peer = this.peers.get(from)!, uav = LOADOUTS[peer.vehicle]?.missile?.guidance === 'drone' ? { foe: !this.game.friend(peer.team) } : undefined;
     const live = new Set<number>();
     for (let i = 0; i + MSL_STRIDE <= m.length; i += MSL_STRIDE) {
       const id = m[i], atMe = alive && m[i + 9] === me;
       live.add(id);
-      const fresh = c.trackRemoteMissile(from, id, m[i + 1], m[i + 2], m[i + 3], m[i + 4], m[i + 5], m[i + 6], m[i + 7], m[i + 8], atMe);
+      const fresh = c.trackRemoteMissile(from, id, m[i + 1], m[i + 2], m[i + 3], m[i + 4], m[i + 5], m[i + 6], m[i + 7], m[i + 8], atMe, uav);
       if (fresh && atMe) {
         const k = this.threats.findIndex((t) => t.from === from);
         if (k >= 0) this.threats.splice(k, 1);
@@ -1284,9 +1287,13 @@ export class Multiplayer {
     });
   }
 
-  /** Everyone who can be seen, for medics and engineers. */
-  private *mates(): Generator<Peer> {
-    for (const p of this.peers.values()) if (p.shown && p.known) yield p;
+  /** Everyone who can be seen, for medics, engineers and repair trucks. */
+  private *mates(): Generator<Helper> {
+    for (const p of this.peers.values()) {
+      if (p.shown && p.known) yield p;
+      // A repair truck goes on working while its driver is off on foot, or in something else.
+      if (p.known) for (const k of p.parked) if (isGround(k.spec) && k.spec.workshop) yield { name: p.name, vehicle: k.spec.id, team: p.team, destroyed: false, x: k.x, y: k.y, z: k.z };
+    }
   }
 
   private drawPeersInner(dt: number, t: number): void {
@@ -1350,6 +1357,8 @@ export class Multiplayer {
         g.injected.push({ type: 'explosion', x: s[0], y: s[1] + 0.5, z: s[2], size: 1.3, remote: true, show: true });
       }
       g.effects.trail(peer.trail, s[0], s[1] + 0.6, s[2], s[7], s[8], s[9], peer.health, peer.destroyed, dt);
+      const car = isGround(spec) && !peer.destroyed && s[1] < 1.2 && dist < 900 && g.env.ground(s[0], s[2]) < -0.4 ? spec.body : null;
+      if (car) g.effects.wake(peer.trail, s[0], s[2], Math.sin(peer.heading), -Math.cos(peer.heading), s[7], s[9], [car.length / 2, car.width / 2], dt);
       peer.swapTimer -= dt;
       if (!peer.view) peer.view = new RemoteAircraft(this.fleet, g.effects, g.env, sample.a);
       else if (sample.a !== peer.view.aircraftId && peer.swapTimer <= 0) {

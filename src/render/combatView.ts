@@ -7,7 +7,7 @@ import { PartKind } from '../world/compounds';
 import { grenadeGeometry } from './armModels';
 import type { Effects } from './effects';
 import type { Engine } from './engine';
-import { bombGeometryOf, merge, missileGeometry, paint } from './ordnance';
+import { dronePropGeometry, droneGeometry, bombGeometryOf, merge, missileGeometry, paint } from './ordnance';
 
 /**
  * Everything combat looks like: the compounds themselves, tracers, missiles
@@ -316,6 +316,12 @@ export class CombatView {
   screenFlash = 0;
   /** The player looks along their own weapon, which has its own muzzle flash. */
   firstPerson = false;
+  /** Our own drone is drawn: false while looking out of it. */
+  ownDrone = true;
+  private drones: { root: THREE.Group; yaw: number }[] = [];
+  private droneGeo = droneGeometry(false);
+  private propGeo = dronePropGeometry();
+  private propMat = new THREE.MeshBasicMaterial({ color: 0x3a3e42, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
 
   private views = new Map<string, CompoundView>();
   private partGeo = new Map<PartKind, PartGeometry>();
@@ -429,6 +435,7 @@ export class CombatView {
     this.drawTracers();
     this.drawRockets(dt);
     this.drawMissiles(dt);
+    this.drawDrones(dt);
     this.drawBombs();
     this.drawFlares(dt);
     this.drawGrenades(dt);
@@ -710,8 +717,8 @@ export class CombatView {
     }
     this.missileMeshes.forEach((mesh, i) => {
       const m = list[i];
-      mesh.visible = !!m;
-      if (!m) return;
+      mesh.visible = !!m && !m.drone && !m.theirs;
+      if (!m || !mesh.visible) return;
       mesh.position.set(m.x - o.x, m.y, m.z - o.z);
       this.v3.set(m.dx, m.dy, m.dz);
       mesh.quaternion.setFromUnitVectors(this.fwd, this.v3);
@@ -730,6 +737,33 @@ export class CombatView {
       }
       this.trailAcc.set(m, acc);
     });
+  }
+
+  /** Drones: nose down into the way they are going, a little larger than life so that they can be seen coming. */
+  private drawDrones(dt: number): void {
+    const o = this.engine.origin;
+    let n = 0;
+    for (const m of this.combat.missiles) {
+      if (!m.drone && !m.theirs) continue;
+      let q = this.drones[n++];
+      if (!q) {
+        const root = new THREE.Group(), body = new THREE.Mesh(this.droneGeo, this.missileMat);
+        body.castShadow = true;
+        root.add(body, new THREE.Mesh(this.propGeo, this.propMat));
+        root.rotation.order = 'YXZ';
+        root.scale.setScalar(1.25);
+        this.engine.scene.add(root);
+        this.drones.push((q = { root, yaw: 0 }));
+      }
+      const v = m.speed * Math.hypot(m.dx, m.dz);
+      q.yaw = m.drone ? m.drone.yaw : v > 2 ? Math.atan2(m.dx, -m.dz) : q.yaw;
+      q.root.visible = this.ownDrone || !m.drone;
+      q.root.position.set(m.x - o.x, m.y, m.z - o.z);
+      const k = 1 - Math.exp(-dt * 8);
+      q.root.rotation.y = -q.yaw;
+      q.root.rotation.x += (-Math.min(0.75, v * 0.02) - q.root.rotation.x) * k;
+    }
+    for (; n < this.drones.length; n++) this.drones[n].root.visible = false;
   }
 
   /** Bombs on their way down, nose along their path; and the sight's ring on the ground. */

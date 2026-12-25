@@ -205,7 +205,7 @@ try {
     await snap('12-in');
     // On wheels: nothing while driving, the words again once stopped.
     // Climbing back in does a vehicle no harm.
-    for (const id of ['medium', 'heavy', 'f16', 'mbt']) {
+    for (const id of ['medium', 'heavy', 'f16', 'mbt', 'lav']) {
       if (id !== 'medium') {
         await start(id);
         await wait(() => window.__game.sim.body.tel.onGround);

@@ -80,7 +80,7 @@ export interface TroopDoor {
   ramp?: boolean;
 }
 
-/** Carrying squads in helicopters and the Bradley. Distances in metres, times in seconds. */
+/** Carrying squads in helicopters, the Bradley and the LAV-25. Distances in metres, times in seconds. */
 export const TRANSPORT = {
   /** A squad this close to the vehicle can board. */
   reach: 30,

@@ -6,8 +6,8 @@
 | 1 | Title menu: Singleplayer / Multiplayer / Settings | **Done** (`ui/title.ts`, match rooms `MODE-SEED`) |
 | 2 | Destruction: craters, dents, debris, lingering smoke, fire, building holes and collapse | **Done** (`world/craters.ts`, `render/deformTiles.ts`, `game/buildings.ts`, `render/buildingView.ts`) |
 | 3 | Vehicle abstraction (`Body` interface shared by Helicopter, Jet, GroundVehicle) | **Done** (`sim/body.ts`, `sim/rigid.ts`) |
-| 4 | Ground vehicles: MBT, IFV, SPAAG truck, SAM truck, turreted humvee | **Done** (`sim/ground.ts`) |
-| 5 | Jets: F-16, F-22, F-35 (fly-by-wire fixed-wing model) | **Done** (`sim/jet.ts`) |
+| 4 | Ground vehicles: MBT, IFV, SPAAG truck, SAM truck, turreted humvee; later the HIMARS, LAV-25 (swims), repair truck and drone truck | **Done** (`sim/ground.ts`, `game/workshop.ts`, `game/drone.ts`) |
+| 5 | Jets: F-16, F-22, F-35, later the A-10 (fly-by-wire fixed-wing model) | **Done** (`sim/jet.ts`) |
 | 6 | Bounded arena map + two teams, half-map spawns, neutral resupply zones, no compounds | **Done** (`world/arena.ts`) |
 | 7 | Game modes: Team Deathmatch, King of the Hill, Capture the Flag, Domination | **Done** (`game/match.ts`) |
 | 8 | Infantry, stage 1: AI squads and troop transport | **Done**: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, need rescuing, and hold zones in matches ([INFANTRY.md](INFANTRY.md)) |

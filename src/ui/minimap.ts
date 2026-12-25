@@ -120,7 +120,9 @@ export class Minimap {
   /** A nuclear bomb's ground zero (falling, or burst and its shock still running): how far it kills, and how far the shock has got. */
   zero: { x: number; z: number; kill: number; shock: number } | null = null;
   /** Other pilots in a multiplayer room: position, heading (rad, clockwise from north) and whether shot down. */
-  pilots: { x: number; z: number; heading: number; dead: boolean; color?: string }[] = [];
+  pilots: { x: number; z: number; heading: number; dead: boolean; color?: string; /** A friendly repair truck. */ fixes?: boolean }[] = [];
+  /** Drones of ours in the air (and team mates'). */
+  drones: { x: number; z: number; heading: number; mine: boolean }[] = [];
   /** The battlefield's edge (half side, m), objectives and bases, on the multiplayer map. */
   bounds = 0;
   objectives: { x: number; z: number; label: string; color: string }[] = [];
@@ -369,6 +371,44 @@ export class Minimap {
       c.closePath();
       c.stroke();
       c.fill();
+      c.restore();
+      if (!k.fixes || k.dead) continue;
+      // A repair truck: the supply points' green cross beside the arrow.
+      c.fillStyle = '#30d158';
+      c.strokeStyle = 'rgba(0,0,0,0.75)';
+      c.lineWidth = 1.5;
+      const ox = px + (px > S - 18 ? -10 : 10), oy = py - (py < 18 ? -8 : 8);
+      c.beginPath();
+      for (const [x, y] of [[-1.3, -4], [1.3, -4], [1.3, -1.3], [4, -1.3], [4, 1.3], [1.3, 1.3], [1.3, 4], [-1.3, 4], [-1.3, 1.3], [-4, 1.3], [-4, -1.3], [-1.3, -1.3]]) c.lineTo(ox + x, oy + y);
+      c.closePath();
+      c.stroke();
+      c.fill();
+    }
+
+    // Drones: four small rotors and a line the way it looks, ours tied to its truck.
+    for (const k of this.drones) {
+      const px = Math.max(6, Math.min(S - 6, mx(k.x))), py = Math.max(6, Math.min(S - 6, my(k.z)));
+      if (k.mine) {
+        c.strokeStyle = 'rgba(255,255,255,0.5)';
+        c.lineWidth = 1;
+        c.setLineDash([2, 3]);
+        c.beginPath();
+        c.moveTo(mx(selfX), my(selfZ));
+        c.lineTo(px, py);
+        c.stroke();
+        c.setLineDash([]);
+      }
+      c.save();
+      c.translate(px, py);
+      c.rotate(k.heading);
+      for (const [w, col] of [[3.4, 'rgba(0,0,0,0.75)'], [1.6, k.mine ? '#ffffff' : TEAM_COLORS[0]]] as const) {
+        c.strokeStyle = col;
+        c.lineWidth = w;
+        c.beginPath();
+        c.moveTo(-4, -4); c.lineTo(4, 4); c.moveTo(4, -4); c.lineTo(-4, 4); c.moveTo(0, 0); c.lineTo(0, -8);
+        for (const [x, y] of [[-4, -4], [4, -4], [4, 4], [-4, 4]]) { c.moveTo(x + 2, y); c.arc(x, y, 2, 0, Math.PI * 2); }
+        c.stroke();
+      }
       c.restore();
     }
 

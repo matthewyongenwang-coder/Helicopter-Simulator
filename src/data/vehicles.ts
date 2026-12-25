@@ -104,7 +104,7 @@ export interface JetData extends Common {
   };
 }
 
-export type GroundClass = 'mbt' | 'ifv' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc';
+export type GroundClass = 'mbt' | 'ifv' | 'lav' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc' | 'repair' | 'drone';
 
 export interface GroundData extends Common {
   kind: 'ground';
@@ -113,7 +113,11 @@ export interface GroundData extends Common {
   engine: { powerKW: number };
   perf: { topSpeedKmh: number; reverseKmh: number; /** Pivot rate for tracks, deg/s; full lock steering angle for wheels. */ turn: number };
   /** Wheels or road wheels on each side, from front to back: z positions, the track width, and their height under the CG. */
-  running: { z: number[]; track: number; y: number; radius: number; stroke: number };
+  running: { z: number[]; track: number; y: number; radius: number; stroke: number; /** Axles that steer, from the front (1 if left out). */ steered?: number };
+  /** It swims: how fast, how quickly it turns (deg/s), and the height on its hull the water comes to, from the CG. */
+  swim?: { speedKmh: number; turn: number; line: number };
+  /** A workshop: whoever on its side stops within `reach` (m, to their hull) is mended, refuelled and rearmed at `pace` of a supply point's. */
+  workshop?: { reach: number; pace: number };
   turret: {
     /** Turret ring above the CG and along the hull. */
     y: number;
@@ -143,6 +147,10 @@ export const isHeli = (v: VehicleSpec): v is HeliData => kindOf(v) === 'heli';
 export const isFoot = (v: VehicleSpec): v is SoldierData => kindOf(v) === 'foot';
 /** A side-firing gunship (the AC-130): flown like a jet, fought from its sensor. */
 export const isGunship = (v: VehicleSpec): v is JetData & { gunship: NonNullable<JetData['gunship']> } => isJet(v) && !!v.gunship;
+/** The jet lights an afterburner past 95 % throttle. */
+export const hasAfterburner = (d: JetData): boolean => !d.handling.heavy && d.engine.abKN > d.engine.dryKN;
+/** How fast a jet starts when it starts in the air, m/s: `usual`, or an easy cruise for one too slow for that. */
+export const airStartSpeed = (d: JetData, usual: number): number => Math.min(usual, (d.perf.topSpeedKmh / 3.6) * 0.8);
 /** A heavy aircraft (the B-52, the AC-130): too big and fast for the battlefield, so in a match it starts far out. */
 export const isHeavyAircraft = (v: VehicleSpec): v is JetData => isJet(v) && (!!v.handling.heavy || !!v.gunship);
 
@@ -188,6 +196,29 @@ const f35: JetData = {
   handling: { pitchRate: 48, rollRate: 105, yawRate: 28, gLimit: 9, controlSpeed: 60, vectoring: false, rotateKmh: 290 },
   perf: { topSpeedKmh: 1930, ceiling: 15000 },
   gear: { points: [[0, -1.6, -4.6], [-1.45, -1.65, 0.6], [1.45, -1.65, 0.6]], stroke: 0.26 },
+};
+
+/**
+ * The A-10C: a straight wing and two big turbofans built round a cannon the size of a car.
+ * No afterburner, and slow: anything with one runs it down. In return the thick wing turns it
+ * inside a fighter at low speed, and the pilot sits in a titanium tub.
+ */
+const a10: JetData = {
+  id: 'a10', kind: 'jet', name: 'A-10C', designation: 'Thunderbolt II', role: 'Attack jet',
+  blurb: 'A 30 mm cannon with wings on it. Dive on a tank and the rounds go in through the roof. Slow, tough and tight in the turn; stay low, because fighters easily catch it.',
+  mass: { empty: 11300, maxTakeoff: 23000, crew: 100, payloadStd: 3000 },
+  fuel: { capacity: 4900, burnRated: 3000, idleFraction: 0.15 },
+  body: { length: 16.26, width: 17.53, height: 4.47 },
+  damage: { fragility: 0.62, hardLanding: 7, crash: 14 },
+  wing: { area: 47, span: 17.53, clAlpha: 4.7, cl0: 0.22, clMax: 1.9, alphaStall: 22, aoaLimit: 19, cd0: 0.05, k: 0.056, gearDrag: 0.02, brakeDrag: 0.11 },
+  engine: { count: 2, dryKN: 2 * 34, abKN: 2 * 34, spool: 3.4 },
+  handling: { pitchRate: 40, rollRate: 92, yawRate: 26, gLimit: 7, controlSpeed: 46, vectoring: false, rotateKmh: 215 },
+  perf: { topSpeedKmh: 750, ceiling: 13700 },
+  gear: { points: [[0, -1.92, -4.9], [-2.62, -1.95, 0.5], [2.62, -1.95, 0.5]], stroke: 0.3 },
+  hull: [
+    [0, -0.75, -7.2, 0.4], [0, -0.55, -2, 0.55], [0, -0.35, 3.2, 0.5], [0, 0.2, 7.0, 0.32],
+    [-8.4, 0.1, 0.2, 0.3], [8.4, 0.1, 0.2, 0.3], [-2.85, 1.9, 7.2, 0.35], [2.85, 1.9, 7.2, 0.35],
+  ],
 };
 
 /**
@@ -275,6 +306,24 @@ const ifv: GroundData = {
   armor: { front: 60, side: 30, rear: 25, top: 15 },
 };
 
+const lav: GroundData = {
+  id: 'lav', kind: 'ground', class: 'lav', tracked: false, name: 'LAV-25', designation: 'Light armored vehicle', role: 'Amphibious carrier',
+  blurb: 'Eight wheels, a 25 mm cannon and room for a squad. Drive it into a river or a lake and it swims across, where nothing else can follow. Thin armour and no answer to a tank.',
+  squads: 1,
+  door: { z: 3.6, ramp: true },
+  mass: { empty: 12600, maxTakeoff: 13700, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 270, burnRated: 65, idleFraction: 0.22 },
+  body: { length: 6.39, width: 2.5, height: 2.69 },
+  damage: { fragility: 0.85, hardLanding: 7, crash: 21 },
+  engine: { powerKW: 330 },
+  perf: { topSpeedKmh: 145, reverseKmh: 40, turn: 30 },
+  running: { z: [-2.2, -1.08, 0.72, 1.84], track: 2.14, y: -0.6, radius: 0.52, stroke: 0.32, steered: 2 },
+  // Twice the real 10 km/h, so a crossing takes seconds and not a minute.
+  swim: { speedKmh: 24, turn: 26, line: 0.25 },
+  turret: { y: 0.82, z: 0.35, traverse: 60, elevate: 45, elevMin: -8, elevMax: 60, gunY: 0.14, barrel: 2.9 },
+  armor: { front: 20, side: 12, rear: 10, top: 8 },
+};
+
 const spaa: GroundData = {
   id: 'spaa', kind: 'ground', class: 'spaa', tracked: false, name: 'AA truck', designation: 'Twin 20 mm rotary', role: 'Anti-aircraft gun truck',
   blurb: 'Twin six-barrel rotary guns on a 6×6 truck. Put the sight near an aircraft and the radar leads it for you. Keep it away from tanks.',
@@ -331,8 +380,37 @@ const humvee: GroundData = {
   armor: { front: 8, side: 6, rear: 5, top: 4 },
 };
 
-export const JETS: Record<string, JetData> = { f16, f22, f35, b52, ac130 };
-export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
+const repairTruck: GroundData = {
+  id: 'repair', kind: 'ground', class: 'repair', tracked: false, name: 'M984', designation: 'Wrecker', role: 'Repair truck',
+  blurb: 'A workshop on eight wheels. Stop beside friendly vehicles, on the ground anywhere on the map, and the crew mends, refuels and rearms them. One .50 cal on the roof: keep out of the fight.',
+  mass: { empty: 21000, maxTakeoff: 22000, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 480, burnRated: 90, idleFraction: 0.22 },
+  body: { length: 9.6, width: 2.5, height: 2.9 },
+  damage: { fragility: 0.95, hardLanding: 6, crash: 20 },
+  engine: { powerKW: 370 },
+  perf: { topSpeedKmh: 110, reverseKmh: 30, turn: 32 },
+  running: { z: [-3.2, -1.8, 1.75, 3.15], track: 2.08, y: -0.85, radius: 0.6, stroke: 0.3, steered: 2 },
+  workshop: { reach: 14, pace: 0.6 },
+  turret: { y: 1.24, z: -3.75, traverse: 90, elevate: 60, elevMin: -12, elevMax: 55, gunY: 0.42, barrel: 1.6 },
+  armor: { front: 10, side: 8, rear: 6, top: 5 },
+};
+
+const droneTruck: GroundData = {
+  id: 'drone', kind: 'ground', class: 'drone', tracked: false, name: 'M977', designation: 'Drone carrier', role: 'Attack drone truck',
+  blurb: 'Eight small exploding drones on launch trays. Park out of sight, then fly them one at a time by camera into whatever you find. The truck has no gun, and nobody watches it while you fly.',
+  mass: { empty: 17500, maxTakeoff: 18500, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 480, burnRated: 90, idleFraction: 0.22 },
+  body: { length: 9.2, width: 2.5, height: 3.0 },
+  damage: { fragility: 1.05, hardLanding: 6, crash: 20 },
+  engine: { powerKW: 330 },
+  perf: { topSpeedKmh: 115, reverseKmh: 32, turn: 33 },
+  running: { z: [-3.05, -1.65, 1.65, 3.05], track: 2.08, y: -0.85, radius: 0.6, stroke: 0.3, steered: 2 },
+  turret: { y: 2.5, z: 0.0, traverse: 110, elevate: 80, elevMin: -20, elevMax: 85, gunY: 0.3, barrel: 0.5 },
+  armor: { front: 10, side: 8, rear: 6, top: 5 },
+};
+
+export const JETS: Record<string, JetData> = { f16, f22, f35, a10, b52, ac130 };
+export const GROUND: Record<string, GroundData> = { mbt, ifv, lav, spaa, samtruck: samTruck, rocket: rocketTruck, drone: droneTruck, repair: repairTruck, humvee };
 
 export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND, ...SOLDIERS, [OSPREY_ID]: OSPREY_FORMS.heli };
 
@@ -345,8 +423,8 @@ export function specFor(id: string, kind: VehicleKind | undefined): VehicleSpec 
   return Object.hasOwn(VEHICLES, id) ? VEHICLES[id] : undefined;
 }
 export const isAdminVehicle = (id: string): boolean => Object.hasOwn(VEHICLES, id) && !!VEHICLES[id].admin;
-export const JET_ORDER = ['f16', 'f22', 'f35', 'b52', 'ac130'];
-export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee'];
+export const JET_ORDER = ['f16', 'f22', 'f35', 'a10', 'b52', 'ac130'];
+export const GROUND_ORDER = ['mbt', 'ifv', 'lav', 'spaa', 'samtruck', 'rocket', 'drone', 'repair', 'humvee'];
 export const ADMIN_ORDER = [OSPREY_ID];
 export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER, ...SOLDIER_ORDER, ...ADMIN_ORDER];
 

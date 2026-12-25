@@ -17,6 +17,10 @@ export interface Helper {
   hx?: number;
   hz?: number;
   health?: number;
+  heading?: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
 }
 
 export interface AidScene {

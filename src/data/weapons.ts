@@ -37,6 +37,11 @@ export interface GunSpec {
   /** Mounted in a ground vehicle's turret: fires along its barrel (or coaxial with it). */
   onTurret?: boolean;
   /**
+   * Fired from above: a round coming down at least this steeply (degrees below level) strikes a
+   * ground vehicle's roof, its thinnest plate, instead of the face it came from.
+   */
+  plunge?: number;
+  /**
    * Radar-laid: with an aircraft tracked, a round from a barrel within this many degrees of
    * the computed lead goes along the lead instead, so a gunner who is close puts rounds on it.
    */
@@ -103,6 +108,12 @@ export interface BombSpec {
   guided?: { accel: number; reach: number };
 }
 
+/** The drone truck's launch trays, in the order they are emptied: four steps, the highest at the front, two to a step. */
+export const DRONE_TRAYS: V3[] = Array.from({ length: 8 }, (_, i): V3 => {
+  const step = 3 - (i >> 1);
+  return [i % 2 ? 0.62 : -0.62, 1.42 - step * 0.3 + 0.17, 1.62 + step * 0.86];
+});
+
 export interface MissileSpec {
   name: string;
   /** Rails in firing order (alternate sides). Their count is the load. */
@@ -125,9 +136,22 @@ export interface MissileSpec {
   /**
    * How it finds its target: 'lock' (the default) locks what is under the sight, ground or air;
    * 'air' locks only aircraft (heat-seeking or radar air-to-air, and surface-to-air);
-   * 'saclos' flies down the sight line for as long as the gunner holds it on the target.
+   * 'saclos' flies down the sight line for as long as the gunner holds it on the target;
+   * 'drone' is flown by the player, from its own camera (see `drone`).
    */
-  guidance?: 'lock' | 'air' | 'saclos';
+  guidance?: 'lock' | 'air' | 'saclos' | 'drone';
+  /** How a drone flies: `speed` is its fastest forward, `life` its battery. */
+  drone?: {
+    /** Sideways or backward, and straight up or down, m/s. */
+    side: number;
+    climb: number;
+    /** Added to the top speed in a vertical dive, m/s. */
+    dive: number;
+    /** Hardest change of velocity, m/s². */
+    pull: number;
+    /** How far from the truck its radio reaches, m. */
+    reach: number;
+  };
   pen?: number;
   /** Damage to other players, as a multiple of PVP.missileDamage (default 1). */
   pvpScale?: number;
@@ -393,6 +417,19 @@ Object.assign(LOADOUTS, {
     bombs: [mk82(4)],
     flares: 60, salvo: 6, dispensers: [[-0.9, -0.4, 4.5], [0.9, -0.4, 4.5]],
   },
+  a10: {
+    gun: {
+      name: '30 mm GAU-8', caliber: 30, rate: 65, ammo: 1174, speed: 1010, damage: 30, splash: 2.2, spread: 0.0028, muzzles: [[0, -0.62, -8.45]],
+      yawLimit: 1.6, pitchMin: -1.8, pitchMax: 1.6, tracerEvery: 5, pen: 70, plunge: 12,
+    },
+    // Mavericks: made for tanks. Slow and wide in the turn, so a poor shot at anything that flies.
+    missile: {
+      name: 'AGM-65', rails: [[-4.55, -0.98, -0.5], [4.55, -0.98, -0.5], [-5.15, -0.94, -0.45], [5.15, -0.94, -0.45]], speed: 380, accel: 260, burn: 3.5, turn: 70, life: 22, damage: 2300, radius: 20,
+      reload: 1, lockTime: 1.1, lockRange: 6000, lockCone: 10, guidance: 'lock', pen: 800,
+    },
+    bombs: [mk82(6)],
+    flares: 240, salvo: 8, dispensers: [[-8.5, -0.1, 1.6], [8.5, -0.1, 1.6], [-2.6, -0.8, 2.2], [2.6, -0.8, 2.2]],
+  },
   b52: {
     bombs: b52Bombs,
     // Big buckets along the fuselage and in the tail: a long burst of decoys per press.
@@ -451,6 +488,13 @@ Object.assign(LOADOUTS, {
     },
     flares: 0, salvo: 0, dispensers: [],
   },
+  lav: {
+    gun: {
+      name: '25 mm M242', caliber: 25, rate: 3.4, ammo: 630, speed: 1100, damage: 26, splash: 1.5, spread: 0.0015,
+      muzzles: [[0, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 2, pen: 65, onTurret: true,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
   spaa: {
     gun: {
       // Two six-barrel rotary guns: a wall of lighter rounds, laid by the radar onto the lead.
@@ -485,6 +529,22 @@ Object.assign(LOADOUTS, {
     },
     flares: 0, salvo: 0, dispensers: [],
   },
+  drone: {
+    missile: {
+      name: 'Attack drone', rails: DRONE_TRAYS,
+      speed: 36, accel: 0, burn: 0, turn: 0, life: 90, damage: 700, radius: 7, reload: 3,
+      lockTime: 0, lockRange: 0, lockCone: 0, guidance: 'drone', pen: 520, pvpScale: 1.5,
+      drone: { side: 18, climb: 13, dive: 14, pull: 24, reach: 2600 },
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
+  repair: {
+    gun: {
+      name: '.50 cal M2', caliber: 12.7, rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,
+      muzzles: [[0, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 3, pen: 25, onTurret: true,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
   humvee: {
     gun: {
       name: '.50 cal M2', caliber: 12.7, rate: 9, ammo: 600, speed: 890, damage: 9, splash: 0, spread: 0.0035,
@@ -516,7 +576,7 @@ function gunshipRails(): V3[] {
 export const MATCH_RULES = {
   lockRange: 1500,
   longLockRange: 2000,
-  longLock: ['samtruck', 'f16', 'f22', 'f35', 'b52'],
+  longLock: ['samtruck', 'f16', 'f22', 'f35', 'a10', 'b52'],
   /** The admin vehicle keeps its full reach. */
   freeLock: [OSPREY_ID],
   artillery: {
@@ -592,11 +652,11 @@ export function armamentText(id: string): string {
   if (l.arms) return l.arms.map((a) => a.name).join(' · ');
   const parts: string[] = [];
   if (l.gun) parts.push(l.gun.name);
-  if (l.missile) parts.push(l.missile.infinite ? 'endless missiles' : `${l.missile.rails.length} missiles`);
+  if (l.missile) parts.push(l.missile.guidance === 'drone' ? `${l.missile.rails.length} attack drones` : l.missile.infinite ? 'endless missiles' : `${l.missile.rails.length} missiles`);
   if (l.artillery) parts.push(`${l.artillery.rocket.count} rockets`, `${l.artillery.heavy.count} heavy missile`);
   if (l.bombs) parts.push(`${bombCount(l)} bombs`);
   if (l.battery) parts.push(...l.battery.map((g) => `${g.short} mm`.replace('7.62 mm', '2× 7.62 mm')));
-  parts.push(`${l.flares} flares`);
+  if (l.flares) parts.push(`${l.flares} flares`);
   if (l.chaff) parts.push(`${l.chaff} chaff`);
   return parts.join(' · ');
 }

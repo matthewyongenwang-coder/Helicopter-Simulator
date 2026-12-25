@@ -15,6 +15,7 @@
 | 9 | Matches for up to 32 players | **Done** |
 | 10 | Infantry ([docs/INFANTRY.md](docs/INFANTRY.md)) | Stage 1 done: squads walk, shoot, get shot, ride in helicopters and the Bradley, go down ropes, take and hold compounds, need rescuing, and hold zones in matches. Playing as a soldier, classes, interiors, and the pass over looks, gunplay and chat are done too |
 | 11 | Singleplayer worlds that others can join, with a PvP switch | **Done** |
+| 12 | Four more vehicles: A-10, LAV-25 (swims), repair truck, drone truck | **Done** |
 
 ## Milestone 1
 
@@ -422,6 +423,19 @@ A B53 for the B-52, unlocked by a password of its own on the B-52's page in the 
   track links made of struck steel, and a full crash thud for every physics step a bump lasted.
   Rebuilt, no vehicle ticks more than once a second in `tests/e2e/sound.mjs`; it was up to 74.
 - Checked by measurement and spectrogram, not against recordings of the real vehicles.
+
+## Milestone 12: four more vehicles
+
+Each plays unlike the others: the A-10 is slow and dives on tanks with its cannon, the LAV-25 swims
+with a squad aboard, the repair truck is a garage on wheels, and the drone truck hides while its
+driver flies drones by camera (`src/game/drone.ts`, `src/game/dronePilot.ts`, `src/ui/droneOverlay.ts`).
+
+- Ground vehicles no longer drive over the top of water. They wade, or drown in the deep; the match
+  river has six low landings as well as its bridges.
+- Vehicles on wheels hold still when stopped instead of rolling down slight slopes.
+- A drone is a missile to the network (`msl` tracks), so nothing in the wire format changed but four
+  new codes at the end of `VEHICLE_CODES`. A player on an older version cannot see the new vehicles.
+- `tests/e2e/vehicles.mjs` tries all four alone, in a shared world and in a match.
 
 ## Known issues
 

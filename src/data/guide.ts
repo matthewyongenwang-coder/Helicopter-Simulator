@@ -249,7 +249,7 @@ export const GUIDE: GuidePage[] = [
         rows: [
           { name: 'Forward, back', keys: ['pitchDown', 'pitchUp'] },
           { name: 'Steer left, right', text: 'Tanks can turn on the spot.', keys: ['rollLeft', 'rollRight'] },
-          { name: 'Brake', keys: ['collectiveUp'] },
+          { name: 'Brake', text: 'Deep water drowns a vehicle. Only the LAV-25 swims.', keys: ['collectiveUp'] },
           { name: 'Parking brake', keys: ['wheelBrake'] },
           { name: 'Engine on, off', keys: ['engineToggle'] },
         ],
@@ -258,17 +258,18 @@ export const GUIDE: GuidePage[] = [
         title: 'Fight',
         rows: [
           { name: 'Fire the main gun', keys: ['fireGun'], mouse: 'click' },
-          { name: 'Fire the second weapon', text: 'Abrams: machine gun. Bradley: a missile that follows your aim. SAM truck: missiles, at aircraft only.', keys: ['fireMissile'], mouse: 'right' },
+          { name: 'Fire the second weapon', text: 'Abrams: machine gun. Bradley: a missile that follows your aim. SAM truck: missiles, at aircraft only. Drone truck: give the drone up.', keys: ['fireMissile'], mouse: 'right' },
           { name: 'Gun sight, outside view', keys: ['cameraNext'] },
           { name: 'Zoom the sight', keys: ['zoom'] },
           { name: 'Abrams: change shell', text: 'One goes through armour, one explodes.', keys: ['switchAmmo'] },
+          { name: 'Drone truck: launch a drone', text: 'Stop first. Then fly where you look: forward, back, sideways, and up or down. Fire again to set it off.', keys: ['fireGun'], mouse: 'click' },
           { name: 'HIMARS: open the fire map', text: 'Stop, open the map, click a target, then fire. In other vehicles this zooms the small map.', keys: ['toggleMap'] },
         ],
       },
       {
         title: 'Soldiers',
         rows: [
-          { name: 'Bradley: pick up, drop off a squad', text: 'Stop within 30 m of them.', keys: ['troops'] },
+          { name: 'Bradley, LAV-25: pick up, drop off a squad', text: 'Stop within 30 m of them.', keys: ['troops'] },
           { name: 'Get out', text: 'Stop first.', keys: ['getInOut'] },
         ],
       },

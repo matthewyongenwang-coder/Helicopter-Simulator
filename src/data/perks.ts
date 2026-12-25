@@ -29,7 +29,7 @@ export interface PerkEffects {
   /** Chance a hit takes out a critical system (the tail rotor), as a multiple of the usual. */
   critTaken: number;
   // ---- Its own weapons and crew ---------------------------------------------------
-  /** Its missiles' seeker: time to lock, and lock range, as multiples of the loadout's. */
+  /** Its missiles' seeker: time to lock, and lock range (for drones, how far their radio reaches), as multiples of the loadout's. */
   lockTime: number;
   lockRange: number;
   /** Seconds between its missile or rocket launches, as a multiple. */
@@ -120,6 +120,10 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'Sensor fusion', text: 'Missiles lock 25% faster and from 20% farther away.', effects: { lockTime: 0.75, lockRange: 1.2 } },
     { name: 'Reduced signature', text: 'Missiles aimed at you lock from only 80% of their range.', effects: { seekerRange: 0.8 } },
   ],
+  a10: [
+    { name: 'Titanium tub', text: 'Missile warheads and flak bursts do 40% less damage.', effects: { blastTaken: 0.6 } },
+    { name: 'Down in the weeds', text: 'Enemy SAM radars cannot see it below 160 m above the ground.', effects: { samFloor: 160 } },
+  ],
   b52: [
     { name: 'Armoured airframe', text: 'Missile warheads and flak bursts do 25% less damage.', effects: { blastTaken: 0.75 } },
     { name: 'ALQ-172 jammer', text: 'Missiles aimed at you take 40% longer to lock, and flares are 25% more likely to pull one off.', effects: { seekerTime: 1.4, flareChance: 1.25 } },
@@ -137,6 +141,10 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'TOW crew', text: 'Reloads the TOW launcher 35% faster.', effects: { launchInterval: 0.65 } },
     { name: 'Quick resupply', text: 'Garages turn you around 50% faster.', effects: { resupply: 1.5 } },
   ],
+  lav: [
+    { name: 'Wide berth', text: 'Enemy machine guns and flak hold fire until you are within 70% of their range.', effects: { spotRange: 0.7 } },
+    { name: 'Landing party', text: 'Garages turn you around 35% faster, and the crew patches the hull up to 40% health after 12 s without taking a hit.', effects: { resupply: 1.35, fieldRepairTo: 0.4, fieldRepairRate: 0.012, fieldRepairDelay: 12 } },
+  ],
   spaa: [
     { name: 'Fire-control radar', text: 'The radar lays your rounds on the lead from 60% farther off it.', effects: { gunLead: 1.6 } },
     { name: 'Camouflage netting', text: 'Missiles aimed at you lock from only 75% of their range.', effects: { seekerRange: 0.75 } },
@@ -148,6 +156,14 @@ export const PERKS: Record<string, Perk[]> = {
   rocket: [
     { name: 'Precision guidance', text: 'Rockets land in half the scatter around the aim point.', effects: { artySpread: 0.5 } },
     { name: 'Shoot and scoot', text: 'Rockets leave the rails 30% faster, so you can fire and move sooner.', effects: { launchInterval: 0.7 } },
+  ],
+  drone: [
+    { name: 'Long aerial', text: 'Drones fly 25% farther from the truck before the picture goes.', effects: { lockRange: 1.25 } },
+    { name: 'Ready crew', text: 'The next drone is set to launch in half the time.', effects: { launchInterval: 0.5 } },
+  ],
+  repair: [
+    { name: 'Own workshop', text: 'The crew mends the truck itself, all the way, after 8 s without taking a hit.', effects: { fieldRepairTo: 1, fieldRepairRate: 0.02, fieldRepairDelay: 8 } },
+    { name: 'Behind the lines', text: 'Enemy machine guns and flak hold fire until you are within 75% of their range.', effects: { spotRange: 0.75 } },
   ],
   humvee: [
     { name: 'Scout', text: 'Enemy machine guns and flak hold fire until you are within 60% of their range.', effects: { spotRange: 0.6 } },
@@ -214,6 +230,7 @@ export function perkLoadout(id: string, l: Loadout): Loadout {
       reload: l.missile.reload * e.launchInterval,
       lockTime: l.missile.lockTime * e.lockTime,
       lockRange: l.missile.lockRange * e.lockRange,
+      ...(l.missile.drone ? { drone: { ...l.missile.drone, reach: l.missile.drone.reach * e.lockRange } } : {}),
     };
   }
   if (l.gun?.lead) out.gun = { ...l.gun, lead: l.gun.lead * e.gunLead };

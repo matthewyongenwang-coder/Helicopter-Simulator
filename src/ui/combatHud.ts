@@ -1,3 +1,4 @@
+import { DRONE_LOST } from '../game/dronePilot';
 import type { VehicleKind } from '../data/vehicles';
 import { chasesPlayer, compoundHealth, type Combat, type CombatEvent, type CompoundState } from '../game/combat';
 import type { SupplyEvent, SupplyStatus } from '../game/resupply';
@@ -249,6 +250,7 @@ export class CombatHud {
         if (e.last && e.byPlayer) this.say('Enemy squad wiped out', 'ok');
         else if (e.last && e.team === c.side) this.say('Friendly squad lost', 'warn');
       }
+      else if (e.type === 'droneLost') this.say(DRONE_LOST[e.why], e.why === 'dropped' ? 'info' : 'warn');
       else if (e.type === 'bombSelect') this.say(`${e.name} · ${e.left} left`, 'info');
       else if (e.type === 'bombHit') {
         if (e.kills > 1) this.say(`Direct hit · ${e.kills} targets destroyed`, 'ok');
@@ -268,7 +270,7 @@ export class CombatHud {
       }
       else if (e.type === 'nukeHeld') this.say(e.why, 'warn');
       else if (e.type === 'empty') {
-        const msg = e.weapon === 'grenades' ? 'No more of those grenades' : e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'bombs' ? 'No bombs left' : e.weapon === 'missile' ? (c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
+        const msg = e.weapon === 'grenades' ? 'No more of those grenades' : e.weapon === 'gun' ? 'Gun empty' : e.weapon === 'bombs' ? 'No bombs left' : e.weapon === 'missile' ? (c.loadout.missile?.guidance === 'drone' ? 'No drones left' : c.loadout.missile ? 'No missiles left' : 'No missiles on this vehicle') : 'No flares left';
         // Point the way to a reload, once in a while.
         const hint = this.emptyHint <= 0 && e.weapon !== 'grenades' && (e.weapon !== 'missile' || !!c.loadout.missile);
         if (hint) this.emptyHint = 20;
@@ -729,7 +731,7 @@ export class CombatHud {
       const pips = el('b', { class: L.missile.rails.length > 12 ? 'pips dense' : 'pips' });
       for (let i = 0; i < L.missile.rails.length; i++) pips.append(el('i', { class: i < c.missilesLeft ? 'full' : '' }));
       const shown = L.missile.infinite ? el('b', { class: 'num endless', 'aria-label': 'Endless' }, '∞') : pips;
-      const name = L.missile.guidance === 'saclos' ? 'TOW · wire' : L.missile.guidance === 'air' ? 'AAM' : 'Missile';
+      const name = L.missile.guidance === 'saclos' ? 'TOW · wire' : L.missile.guidance === 'drone' ? (c.drone ? 'Drones · one flying' : 'Drones') : L.missile.guidance === 'air' ? 'AAM' : 'Missile';
       rows.push(row(c.lock.locked ? `${name} · Lock` : name, shown, L.gun ? `Right click · ${k.fireMissile}` : `Click · ${k.fireMissile}`, c.missilesLeft === 0));
     }
     if (L.artillery) {

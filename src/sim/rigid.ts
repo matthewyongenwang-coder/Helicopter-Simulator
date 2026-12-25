@@ -132,6 +132,11 @@ export abstract class RigidBody implements Body {
     this.M.x += this.t2.x; this.M.y += this.t2.y; this.M.z += this.t2.z;
   }
 
+  /** What the hull comes to rest on at a point, into `hit`. Water holds up whatever does not sink or float for itself. */
+  protected footing(x: number, z: number, y: number): void {
+    this.env.surface(x, z, y, this.hit);
+  }
+
   /** Stiff hull spheres against the ground and buildings, with friction. */
   protected hullContacts(m: number): number {
     let touching = 0;
@@ -141,7 +146,7 @@ export abstract class RigidBody implements Body {
       this.q.rotate(this.t3.set(p.x, p.y, p.z), r);
       const wx = this.pos.x + r.x, wy = this.pos.y + r.y, wz = this.pos.z + r.z;
       let depth = 0, nx = 0, ny = 1, nz = 0;
-      this.env.surface(wx, wz, wy, this.hit);
+      this.footing(wx, wz, wy);
       const d0 = this.hit.height - (wy - p.r);
       if (d0 > 0) {
         depth = d0; nx = this.hit.nx; ny = this.hit.ny; nz = this.hit.nz;

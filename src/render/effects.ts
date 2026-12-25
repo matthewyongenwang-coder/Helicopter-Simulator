@@ -263,10 +263,41 @@ export interface EffectsFrame {
 
 const RAIN_BOX = 90;
 
+/** Foam seen from above, the bow at the top: churned water close behind, and two arms spreading as they fade. */
+function wakeTexture(): THREE.Texture {
+  const W = 128, H = 256, c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!, im = g.createImageData(W, H);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  // Blotches at two sizes, so the foam breaks up.
+  const grid = (n: number) => { const v = Array.from({ length: (n + 1) * (n * 2 + 1) }, rnd); return (x: number, y: number) => {
+    const u = x * n, w = y * n * 2, i = Math.min(n - 1, Math.floor(u)), j = Math.min(n * 2 - 1, Math.floor(w)), a = u - i, b = w - j, at = (p: number, q: number) => v[q * (n + 1) + p];
+    return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b;
+  }; };
+  const coarse = grid(9), fine = grid(26);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = y / H, u = Math.abs((x + 0.5) / W - 0.5) * 2;
+    const noise = 0.55 * coarse(x / W, v) + 0.45 * fine(x / W, v), fade = (1 - v) ** 1.3 * Math.min(1, v * 14);
+    const arm = 0.3 + 0.62 * v, width = 0.05 + 0.09 * v;
+    const arms = Math.exp(-(((u - arm) / width) ** 2)) * 1.15, churn = Math.exp(-((u / (0.24 + 0.14 * v)) ** 2)) * Math.min(1, Math.max(0, (v - 0.22) * 6)) * 0.8;
+    const f = Math.max(0, Math.min(1, ((arms + churn) * (0.35 + 1.25 * noise) - 0.42) * 2.2)) * fade * Math.min(1, (1 - u) * 12);
+    const k = (y * W + x) * 4;
+    im.data[k] = 228; im.data[k + 1] = 240; im.data[k + 2] = 244; im.data[k + 3] = Math.round(255 * f);
+  }
+  g.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 /** Particles owed to one aircraft's smoke and fire trail. */
 export interface TrailState {
   smoke: number;
   fire: number;
+  foam?: number;
 }
 
 /**
@@ -284,6 +315,12 @@ export class Effects {
   private snowMat: THREE.PointsMaterial;
   private drops: number;
   private washAcc = 0;
+  /** Foam behind vehicles in the water: as many as are swimming this frame are shown. */
+  private readonly wakes: THREE.Mesh[] = [];
+  private wakesUsed = 0;
+  private wakeTex: THREE.Texture | null = null;
+  private lastLight = 1;
+  private readonly arc = { left: 0, burn: false, u: 0, v: 0, y: 0, owed: 0 };
   private ownTrail: TrailState = { smoke: 0, fire: 0 };
   private wasDestroyed = false;
   readonly sparks: Sparks;
@@ -333,6 +370,32 @@ export class Effects {
     this.fire.emit(x, y, z, vx, vy, vz, life, s0, s1, r, g, b, a, drag, buoy);
   }
 
+  /** A welder at work on a hull: a hard blue-white point that stutters, sparks falling from it, a little smoke. */
+  weld(w: { on: boolean; x: number; y: number; z: number; hx: number; hz: number; heading: number }, dt: number): void {
+    if (!w.on) return;
+    const r = this.rnd, A = this.arc;
+    A.left -= dt;
+    if (A.left <= 0) {
+      // A seam at a time, somewhere along either side or an end.
+      A.left = 0.9 + 1.4 * r();
+      A.burn = !A.burn;
+      const side = r() < 0.5 ? -1 : 1, end = r() < 0.25;
+      A.u = end ? w.hx * (r() * 1.4 - 0.7) : side * w.hx * 1.01;
+      A.v = end ? side * w.hz * 1.01 : w.hz * (r() * 1.4 - 0.7);
+      A.y = -0.35 + 0.9 * r();
+    }
+    if (!A.burn) return;
+    const c = Math.cos(w.heading), s = Math.sin(w.heading);
+    const x = w.x + A.u * c - A.v * s, z = w.z + A.u * s + A.v * c, y = w.y + A.y;
+    if (r() < 0.75) this.fire.emit(x, y, z, 0, 0, 0, 0.05, 0.16 + 0.3 * r(), 0.1, 0.75, 0.88, 1, 0.9, 0, 0);
+    A.owed += dt * 55;
+    for (; A.owed >= 1; A.owed--) {
+      const a = r() * Math.PI * 2, k = 0.6 + 2.2 * r();
+      this.fire.emit(x, y, z, Math.cos(a) * k, 0.4 + 2 * r(), Math.sin(a) * k, 0.25 + 0.45 * r(), 0.035, 0.012, 1, 0.72, 0.32, 1, 0.6, -9);
+    }
+    if (r() < dt * 7) this.soft.emit(x, y + 0.1, z, 0, 0.5, 0, 1.6, 0.1, 0.8, 0.72, 0.74, 0.78, 0.14, 0.6, 0.6);
+  }
+
   /** Forget everything in flight (after a respawn). */
   reset(): void {
     this.soft.clear();
@@ -346,12 +409,15 @@ export class Effects {
     const dt = f.dt;
     const o = this.engine.origin;
     if (dt > 0) {
+      this.wakes.forEach((m, i) => (m.visible = i < this.wakesUsed));
+      this.wakesUsed = 0;
       this.emitWash(f);
       this.emitDamage(f);
     }
     const cam = this.engine.camera;
     const scale = (this.engine.renderer.domElement.height * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
     const light = 0.3 + 0.7 * f.daylight;
+    this.lastLight = 0.08 + 0.92 * f.daylight;
     this.soft.update(dt, o.x, o.z, f.windX, f.windZ, scale, light);
     this.fire.update(dt, o.x, o.z, f.windX * 0.5, f.windZ * 0.5, scale, 1);
     this.sparks.update(dt);
@@ -390,6 +456,43 @@ export class Effects {
         this.soft.emit(x, f.groundY + 0.4, z, Math.cos(a) * speed, 0.5 + 2.2 * r(), Math.sin(a) * speed, 1.6 + r() * 1.8, 1.5, 6 + R * 0.5, c.r * s, c.g * s, c.b * s, (paved ? 0.18 : 0.38) * k + 0.05, 0.7, 0.4);
       }
     }
+  }
+
+  /**
+   * A vehicle in the water: spray off the bow to both sides, and the foam spreading out behind
+   * it on the surface. (x, z) is its middle, (fx, fz) the way it points, `half` half its length and width.
+   */
+  wake(st: TrailState, x: number, z: number, fx: number, fz: number, vx: number, vz: number, half: [number, number], dt: number): void {
+    const r = this.rnd, along = vx * fx + vz * fz, speed = Math.abs(along), dir = along < 0 ? -1 : 1;
+    const k = Math.min(1, speed / 7), plunge = Math.max(0, speed - 9), [L, W] = half;
+    const o = this.engine.origin, len = L * 2 + 3 + 13 * k;
+    if (speed > 0.3) {
+      const m = (this.wakes[this.wakesUsed] ??= this.newWake());
+      this.wakesUsed++;
+      const back = -dir * (len / 2 - L - 0.4);
+      m.position.set(x + fx * back - o.x, 0.07, z + fz * back - o.z);
+      m.rotation.y = Math.atan2(-fx * dir, -fz * dir);
+      m.scale.set(W * 2 + 2.4 + 4.5 * k, 1, len);
+      (m.material as THREE.MeshBasicMaterial).opacity = 0.75 * k;
+      (m.material as THREE.MeshBasicMaterial).color.setScalar(this.lastLight);
+    }
+    st.foam = Math.min(12, (st.foam ?? 0) + (speed < 0.8 ? 0 : 70 * k + Math.min(160, plunge * 20)) * dt);
+    while (st.foam >= 1) {
+      st.foam -= 1;
+      const side = r() < 0.5 ? -1 : 1, a = dir * L * (0.72 + 0.28 * r()), w = side * W * (0.85 + 0.2 * r());
+      const out = side * (0.7 + 1.5 * r()) * (0.4 + k), up = (0.3 + 1.1 * r()) * (0.3 + k) + plunge * 0.35 * r();
+      this.soft.emit(x + fx * a - fz * w, 0.08, z + fz * a + fx * w, vx * 0.55 - fz * out, up, vz * 0.55 + fx * out,
+        0.4 + 0.35 * r(), 0.1, 0.32 + 0.35 * r() + Math.min(1.5, plunge * 0.12), 0.92, 0.96, 0.98, 0.32, 0.9, -3.6);
+    }
+  }
+
+  private newWake(): THREE.Mesh {
+    this.wakeTex ??= wakeTexture();
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: this.wakeTex, transparent: true, depthWrite: false, fog: true }));
+    m.renderOrder = 2;
+    m.frustumCulled = false;
+    this.engine.scene.add(m);
+    return m;
   }
 
   private emitDamage(f: EffectsFrame): void {

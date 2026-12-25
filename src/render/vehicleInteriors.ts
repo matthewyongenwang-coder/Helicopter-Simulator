@@ -932,6 +932,23 @@ export class JetCockpit {
       kit.screen(jetSystems, 0.085, 0.085, on(0, -0.37), { bezel: 0.014 });
       kit.face('lights', 0.15, 0.075, on(-0.25, -0.37, 0.002));
       kit.face('xpdr', 0.15, 0.075, on(0.25, -0.37, 0.002));
+    } else if (s.id === 'a10') {
+      // The A-10: a wall of round gauges, one for each engine's speed and heat, with a pair of colour displays let into it.
+      kit.face('keys', 0.17, 0.075, on(0, -0.06, 0.002));
+      kit.screen(textPage(dedLines, 2.8), 0.13, 0.046, on(0, -0.135), { bezel: 0.01 });
+      kit.screen(mapPage, 0.12, 0.12, on(-0.17, -0.12), { keys: true });
+      kit.screen(jetStores, 0.12, 0.12, on(0.17, -0.12), { keys: true });
+      kit.dial('att', 0.044, on(0, -0.225));
+      kit.dial('alt', 0.033, on(-0.1, -0.265));
+      kit.dial('vsi', 0.033, on(0.1, -0.265));
+      kit.dial('nr', 0.029, on(0.21, -0.25));
+      kit.dial('tot', 0.029, on(0.21, -0.32));
+      kit.dial('nr', 0.029, on(0.285, -0.25));
+      kit.dial('tot', 0.029, on(0.285, -0.32));
+      kit.dial('fuel', 0.033, on(-0.21, -0.255));
+      kit.screen(rwrPage, 0.075, 0.075, on(-0.21, -0.345), { bezel: 0.014 });
+      kit.face('lights', 0.13, 0.065, on(0, -0.335, 0.002));
+      kit.face('annun', 0.3, 0.032, on(0.12, -0.4, 0.002));
     } else {
       // F-16: up-front controls and data entry display under the HUD, two displays, standbys.
       kit.face('keys', 0.17, 0.075, on(0, -0.06, 0.002));
@@ -1188,17 +1205,17 @@ export class CrewStation {
 
   constructor(private c: CrewGeo, private ring: { y: number; z: number }) {
     const cls = c.cls;
-    const white = cls === 'mbt' || cls === 'ifv';
+    const white = cls === 'mbt' || cls === 'ifv' || cls === 'lav';
     const kit = (this.kit = new Kit(1, {
       panel: 0x3a3f3a, trim: white ? 0x7c7a70 : 0x4a5246, wall: white ? 0xb4b0a2 : 0x56604f, frame: 0x2a2d2a,
       floor: 0x2b2d2b, seat: 0x2f3329, cushion: 0x262a22, strap: 0x5e5a44,
-    }, cls === 'light' ? 0 : cls === 'mlrs' ? 0.12 : white ? 0.34 : 0.16, {
+    }, cls === 'light' ? 0 : c.hull ? 0.12 : white ? 0.34 : 0.16, {
       floor: c.floorY, sill: c.eye.y - 0.1, panel: V(c.eye.x, c.eye.y - 0.5, c.eye.z - 0.45), half: 0.35, eye: c.eye.clone(),
     }));
     this.group = kit.group;
     this.breech.position.set(0, c.gunY, 0);
     kit.group.add(this.breech);
-    if (cls === 'mbt' || cls === 'ifv') this.turretInterior();
+    if (white) this.turretInterior();
     else if (cls === 'light') this.ringMount();
     else this.fireControlCab();
     kit.finish();
@@ -1395,7 +1412,7 @@ export class CrewStation {
   /** The air-defence trucks: an operator's cabin with windows, a radar console and the fire controls. */
   private fireControlCab(): void {
     const { c } = this, kit = this.kit, M = kit.M, put = kit.put.bind(kit), strut = kit.strut.bind(kit);
-    const E = c.eye, sam = c.cls === 'sam', rocket = c.cls === 'mlrs';
+    const E = c.eye, sam = c.cls === 'sam', rocket = !!c.hull, artillery = c.cls === 'mlrs';
     const ox = c.outline.reduce((m, p) => m + p[0], 0) / c.outline.length, oz = c.outline.reduce((m, p) => m + p[1], 0) / c.outline.length;
     const ins = c.outline.map(([x, z]): [number, number] => [ox + (x - ox) * 0.95, oz + (z - oz) * 0.95]);
     const yF = c.floorY, yR = c.th;
@@ -1460,7 +1477,7 @@ export class CrewStation {
     for (const sx of [-1, 1]) {
       const x = sx0 + sx * (sw / 2 + side / 2 + 0.07);
       if (rocket && sx < 0) continue;
-      kit.screen(sx > 0 && (sam || rocket) ? cellsPage : crewStatus, side, side, pose(x, deskY(sz) + side / 2 + 0.03, sz + 0.02, 0.5, -sx * 0.35), { keys: true, bezel: 0.018 });
+      kit.screen(sx > 0 && (sam || artillery) ? cellsPage : crewStatus, side, side, pose(x, deskY(sz) + side / 2 + 0.03, sz + 0.02, 0.5, -sx * 0.35), { keys: true, bezel: 0.018 });
     }
     kit.face('engine', 0.2, 0.18, deskAt(-0.26, 0.85));
     kit.face('keys', 0.18, 0.09, deskAt(0.26, 0.86));

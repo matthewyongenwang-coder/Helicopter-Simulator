@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AIRCRAFT } from '../data/aircraft';
-import { canTransform, isFoot, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { airStartSpeed, canTransform, isFoot, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { ON_FOOT } from '../data/arms';
 import { NAV, TRANSPORT } from '../data/squads';
 import { bombCount, MATCH_RULES } from '../data/weapons';
@@ -44,6 +44,8 @@ import { Match, type Team } from './match';
 import { Combat, type CombatEvent, type CombatInput, type PlayerState } from './combat';
 import { KeyboardInput } from './input';
 import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
+import { Workshop } from './workshop';
+import { DronePilot } from './dronePilot';
 import { Spotting } from './spotting';
 import { SquadMatch } from './squadMatch';
 import { SquadShare } from './squadShare';
@@ -294,6 +296,9 @@ export class Game {
   readonly share: SquadShare | null;
   /** Medics and engineers at work on and near this player. */
   readonly aid = new Aid();
+  readonly workshop = new Workshop();
+  /** Flying the drone truck's drones. */
+  readonly drones = new DronePilot(this);
   /** Where everyone else in the match is, so a start can keep clear of them (set by Multiplayer). */
   others: (() => Fellow[]) | null = null;
   /** Events from other pilots' worlds, shown with this frame's combat effects. */
@@ -318,6 +323,7 @@ export class Game {
   private readonly tmpQ = new THREE.Quaternion();
   private readonly dust = new THREE.Color(0.55, 0.48, 0.36);
   private dustTimer = 0;
+  private readonly foam = { smoke: 0, fire: 0, foam: 0 };
   private readonly camPrev = { x: 0, y: 0, z: 0 };
   private readonly camVel = { x: 0, y: 0, z: 0 };
   private discX = 0;
@@ -913,16 +919,16 @@ export class Game {
       else if (kind === 'jet') {
         // Fighters start out behind the base, flying in: a run in before the fight.
         const { spot: start, up: high } = Match.clearStart(12, 3, 150, 90, (k) => m.fighterStart(this.team, k), (p) => ground(p) + MATCH_AIR_START.jet, others);
-        this.spawn(data, start, MATCH_AIR_START.jet + high + (Math.random() - 0.5) * 40, MATCH_AIR_START.jetSpeed);
+        this.spawn(data, start, MATCH_AIR_START.jet + high + (Math.random() - 0.5) * 40, isJet(data) ? airStartSpeed(data, MATCH_AIR_START.jetSpeed) : MATCH_AIR_START.jetSpeed);
       } else this.spawn(data, spot, 0, 0);
       this.lastPad = spot;
       return;
     }
-    const kind = kindOf(data);
-    if (at.air) this.spawn(data, open, at.air + up, kind === 'jet' ? 230 : 0);
+    const kind = kindOf(data), jetSpeed = isJet(data) ? airStartSpeed(data, 230) : 230;
+    if (at.air) this.spawn(data, open, at.air + up, kind === 'jet' ? jetSpeed : 0);
     else if (kind === 'jet') {
       if (at.kind === 'runway') this.spawn(data, open);
-      else this.spawn(data, open, 700 + up, 230);
+      else this.spawn(data, open, 700 + up, jetSpeed);
     } else if (kind === 'ground') {
       const from = at.kind === 'garage' ? open : this.groundSpawn(open);
       this.spawn(data, from);
@@ -1036,6 +1042,7 @@ export class Game {
       this.env.setAgl(h.tel.radarAlt);
       if (h instanceof Jet && h.autoland.engaged && !h.autoland.runway) this.findRunway(h);
       this.foot.before(dt);
+      this.drones.before();
       this.sim.advance(dt);
       h = this.sim.body;
       const ask = this.sim.shapeAsk;
@@ -1055,6 +1062,7 @@ export class Game {
         me: h, spec: this.aircraft, team: this.team, riding: !!this.foot.riding, mates: this.friend(this.team) ? this.mates?.() ?? null : null,
         squads: this.squads.squads, revive: this.match ? null : (q) => (this.share ? this.share.raise(q) : this.squads.revive(q)), parked: this.foot.parked,
       });
+      this.workshop.update(dt, { me: h, spec: this.aircraft, team: this.team, combat: this.combat, mates: this.friend(this.team) ? this.mates?.() ?? null : null, parked: this.foot.parked, served: this.supply.status.serving });
     } else {
       this.supply.update(0, h, this.combat);
       // Keys pressed while paused or in the menu still reach the shell (pause, controls…).
@@ -1078,7 +1086,7 @@ export class Game {
     this.updateWreck(live ? dt : 0);
     // Multiplayer: other aircraft are posed once the origin for this frame is set.
     this.onNet?.(dt);
-    const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside;
+    const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside && !this.rig.drone;
     const eye = inside && m.crewEye ? m.crewEye : sight && this.rig.freeAim && m.sightEye ? m.sightEye : m.eye;
     const S = this.combat.bombSight;
     this.rig.bombDip = S.on && S.run && live && !h.destroyed
@@ -1501,6 +1509,10 @@ export class Game {
       inp.missile = false;
       inp.missileHeld = false;
       if (live && this.missileQueued && h instanceof Jet) this.lockArea(h);
+    } else if (L.missile?.guidance === 'drone') {
+      // The drone truck: the fire buttons launch one, then set it off (left) or give it up (right).
+      inp.cannon = inp.gun = inp.missileHeld = false;
+      inp.missile = this.drones.trigger(primary, secondary || this.missileQueued, live);
     } else if (!L.gun && L.missile) {
       // Launchers only: either button fires.
       inp.cannon = false;
@@ -1524,7 +1536,13 @@ export class Game {
       b.x = this.bPos.x; b.y = this.bPos.y; b.z = this.bPos.z;
       b.dx = this.bDir.x; b.dy = this.bDir.y; b.dz = this.bDir.z;
       inp.barrel = b;
-      if (L.artillery) {
+      const uav = this.drones.at;
+      if (L.missile?.guidance === 'drone') {
+        // No gun: the mast's aerial keeps on the drone, or rests along the truck.
+        this.barrelMark.on = this.radarLock = false;
+        h.aimDir = uav ? this.aimDir.set(uav.x - b.x, uav.y - b.y, uav.z - b.z).normalize() : this.aimDir.set(Math.sin(h.att.heading), 0, -Math.cos(h.att.heading));
+        inp.lead = null;
+      } else if (L.artillery) {
         this.layLauncher(h, b, L.artillery.layTolerance);
       } else {
       // Point the gun at what is under the sight, raised for the shell's drop.
@@ -1565,6 +1583,7 @@ export class Game {
     }
     if (live) c.update(dt, p, inp, true);
     else if ((this.mode === 'menu' || this.squadMatch || c.shared) && dt > 0) c.update(dt, p, inp, false);
+    this.drones.update(dt, live);
     this.combatEvents = c.takeEvents();
     for (const e of this.combatEvents) {
       if (e.type === 'bombRelease') this.bayTimer = 4;
@@ -1608,6 +1627,7 @@ export class Game {
     this.supplyEvents = this.supply.takeEvents();
     this.supplyView.update(this.paused ? 0 : dt, w.x, w.z);
     this.airfieldView.update(dt, w.x, w.z);
+    this.combatView.ownDrone = !this.drones.on;
     this.combatView.firstPerson = !!this.foot.body && this.rig.shoulder < 0.1;
     this.combatView.update(this.paused ? 0 : dt, this.combatEvents, w.x, w.y, w.z);
     if (this.combatView.kick > 0) {
@@ -1803,11 +1823,12 @@ export class Game {
           (p.blur.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.smoothstep(this.propSpin, 0.3, 0.9) * 0.32;
         }
       }
-      // The gunship's rotary guns spin while their trigger is held.
-      if (m.gatlings?.length && this.combat.loadout.battery) {
-        const c = this.combat, firing = this.combatInput.gun && c.battery.bears && (c.batteryAmmo[c.gunSel] ?? 0) > 0 && !b.destroyed;
+      // Rotary guns spin while their trigger is held (the gunship's: the one selected).
+      if (m.gatlings?.length) {
+        const c = this.combat, side = !!c.loadout.battery;
+        const firing = this.combatInput.gun && !b.destroyed && (side ? c.battery.bears && (c.batteryAmmo[c.gunSel] ?? 0) > 0 : c.gunAmmo > 0);
         this.gatlingSpin += ((firing ? 60 : 0) - this.gatlingSpin) * Math.min(1, dt * (firing ? 8 : 1.5));
-        for (const g of m.gatlings) if (g.userData.gun === c.gunSel) g.rotation.z += this.gatlingSpin * dt;
+        for (const g of m.gatlings) if (!side || g.userData.gun === c.gunSel) g.rotation.z += this.gatlingSpin * dt;
       }
     } else if (b instanceof GroundVehicle) {
       if (m.turret) m.turret.rotation.y = -b.turretYaw;
@@ -1820,8 +1841,9 @@ export class Game {
         if (!s) return;
         w.obj.position.y = w.y + (s.compression - run.stroke * 0.6);
         w.obj.rotation.x = -s.spin;
-        if (w.steers) w.obj.rotation.y = -b.steer * b.data.perf.turn * (Math.PI / 180) * 0.8;
+        if (w.steers) w.obj.rotation.y = -b.steer * w.steers * b.data.perf.turn * (Math.PI / 180) * 0.8;
       });
+      if (b.afloat && b.engine === 'running') for (const s of m.screws ?? []) s.rotation.z -= dt * (b.throttle < 0 ? -1 : 1) * (3 + 20 * Math.abs(b.throttle));
       // Search radars turn while there is power.
       if (b.engine === 'running' && !b.destroyed) for (const s of m.spinners ?? []) s.rotation.y += dt * 2.6;
       // Rotary guns spin up while firing and run down after.
@@ -1861,6 +1883,8 @@ export class Game {
     }
     this.camPrev.x = w.x; this.camPrev.y = w.y; this.camPrev.z = w.z;
     const W = this.weather;
+    if (h instanceof GroundVehicle && h.wet > 0.12 && simDt > 0) this.effects.wake(this.foam, p.x, p.z, Math.sin(h.att.heading), -Math.cos(h.att.heading), h.vel.x, h.vel.z, [h.data.body.length / 2, h.data.body.width / 2], simDt);
+    if (simDt > 0) this.effects.weld(this.workshop.weld, simDt);
     this.effects.update({
       dt: simDt,
       hubX, hubY, hubZ,
@@ -1892,7 +1916,7 @@ export class Game {
   /** Where the reticle sits on screen (normalised device y) for this vehicle and camera. */
   get aimNdcY(): number {
     if (this.rig.gunship) return this.rig.sensor ? 0 : this.sensorNdc.y;
-    if (this.rig.foot) return 0;
+    if (this.rig.foot || this.rig.drone) return 0;
     if (this.rig.freeAim) return this.rig.mode === 'cockpit' ? 0 : AIM_NDC_GROUND;
     // Jets: the guns are fixed, so the reticle sits where the nose points (from the cockpit too).
     if (this.rig.bodyChase && this.rig.mode !== 'orbit') return this.boresightY;
@@ -2005,9 +2029,10 @@ export class Game {
 
   /** The anti-aircraft radar: the aircraft nearest the sight line, within 10° of it and 3 km. */
   private radarTrack(ray: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }, b: { x: number; y: number; z: number }) {
-    let best: (typeof this.combat.pilots)[number] | null = null, bestDot = Math.cos((10 * Math.PI) / 180);
-    for (const q of this.combat.pilots) {
-      if (!q.alive || !q.air) continue;
+    let best: { x: number; y: number; z: number; vx: number; vy: number; vz: number } | null = null, bestDot = Math.cos((10 * Math.PI) / 180);
+    // Aircraft, and other players' drones.
+    const uavs = this.combat.missiles.filter((m) => m.alive && m.theirs?.foe).map((m) => ({ x: m.x, y: m.y, z: m.z, vx: m.dx * m.speed, vy: m.dy * m.speed, vz: m.dz * m.speed }));
+    for (const q of [...this.combat.pilots.filter((o) => o.alive && o.air), ...uavs]) {
       const dx = q.x - ray.ox, dy = q.y - ray.oy, dz = q.z - ray.oz, d = Math.hypot(dx, dy, dz);
       if (d < 20 || Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z) > 3000) continue;
       const dot = (dx * ray.dx + dy * ray.dy + dz * ray.dz) / d;
@@ -2147,6 +2172,7 @@ export class Game {
   private handleAction(a: Action): void {
     if (this.mode === 'fly' && !this.paused && this.foot.key(a)) return;
     if (a === 'cameraNext' && this.mode === 'fly') {
+      if (this.rig.drone) return;
       if (this.sim.body.destroyed && this.rig.foot) return;
       this.rig.next();
       if (this.rig.freeAim && !this.rig.foot) this.rig.reset();
