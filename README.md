@@ -1,8 +1,8 @@
 # Combined Arms
 
 A browser combined-arms game: helicopters, jets and ground vehicles in a seeded world.
-Singleplayer is an endless open world with enemy outposts; multiplayer is a bounded
-battlefield for two teams with four game modes. Fight on foot as one of five kinds of soldier, or in one of nineteen vehicles (seven helicopters,
+Singleplayer is an endless open world with enemy outposts, alone or with others let in;
+multiplayer is a bounded battlefield for two teams with four game modes. Fight on foot as one of five kinds of soldier, or in one of nineteen vehicles (seven helicopters,
 the F-16, F-22 and F-35, the B-52 and AC-130, a main battle tank, an IFV, an anti-aircraft
 gun truck, a SAM truck, a rocket launcher, a turreted humvee, and an Osprey for admins that
 turns from helicopter to jet to ground vehicle), each on its own 6-DOF model at a fixed 120 Hz. Everything
@@ -26,8 +26,8 @@ npm run dev
 ```
 
 Then open the URL Vite prints (usually http://localhost:5173). The title screen offers
-**Singleplayer** (the open world) and **Multiplayer** (create or join a match: pick a game
-mode, share the match code). Pick a vehicle in the Hangar and press **Fly** or **Deploy**.
+**Singleplayer** (the open world, where you can let others join) and **Multiplayer** (create or
+join a match, or join someone's world: pick a game mode, share the code). Pick a vehicle in the Hangar and press **Fly** or **Deploy**.
 
 Other scripts:
 
@@ -129,7 +129,7 @@ The launcher's rocket drops with distance (the sight shows the range). The missi
 
 - Many buildings can be entered. Walk in at the door: there are rooms, furniture, windows to shoot from, and
   stairs to the upper floors. If the building comes down with you inside, so do you.
-- In singleplayer your vehicle stays where you left it, and you can get back in.
+- In singleplayer your vehicle stays where you left it, and you can get back in. In a shared world the others see it standing there.
 - In a match, **Enter** beside a team mate's stopped helicopter or ground vehicle gets you a ride. Get out
   when it stops on the ground, or go down a rope from a hover below 30 m. If it is shot down, so are you.
 - In a match you can start at your base or near a zone your team holds.
@@ -186,6 +186,8 @@ In a match:
 - It does not spare your own side, but killing them scores nothing.
 - The next one has to wait 3 minutes. Whoever joins later finds the ruins, and a new round puts everything back.
 - Runways, pads and bridges stay usable, so both sides can carry on.
+
+In a singleplayer world that others have joined, a bomb with PvP off destroys the country but not the other players.
 
 It carries four miniguns that fire 100 rounds a second between them, each round as strong as the
 AC-130's howitzer shell (999,999 of them), and missiles that never run out and lock on
@@ -397,9 +399,28 @@ lock ranges (the Mantis locks from 1,875 m instead of 1,500 m).
 
 ## Multiplayer
 
-Multiplayer is played as matches on the battlefield. On the title screen choose
+### Letting others into your singleplayer world
+
+Choose **Singleplayer** on the title screen and switch on **Let others join**. A second switch, **PvP**,
+says whether players can hurt each other:
+
+| | PvP off (co-op) | PvP on |
+|---|---|---|
+| Players | All on the same side. Shots, crashes and being driven into do no harm between them | Everyone for themselves |
+| Rides, medics and engineers | Work between players | Do not |
+| Start next to another player | Yes, in the air behind them (helicopters and jets) | No |
+| Room code | `COOP-37M2-QX9` | `PVP-37M2-QX9` |
+
+Your world is then on the list under **Multiplayer** for anyone to join, and **Copy invite link** on the
+menu's Players page gives a link to it. Up to 32 players share it. The enemy outposts, squads,
+compounds you have taken, wrecks and damage are the same for everyone. The world goes on when the
+player who opened it leaves, for as long as someone is in it. PvP is fixed when the world is opened.
+
+### Matches
+
+Matches are played on the battlefield. On the title screen choose
 **Multiplayer**, set your callsign, then either pick a mode under **New match** and press
-**Create match**, join one from **Open matches**, or type a match code (for example
+**Create match**, join one from the list, or type a match code (for example
 `TDM-37M2-QX9`) under **Join by code**. The code carries the mode and the map, so everyone
 who uses it lands in the same match. **Copy invite link** in the menu gives a link that
 opens the match directly. In the menu's Match page you can see both teams and switch sides.
@@ -413,8 +434,8 @@ a missile locked on them gets the missile warning, and their flares can pull it 
 well-timed hard flip; a missile that connects takes about three quarters of an airframe). When
 someone goes down, everyone sees who shot whom. Aircraft are solid: flying into another
 one wrecks you (two aircraft resting on the ground only nudge apart, and there is no
-collision for 5 s after a spawn). Any pilot within 3 km has a blue marker over their
-aircraft with their callsign and distance.
+collision for 5 s after a spawn). Any pilot within 3 km has a marker over their
+aircraft with their callsign and distance: blue on your side, red if you may fight them.
 
 The game stays a static site. A small relay on Cloudflare (`relay/`, one Durable Object per
 room) passes each pilot's updates to the others and remembers the wrecks; it runs no
@@ -508,7 +529,8 @@ fly it over flat ground with scripted key presses.
   the fuselage when you move the cyclic. The internal resolution drops by itself when the
   frame rate does, and climbs back.
 - **Audio**: blade slap from noise modulated at each aircraft's blade-passing frequency,
-  turbine whine, gearbox rumble, wind and rain. Gunfire, explosions, impacts and collapses
+  turbine whine, gearbox rumble, wind and rain. Each ground vehicle has its own engine (cylinders,
+  revs, gear changes, or the tank's turbine) over the rumble of its tracks or tyres. Gunfire, explosions, impacts and collapses
   are modelled and baked in a worker at start, then played with distance delay, muffling
   and stereo position. All synthesised.
 
@@ -541,9 +563,10 @@ covers what was verified, the design decisions and the known issues.
   squad. Add `ropes`, `atlas`, `capture` or `rescue` for just one.
 - `node tests/e2e/soldier.mjs` plays as a soldier: walking, shooting, every class's guns, grenades and smoke,
   getting in and out, inside buildings, and the menus. Add `look`, `classes`, `seats`, `inside` or `menu` for just one.
+- `node tests/e2e/openworld.mjs` opens a singleplayer world to a second player through a local relay, with PvP off and then on.
 - `node tests/e2e/footmatch.mjs` has two players on foot in one match, healing and smoke included, through a local relay.
 - `node tests/e2e/nuke.mjs` unlocks the nuclear bomb in the menu, drops it in a match on another player, and has a third
-  join afterwards, through a local relay.
+  join afterwards, then one in a shared world with PvP off, through a local relay. Add `match` or `coop` for just one.
 - `node tests/e2e/chat.mjs` has two players write to each other through a local relay.
 - `node tests/e2e/matchsquads.mjs` has two players share the squads of one Domination match, through a
   relay running locally (`RELAY=ws://localhost:8787`).

@@ -46,7 +46,7 @@ export class Assault {
     this.timer = 0;
     for (const id of this.plans.keys()) if (!this.sim.get(id)) this.plans.delete(id);
     for (const q of this.sim.squads) {
-      if (q.team !== this.combat.side || !q.alive || q.stranded) continue;
+      if (q.team !== this.combat.side || !q.alive || q.stranded || q.remote) continue;
       let p = this.plans.get(q.id);
       if (!p) this.plans.set(q.id, (p = { idle: 0, told: '', shut: new Set(), goal: null, tried: new Map() }));
       const c = this.nearest(q, p);

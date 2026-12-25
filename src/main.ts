@@ -1,6 +1,7 @@
 import { NUKE, shockTime } from './data/nuke';
 import { NukeHud } from './ui/nukeHud';
-import { FlightAudio } from './audio/audio';
+import { FlightAudio, OWN_BLAST } from './audio/audio';
+import { BlastLog, type Blast } from './audio/blasts';
 import { isAdminVehicle, kindOf, VEHICLES } from './data/vehicles';
 import type { Action } from './data/controls';
 import type { QualityName } from './data/graphics';
@@ -24,8 +25,8 @@ import { randomSeed, seedFromString, seedToString } from './world/rng';
 import { Multiplayer, type Peer } from './game/multiplayer';
 import { NetClient } from './net/netClient';
 import { cleanName, cleanRoom, isLobbyInfo, ROOM_LIMIT, type LobbyInfo } from './net/protocol';
-import { GAME_MODES, matchRoom, parseMatchRoom, type GameModeId } from './data/modes';
-import { TitleScreen } from './ui/title';
+import { GAME_MODES, matchRoom, openRoom, parseMatchRoom, parseOpenRoom, type GameModeId } from './data/modes';
+import { PVP_RULE, TitleScreen } from './ui/title';
 import { Match, TEAM_COLORS, type Team } from './game/match';
 import { MatchHud } from './ui/matchHud';
 import { MatchView } from './render/matchView';
@@ -40,14 +41,16 @@ import { GroundVehicle } from './sim/ground';
 
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
-// A session is singleplayer (the open world) or a multiplayer match (`?mp=TDM-37M2-QX9`).
+// A session is singleplayer (the open world), a singleplayer world others may join
+// (`?mp=COOP-37M2-QX9`, or `PVP-…`) or a multiplayer match (`?mp=TDM-37M2-QX9`).
 // The old `?online=1` link joins team deathmatch on its seed.
 const mpParam = params.get('mp');
 const legacyOnline = params.get('online') === '1' && params.get('seed');
 // An old link's seed can be any text: turned into the code it stands for, it names a match room.
 const match = mpParam ? parseMatchRoom(cleanRoom(mpParam)) : legacyOnline ? parseMatchRoom(`TDM-${seedToString(seedFromString(params.get('seed')!))}`) : null;
-const session: 'single' | 'multi' = match ? 'multi' : 'single';
-const seedParam = match ? match.seed : params.get('seed');
+const shared = mpParam && !match ? parseOpenRoom(cleanRoom(mpParam)) : null;
+const session: 'single' | 'open' | 'multi' = match ? 'multi' : shared ? 'open' : 'single';
+const seedParam = (match ?? shared)?.seed ?? params.get('seed');
 const seed = seedParam ? seedFromString(seedParam) : randomSeed();
 const q = params.get('quality');
 if (q === 'low' || q === 'medium' || q === 'high') settings.quality = q;
@@ -71,6 +74,7 @@ document.body.append(loading);
 
 const game = new Game({
   map: session === 'multi' ? 'arena' : 'open',
+  open: shared ? { pvp: shared.pvp } : undefined,
   canvas,
   hud: debug,
   seed,
@@ -85,8 +89,8 @@ if (match && game.world.arena) {
   game.startMatch(new Match(match.mode, game.world.arena));
 }
 const seedText = seedToString(seed);
-/** This match's room code. */
-const roomCode = match ? matchRoom(match.mode, seedText) : '';
+/** The room code of this match or shared world. */
+const roomCode = match ? matchRoom(match.mode, seedText) : shared ? openRoom({ pvp: shared.pvp, seed: seedText }) : '';
 
 // ---- Audio --------------------------------------------------------------------
 const audio = new FlightAudio();
@@ -113,12 +117,12 @@ game.onShapeAsk = (_form, refused) => {
 };
 
 /**
- * Reload on a given seed, keeping any other query parameters. A match's map is fixed by its
- * code: there `sameMatch` reloads into the same match (for new graphics), and nothing else does.
+ * Reload on a given seed, keeping any other query parameters. With others here the map is fixed
+ * by the room code: there `sameMatch` reloads into the same room (for new graphics), and nothing else does.
  */
 function reload(seedStr: string, sameMatch = false): void {
   const p = new URLSearchParams(location.search);
-  if (session === 'multi') {
+  if (session !== 'single') {
     if (!sameMatch) return;
     // The saved quality applies, not one fixed in the link.
     p.delete('quality');
@@ -149,13 +153,12 @@ const keyLabels = (): Record<string, string> => {
 // link cannot point the game at someone else's server. In development it defaults to a
 // relay running on this machine (`npm run dev` in relay/).
 const relayUrl: string = import.meta.env.VITE_RELAY_URL || (import.meta.env.DEV ? `ws://${location.hostname}:8787` : '');
-/** The room is the world seed: everyone on the same seed flies together. */
 let mp: Multiplayer | null = null;
 let netNote = '';
 let netNoteTimer = 0;
 
 function goOnline(): void {
-  if (!relayUrl || mp || session !== 'multi') return;
+  if (!relayUrl || mp || session === 'single') return;
   mp = new Multiplayer(game, new NetClient(relayUrl, roomCode, cleanName(settings.callsign)));
   mp.onNotice = (text, kind) => combatHud.say(text, kind);
   mp.onChat = (p, text) => {
@@ -190,32 +193,34 @@ function copyInvite(): void {
   else done(false);
 }
 
-/** Match rooms with players in them, from the relay's lobby list (`ws://host` → `http://host/lobbies`). */
+/** Matches and shared worlds with players in them, from the relay's lobby list (`ws://host` → `http://host/lobbies`). */
 async function listLobbies(): Promise<LobbyInfo[]> {
   if (!relayUrl) return [];
   const res = await fetch(`${relayUrl.replace(/^ws/i, 'http').replace(/\/$/, '')}/lobbies`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`Lobby list: ${res.status}`);
   const list: unknown = await res.json();
   if (!Array.isArray(list)) return [];
-  return list.filter(isLobbyInfo).map((l) => ({ ...l, room: cleanRoom(l.room), names: l.names.map(cleanName) })).filter((l) => parseMatchRoom(l.room));
+  return list.filter(isLobbyInfo).map((l) => ({ ...l, room: cleanRoom(l.room), names: l.names.map(cleanName) })).filter((l) => parseMatchRoom(l.room) ?? parseOpenRoom(l.room));
 }
 
-/** Into a match: its code fixes the mode and the map, so load that. */
-function joinMatch(room: string): void {
-  const m = parseMatchRoom(cleanRoom(room));
-  if (!m) return;
+/** Into a match or a shared world: its code fixes the rules and the map, so load that. */
+function joinRoom(room: string): void {
+  const m = parseMatchRoom(cleanRoom(room)), w = parseOpenRoom(cleanRoom(room));
   // Canonical spelling of the seed, so everyone typing a code lands in the same room.
-  room = matchRoom(m.mode, seedToString(seedFromString(m.seed)));
+  const same = (seed: string) => seedToString(seedFromString(seed));
+  if (m) room = matchRoom(m.mode, same(m.seed));
+  else if (w) room = openRoom({ pvp: w.pvp, seed: same(w.seed) });
+  else return;
   location.search = new URLSearchParams({ mp: room }).toString();
 }
 
 function createMatch(mode: GameModeId): void {
-  joinMatch(matchRoom(mode, seedToString(randomSeed())));
+  joinRoom(matchRoom(mode, seedToString(randomSeed())));
 }
 
-/** Back to the title: out of the match (a plain singleplayer load), or just the screen in singleplayer. */
+/** Back to the title: out of the match or shared world (a plain singleplayer load), or just the screen in singleplayer. */
 function mainMenu(): void {
-  if (session === 'multi') {
+  if (session !== 'single') {
     goOffline();
     location.search = '';
     return;
@@ -223,12 +228,14 @@ function mainMenu(): void {
   openTitle();
 }
 
+const away = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m away` : `${(m / 1000).toFixed(1)} km away`);
+
 function netStatusText(): string {
   if (netNoteTimer > 0) return netNote;
   if (!mp) return relayUrl ? 'Offline' : 'Multiplayer needs a relay server.';
   switch (mp.client.status) {
     case 'online': return `Online · ${mp.count} player${mp.count === 1 ? '' : 's'}`;
-    case 'full': return `This match is full (${ROOM_LIMIT} players)`;
+    case 'full': return `This ${shared ? 'world' : 'match'} is full (${ROOM_LIMIT} players)`;
     case 'offline': return 'Offline';
     default: return 'Connecting…';
   }
@@ -304,7 +311,12 @@ menu = new Menu(menuRoot, {
   seed,
   session,
   squads: !match || SquadMatch.in(match),
-  matchName: match ? `${GAME_MODES[match.mode].name} · ${roomCode}` : undefined,
+  matchName: match ? `${GAME_MODES[match.mode].name} · ${roomCode}` : shared ? `${shared.pvp ? 'PvP' : 'Co-op'} · ${roomCode}` : undefined,
+  rule: shared ? (shared.pvp ? PVP_RULE.on : PVP_RULE.off) : undefined,
+  players: () => (mp ? [...mp.peers.values()].map((p) => ({
+    name: p.name,
+    meta: !p.shown ? 'In the menu' : game.mode !== 'fly' ? VEHICLES[p.vehicle]?.name ?? 'Out there' : away(Math.hypot(p.x - game.sim.body.pos.x, p.z - game.sim.body.pos.z)),
+  })) : []),
   mainMenu,
   settings,
   starts: (kind) => game.starts(kind),
@@ -358,7 +370,7 @@ menu = new Menu(menuRoot, {
     const picked = mp.teamPicked;
     goOffline();
     goOnline();
-    if (picked) mp?.setTeam(game.team);
+    if (picked && game.match) mp?.setTeam(game.team);
   },
 });
 
@@ -367,10 +379,11 @@ const title = new TitleScreen(titleRoot, {
   saveSettings: () => saveSettings(settings),
   netAvailable: !!relayUrl,
   singleplayer: () => openMenu(),
+  shareWorld: (pvp) => joinRoom(openRoom({ pvp, seed: seedText })),
   openSettings: () => settingsSheet.open(),
   openControls: () => controls.open(),
   listLobbies,
-  joinMatch,
+  joinRoom,
   createMatch,
 });
 
@@ -386,7 +399,7 @@ const nukeHud = new NukeHud(ui, combatHud.top);
 /** Whose nuclear bomb it is. */
 const nukeOwner = (by: number, mine: boolean) => {
   const p = mp?.peers.get(by);
-  return { name: mine ? 'yours' : p?.name ?? 'dropped by a pilot who has left', friend: mine || (!!game.match && !!p && p.team === game.team) };
+  return { name: mine ? 'yours' : p?.name ?? 'dropped by a pilot who has left', friend: mine || (!!p && game.friend(p.team)) };
 };
 game.foot.say = (text, tone) => combatHud.say(text, tone);
 /** Where a player is (this one or another), for flags carried in capture the flag. */
@@ -421,7 +434,7 @@ game.input.first = (code) => {
   if (!settings.bindings.chat.includes(code)) return false;
   if (game.mode !== 'fly' || controls.isOpen || fireMap.isOpen || settingsSheet.isOpen) return true;
   if (mp) chat.open();
-  else chatNote('Chat is for multiplayer: nobody else is here to read it.');
+  else chatNote('Chat is for multiplayer and shared worlds: nobody else is here to read it.');
   return true;
 };
 
@@ -458,6 +471,7 @@ function overSquad(id: number): { x: number; y: number; z: number } | null {
 /** Bubbles show over speakers this close, m. */
 const CHAT_RANGE = 400;
 let netTimer = 0;
+let startsBeside = '';
 const projV = new THREE.Vector3();
 const camDir = new THREE.Vector3();
 /** World point → screen pixels. */
@@ -476,8 +490,10 @@ const whistled = new WeakSet<object>();
 let crackTimer = 0;
 let impactTimer = 0;
 let rifleTimer = 0;
-let tickTimer = 0;
 let mapTimer = 0;
+/** Blasts heard lately, so that one bang is played once. */
+const blastLog = new BlastLog();
+let audioClock = 0;
 
 /** Soldiers through the door so far, for the sound of each. */
 let boots = 0;
@@ -492,9 +508,12 @@ function combatAudio(dt: number): void {
     return (dx * m[0] + dy * m[1] + dz * m[2]) / Math.max(1, Math.hypot(dx, dy, dz));
   };
   crackTimer -= dt;
-  tickTimer -= dt;
   impactTimer -= dt;
   rifleTimer -= dt;
+  audioClock += dt;
+  const blasts: Blast[] = [];
+  // Our own hull being struck is heard from the inside (`playerHit`), not as a round landing nearby too.
+  const struck = game.combatEvents.some((e) => e.type === 'playerHit');
   for (const e of game.combatEvents) {
     const dist = 'x' in e ? Math.hypot(e.x - h.pos.x, e.y - h.pos.y, e.z - h.pos.z) : 0;
     const pan = 'x' in e ? side(e.x, e.y, e.z) : 0;
@@ -504,10 +523,12 @@ function combatAudio(dt: number): void {
       case 'cannonFire': audio.cannonShot(e.remote ? Math.max(12, dist) : 0, pan); break;
       case 'batteryFire': audio.batteryShot(e.size, c.loadout.battery?.[e.gun]?.rate ?? 1); break;
       case 'impact':
-        // Shells (armour-piercing especially, which make no blast of their own) strike with a crack and a thud.
-        if (e.shell) audio.shellImpact(dist, e.hit || !!e.wall, pan);
-        else if (!e.water && !e.soft && impactTimer <= 0 && dist < 260) {
-          audio.bulletImpact(dist, e.hit || !!e.wall, pan);
+        if (struck && !e.player && dist < 9) break;
+        if (e.shell) {
+          // A shell that bursts is heard as its blast; one that does not strikes with a crack and a thud.
+          if (!game.combatEvents.some((b) => b.type === 'explosion' && Math.hypot(b.x - e.x, b.y - e.y, b.z - e.z) < 6)) audio.shellImpact(dist, e.hit ? 'steel' : e.wall ? 'stone' : 'dirt', pan);
+        } else if (!e.water && !e.soft && impactTimer <= 0 && dist < 260) {
+          audio.bulletImpact(dist, e.hit ? 'steel' : e.wall ? 'stone' : 'dirt', pan);
           impactTimer = 0.03;
         }
         break;
@@ -531,35 +552,34 @@ function combatAudio(dt: number): void {
         combatHud.say('No lock · hold the sight on an aircraft', 'warn');
         break;
       case 'flare': if (!e.remote) audio.flarePop(); break;
-      case 'explosion': audio.boom(dist, e.size, pan); break;
-      case 'partDestroyed': audio.boom(dist, e.size + 0.5, pan); break;
+      case 'explosion': blasts.push(e); break;
+      case 'partDestroyed': blasts.push({ x: e.x, y: e.y, z: e.z, size: e.size + 0.5 }); break;
       case 'compoundDestroyed': {
-        const s = e.compound.site;
-        audio.boom(Math.hypot(s.x - h.pos.x, s.z - h.pos.z), 4.5);
+        const at = e.compound.site;
+        blasts.push({ x: at.x, y: game.env.ground(at.x, at.z), z: at.z, size: 4.5 });
         break;
       }
-      case 'flak': audio.boom(dist, 0.35, pan); break;
+      case 'flak': blasts.push({ x: e.x, y: e.y, z: e.z, size: 0.35 }); break;
       case 'nearMiss':
         if (crackTimer <= 0) {
           audio.crack();
           crackTimer = 0.06;
         }
         break;
-      case 'playerHit': audio.ping(e.missile); break;
-      case 'hitConfirm':
-        if (tickTimer <= 0 || e.kill) {
-          audio.tone(e.kill ? 1500 : 2300, 0.035, e.kill ? 0.09 : 0.04);
-          tickTimer = 0.07;
-        }
+      case 'playerHit':
+        audio.ping(e.missile);
+        if (e.missile) blasts.push({ x: h.pos.x, y: h.pos.y, z: h.pos.z, size: 1.3 });
         break;
+      case 'hitConfirm': if (e.kill) audio.kill(); break;
       case 'locked': audio.chime([1760, 1760], 0.07, 0.06); break;
       case 'empty':
         if (c.hands) audio.handling(true);
-        else audio.tone(260, 0.05, 0.1, 'square');
+        else audio.empty();
         break;
       default: break;
     }
   }
+  for (const b of blastLog.heard(audioClock, blasts)) audio.boom(Math.hypot(b.x - h.pos.x, b.y - h.pos.y, b.z - h.pos.z), b.size, side(b.x, b.y, b.z));
   // The nuclear bomb is heard from where the camera is: the shock comes to it, wherever the player lies.
   audio.siren(game.mode === 'fly' && !game.paused && !!game.nukes.bomb && game.nukes.bomb.fall.age > 1.2);
   for (const e of game.nukeEvents) {
@@ -722,7 +742,7 @@ game.onAction = (a) => {
 /** Everyone's name shows, but an enemy on foot has to be close and in plain view. */
 const noticed = (p: Peer): boolean => {
   if (!p.shown) return false;
-  if (p.kind !== 'foot' || !game.match || p.team === game.team) return true;
+  if (p.kind !== 'foot' || game.friend(p.team)) return true;
   const w = game.rig.world;
   return Math.hypot(p.x - w.x, p.y - w.y, p.z - w.z) < 180 && game.combat.sight(w.x, w.y, w.z, p.x, p.y + 0.5, p.z);
 };
@@ -835,7 +855,7 @@ game.onFrame = (dt) => {
     }
     nukeHud.update({
       war: game.nukes, events: game.nukeEvents, x: h.pos.x, z: h.pos.z, alive: !h.destroyed, white: game.engine.showsFlash ? 0 : game.nukeView.white,
-      owner: nukeOwner, say: (text, kind) => combatHud.say(text, kind), project,
+      spared: (b) => game.spared(b), owner: nukeOwner, say: (text, kind) => combatHud.say(text, kind), project,
     });
     if (game.match && matchHud) {
       matchHud.visible = true;
@@ -874,11 +894,11 @@ game.onFrame = (dt) => {
       }
       hud.minimap.supplies = game.supply.sites;
       hud.minimap.runways = game.world.airfieldsNear(h.pos.x, h.pos.z, 40000);
-      hud.minimap.pilots = mp ? [...mp.peers.values()].filter(noticed).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: game.match ? TEAM_COLORS[p.team] : undefined })) : [];
+      hud.minimap.pilots = mp ? [...mp.peers.values()].filter(noticed).map((p) => ({ x: p.x, z: p.z, heading: p.heading, dead: p.destroyed, color: TEAM_COLORS[game.match ? p.team : game.friend(p.team) ? 0 : 1] })) : [];
     }
     if (mp) {
       const me = h.pos;
-      pilotTags.update([...mp.peers.values()].filter((p) => noticed(p) && p.id !== game.foot.riding).map((p) => ({ name: p.name, up: p.kind === 'foot' ? 1.4 : 7, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed, friend: game.match ? p.team === game.team : undefined })), project);
+      pilotTags.update([...mp.peers.values()].filter((p) => noticed(p) && p.id !== game.foot.riding).map((p) => ({ name: p.name, up: p.kind === 'foot' ? 1.4 : 7, x: p.x, y: p.y, z: p.z, dist: Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z), dead: p.destroyed, friend: game.friend(p.team) })), project);
     }
   } else {
     if (matchHud) matchHud.visible = false;
@@ -887,9 +907,15 @@ game.onFrame = (dt) => {
   chat.update(dt, project);
   netNoteTimer -= dt;
   netTimer -= dt;
-  if (menu.isOpen && session === 'multi' && netTimer <= 0) {
+  if (menu.isOpen && session !== 'single' && netTimer <= 0) {
     netTimer = 0.25;
     menu.setNet(netStatusText(), !!mp);
+    // Players to start beside have come or gone.
+    const beside = shared && mp ? [...mp.peers.values()].filter((p) => p.shown).map((p) => p.id).join() : '';
+    if (beside !== startsBeside) {
+      startsBeside = beside;
+      menu.refreshPads();
+    }
   }
   matchView?.update(dt);
   combatAudio(dt);
@@ -911,14 +937,20 @@ game.onFrame = (dt) => {
     autohover: h.autohover.engaged,
     afterburner: h instanceof Jet && h.afterburner,
     groundSpeed: h.tel.groundSpeed,
+    steer: h instanceof GroundVehicle ? h.steer : 0,
+    soft: t.surfaceKind === SurfaceKind.Terrain,
     servo: flying && !h.destroyed ? game.sim.shape?.joints.motion ?? 0 : 0,
   });
+  // Before the knock below: the blow that destroyed us is drowned in the blast.
+  if (h.destroyed && !wasDestroyed && !game.foot.body) {
+    audio.explode();
+    blastLog.note(audioClock, { x: h.pos.x, y: h.pos.y, z: h.pos.z, size: OWN_BLAST }, 0.35);
+  }
   if (t.impactCount !== lastImpacts) {
     lastImpacts = t.impactCount;
     if (!game.foot.body) audio.impact(t.lastImpact);
     else if (t.lastImpact > 5) audio.footstep(t.surfaceKind === SurfaceKind.Terrain ? 'soft' : 'hard', true);
   }
-  if (h.destroyed && !wasDestroyed && !game.foot.body) audio.explode();
   wasDestroyed = h.destroyed;
 };
 
@@ -1012,12 +1044,12 @@ window.addEventListener('keydown', (e) => {
 if (autostart) {
   game.setMode('fly');
   ui.classList.add('on');
-} else if (session === 'multi') {
+} else if (session !== 'single') {
   openMenu();
 } else {
   openTitle();
 }
-if (session === 'multi') goOnline();
+goOnline();
 game.start();
 
 // Handle for the end-to-end tests and for poking at the game from the console.

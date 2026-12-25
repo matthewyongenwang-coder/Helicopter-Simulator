@@ -124,6 +124,11 @@ One seed drives everything. All generation is a deterministic function of positi
   flight instruments (`ui/flightDisplay.ts`) are drawn without boxes, as head-up symbology.
 - Audio graph per aircraft: blade-pass thump, turbine whine, wind, warnings. One-shot sounds
   (`audio/synth.ts`) are baked once in `audio/synthWorker.ts` and played from buffers.
+- Ground vehicles: `data/motorSounds.ts` describes each engine, `audio/drivetrain.ts` works out its
+  revs and gear for the ear, and three loops at rising engine speeds are blended to match. Build
+  loops from soft swells, never struck knocks: a beat of sharp knocks is heard as ticking.
+- One event, one sound: `audio/blasts.ts` keeps the biggest of several blasts in one place, and
+  `FlightAudio.impact` treats a contact reported on every physics step as a single knock.
 
 ### The nuclear bomb
 
@@ -142,6 +147,7 @@ One seed drives everything. All generation is a deterministic function of positi
 ## Verification
 
 - `npm test`: Vitest physics and world tests (headless, scripted inputs).
+- `node tests/e2e/sound.mjs`: records every ground vehicle's drive to a WAV and fails if one ticks.
 - `npm run e2e`: Playwright loads the built game, checks console errors and frame
   rate, drives a flight, and saves screenshots.
 - `tests/e2e/bench.mjs`: GPU frame cost of fixed scenes, for before and after comparisons.
@@ -159,9 +165,9 @@ One seed drives everything. All generation is a deterministic function of positi
   rate and their rounds at each other are only for show. Rounds at the player are real bullets.
   `Combat` knows soldiers only through its `Troops` interface, and `blast()` reaches them once for
   every kind of explosion.
-- `Garrisons` puts enemy squads at compounds near the player, in singleplayer only.
+- `Garrisons` puts enemy squads at compounds near the player, in the open world only (alone or shared).
 - `Assault` (`src/game/assault.ts`) sends friendly squads near a compound from one target to the next,
-  in singleplayer only. It only gives orders to a squad with nothing else to do. The shooting is
+  in the open world only. It only gives orders to this player's own squads, when they have nothing else to do. The shooting is
   `SquadFight`'s: rifles wear a part down at a set rate, a rocket does its harm where it lands.
 - A compound's guns pick the nearer of the player and a squad they can see (`Combat.gunSquad`). Their
   rounds at squads are for show; each one adds a little harm through `Troops.rake`.
@@ -207,7 +213,8 @@ One seed drives everything. All generation is a deterministic function of positi
 
 ## Multiplayer (`src/net`, `relay/`)
 
-- A room is a world seed. Every pilot flies their own aircraft with the full flight model
+- A room is a world seed and what is played on it (`src/data/modes.ts`): `TDM-…` and the like are matches,
+  `COOP-…` and `PVP-…` singleplayer worlds that others may join. Every pilot flies their own aircraft with the full flight model
   and runs their own compounds, which shoot only at them. Only poses and wrecks are shared.
 - Each pilot sends a pose (position, rotation, velocity, rotor speed, flags) 12 times a
   second in 34 bytes. Others draw it 180 ms in the past, on a cubic through the two
@@ -267,6 +274,19 @@ One seed drives everything. All generation is a deterministic function of positi
 - Chat is the event `say`. Both ends run the text through `cleanChat`, it only reaches the page as `textContent`, and the relay
   gives each player a small allowance (`ChatAllowance`) apart from the limit on other events. `Chat` (`src/ui/chat.ts`) also
   shows what squads say (`src/data/squadLines.ts`). `KeyboardInput.first` lets it open on the key press itself, before the game sees it.
+- **Shared worlds** (`game.open`, no `match`). `Game.friend(team)` is the one place that says who is on
+  whose side: the same team in a match, everyone in a `COOP` world, nobody in a `PVP` one.
+  - No host. The world is loaded only round each player, so no game could run all of it. Each squad
+    is looked after by one player's game (`SquadShare`): it runs what singleplayer runs and sends its own list
+    every second and on a change; the others keep a copy that follows (`Squad.remote`) while within 1.5 km.
+  - Picking a squad up takes it over. Each change of hands counts up a version; the higher one wins,
+    and between two at once the lower player id. A squad not heard of for 4 s is taken on by whoever is near.
+  - Hits on another player's squad, and a medic's help, go to its owner as `sqh`.
+  - A compound's garrison is put out by the lowest id near it. Holds are sent with the parked vehicles, once a second
+    (`packPlaces`), and a compound does not rebuild while any player is near it.
+  - It all travels in `sq`, `sqh` and `match` events with their own layouts, which the relay passes on
+    unread, so it needed no relay update.
+  - Felled trees are neither loaded nor saved, so that everyone has the same forest.
 - The relay runs no game rules: it checks and stamps each message, reads positions only to
   decide who needs what, rate-limits per socket and caps stored wrecks. It uses the WebSocket hibernation
   API, so an idle room costs nothing.

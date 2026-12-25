@@ -10,6 +10,8 @@ export interface NukeHudFrame {
   alive: boolean;
   /** How white the flash turns the screen, where the picture itself does not show it (0 up; 3 is all of it). */
   white: number;
+  /** Players here cannot hurt each other: somebody else's bomb does this one no harm. */
+  spared: (b: { mine: boolean }) => boolean;
   /** Who a bomb belongs to: the name to show, and whether they are on this player's side. */
   owner: (by: number, mine: boolean) => { name: string; friend: boolean };
   /** Something to say in the middle of the screen. */
@@ -96,7 +98,7 @@ export class NukeHud {
     this.root.style.display = '';
     this.root.classList.toggle('friend', o.friend);
     this.root.classList.toggle('burst', !b);
-    const inside = d < NUKE.kill, left = b ? b.left : Math.max(0, shockTime(d) - q!.t);
+    const spared = f.spared(b ?? q!), inside = d < NUKE.kill && !spared, left = b ? b.left : Math.max(0, shockTime(d) - q!.t);
     this.root.classList.toggle('deadly', inside);
     this.who.textContent = b ? `${NUKE.name} · ${NUKE.yieldMt} Mt · ${o.name}` : 'Burst · shock wave coming';
     const secs = String(Math.max(0, Math.ceil(left)));
@@ -108,7 +110,8 @@ export class NukeHud {
 
     const gap = km(NUKE.kill - d);
     let order: string;
-    if (!b) order = inside ? `Keep going: ${gap} to safety` : d < NUKE.reach ? 'Hold on: it will throw you about' : 'Far enough out';
+    if (spared) order = 'Co-op: it cannot hurt you, but everything round you goes';
+    else if (!b) order = inside ? `Keep going: ${gap} to safety` : d < NUKE.reach ? 'Hold on: it will throw you about' : 'Far enough out';
     else if (!inside) order = o.friend ? 'Clear of the blast' : 'Clear of the blast. Shoot it down to save your side';
     else if (o.friend) order = `Get ${gap} further out`;
     else order = `Shoot it down, or get ${gap} further out`;

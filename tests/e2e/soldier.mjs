@@ -336,6 +336,7 @@ try {
     await sleep(2500);
     await snap('13-title');
     await page.getByRole('button', { name: /Singleplayer/ }).click();
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
     await page.waitForSelector('#menu.open');
     await sleep(900);
     const pads = await page.$$eval('#menu [aria-label="Start location"] .row', (r) => r.map((n) => n.textContent));

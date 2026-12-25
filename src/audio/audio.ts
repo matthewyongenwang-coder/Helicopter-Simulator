@@ -1,7 +1,9 @@
-import { isHeli, kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
+import { motorOf, trackPitch } from '../data/motorSounds';
+import { isGround, isHeli, kindOf, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { isTube, type ArmLook } from '../data/arms';
 import type { AircraftVisual } from '../data/aircraftVisual';
 import { Warn } from '../sim/types';
+import { Drivetrain } from './drivetrain';
 import type { SynthJob, SynthTake } from './synthWorker';
 
 /** What the sound needs from the simulation each frame. */
@@ -24,21 +26,27 @@ export interface AudioFrame {
   paused: boolean;
   destroyed: boolean;
   autohover: boolean;
-  /** Jets: afterburner lit. Ground vehicles: speed over the ground, m/s. */
+  /** Jets: afterburner lit. */
   afterburner?: boolean;
+  /** Ground vehicles: speed over the ground, m/s, the steering −1…1, and whether it is on soft ground. */
   groundSpeed?: number;
+  steer?: number;
+  soft?: boolean;
   /** The Osprey: how hard the motors that change its shape are working, 0–1. */
   servo?: number;
 }
 
-/** How each gun in the hands sounds: the recording, its level and speed, the thump in the shoulder, the action's pitch. */
+/** What a round has struck: metal rings, masonry smacks, earth thuds. */
+export type Struck = 'steel' | 'stone' | 'dirt';
+
+/** How each gun in the hands sounds: the recording, its level and speed, the thump in the shoulder. */
 const GUN_SOUND = {
-  rifle: ['gun7', 0.6, 1, 0.13, 3400],
-  smg: ['gun7', 0.4, 1.32, 0.07, 4000],
-  pistol: ['gun7', 0.46, 1.18, 0.09, 3700],
-  machinegun: ['gun7', 0.66, 0.9, 0.16, 2700],
-  marksman: ['gun12', 0.62, 1.12, 0.22, 3000],
-  shotgun: ['gun12', 0.72, 0.86, 0.32, 2200],
+  rifle: ['gun7', 0.6, 1, 0.13],
+  smg: ['gun7', 0.4, 1.32, 0.07],
+  pistol: ['gun7', 0.46, 1.18, 0.09],
+  machinegun: ['gun7', 0.66, 0.9, 0.16],
+  marksman: ['gun12', 0.62, 1.12, 0.22],
+  shotgun: ['gun12', 0.72, 0.86, 0.32],
 } as const;
 
 /**
@@ -47,9 +55,10 @@ const GUN_SOUND = {
  *   rotor:   baked blade passages at the blade-passing rate: the push of each blade,
  *            and over it the hard slap of a blade cutting its own wake; plus the
  *            tail rotor's buzz
- *   turbine: two detuned tones at the gas-generator frequency and a hiss
+ *   turbine: a baked whistle at the gas-generator frequency and a hiss
  *   gearbox: a filtered sawtooth rumble
- *   ground:  a diesel's firing or a turbine's whine, and track links on the sprocket
+ *   ground:  a diesel at three engine speeds, blended as it climbs through its gears (or a
+ *            tank's turbine), over the rumble of tracks or tyres
  *   wind, rain: filtered noise
  *   alerts:  master caution chime, autohover tones
  *   events:  guns, blasts, strikes, crashes and falling masonry, modelled sample by
@@ -85,8 +94,7 @@ export class FlightAudio {
     slapGain: GainNode;
     tail: OscillatorNode;
     tailGain: GainNode;
-    turbA: OscillatorNode;
-    turbB: OscillatorNode;
+    turb: AudioBufferSourceNode;
     turbGain: GainNode;
     hissGain: GainNode;
     hissFilter: BiquadFilterNode;
@@ -99,26 +107,38 @@ export class FlightAudio {
   } | null = null;
   private aircraft: VehicleSpec | null = null;
   private mode: VehicleKind = 'heli';
-  /** Jet and ground-vehicle engine sound (the helicopter's rotor graph is not built for them). */
+  /** Jet engine sound (the helicopter's rotor graph is not built for them); on foot, only its wind and rain. */
   private e: {
-    whine: OscillatorNode;
+    whine: AudioBufferSourceNode;
     whineGain: GainNode;
     roarGain: GainNode;
     roarFilter: BiquadFilterNode;
     abGain: GainNode;
     engine: OscillatorNode;
     engine2: OscillatorNode;
-    diesel: AudioBufferSourceNode;
-    dieselGain: GainNode;
-    dieselFilter: BiquadFilterNode;
     engineGain: GainNode;
     engineFilter: BiquadFilterNode;
-    clatter: AudioBufferSourceNode;
-    clatterGain: GainNode;
-    windGain: GainNode;
-    windFilter: BiquadFilterNode;
-    rainGain: GainNode;
+    air: Air;
   } | null = null;
+  /** Ground vehicles: the motor, and what the vehicle runs on. */
+  private g: {
+    /** The diesel at rising engine speeds, all kept in step. */
+    motor: { src: AudioBufferSourceNode; gain: GainNode; rpm: number }[];
+    motorGain: GainNode;
+    motorFilter: BiquadFilterNode;
+    whine: AudioBufferSourceNode;
+    whineGain: GainNode;
+    rush: GainNode;
+    rushFilter: BiquadFilterNode;
+    /** Tracks slow and fast, or tyres. */
+    run: { src: AudioBufferSourceNode; gain: GainNode }[];
+    runFilter: BiquadFilterNode;
+    squeal: GainNode;
+    air: Air;
+  } | null = null;
+  private drive: Drivetrain | null = null;
+  /** When something last knocked against the airframe or hull, and how hard. */
+  private knock = { at: -1, speed: 0 };
   private visual: AircraftVisual | null = null;
   private volume = 0.7;
   /** Gas generator speed, lags the rotor. */
@@ -187,10 +207,13 @@ export class FlightAudio {
       if (takes) takes.push(buf);
       else this.bank.set(name, [buf]);
       // The running engine was built before its own sound was ready.
-      if (name.endsWith(':slap') || name === 'burner') this.build();
+      if (name.endsWith(':slap') || name.endsWith(`:${ENGINE_STEPS - 1}`) || name === 'burner') this.build();
     };
-    // The rotor first: it is heard at once.
-    if (this.aircraft) this.rotorKey(this.aircraft);
+    // The rotor or the engine first: it is heard at once.
+    if (this.aircraft) {
+      this.rotorKey(this.aircraft);
+      this.engineKey(this.aircraft);
+    }
     w.postMessage({ sr: BAKE_RATE } satisfies SynthJob);
   }
 
@@ -207,12 +230,25 @@ export class FlightAudio {
     return key;
   }
 
-  /** A baked loop as a source, silent until it has been baked. */
-  private loopOf(name: string): AudioBufferSourceNode {
+  /** This vehicle's diesel at a few engine speeds from idle to flat out, baked on first use. */
+  private engineKey(d: VehicleSpec): { key: string; rpms: number[] } | null {
+    const m = isGround(d) ? motorOf(d) : null;
+    if (m?.kind !== 'diesel') return null;
+    const { cylinders, litres, idle, top } = m, key = `engine${cylinders}x${litres}@${idle}-${top}`;
+    const rpms = Array.from({ length: ENGINE_STEPS }, (_, i) => idle * Math.pow(top / idle, i / (ENGINE_STEPS - 1)));
+    if (!this.bank.has(`${key}:0`) && this.baker) {
+      this.bank.set(`${key}:0`, []);
+      this.baker.postMessage({ sr: BAKE_RATE, engine: { key, cylinders, litres, rpms } } satisfies SynthJob);
+    }
+    return { key, rpms };
+  }
+
+  /** A baked loop as a source, silent until it has been baked. `at`: when to start, for loops that must keep step. */
+  private loopOf(name: string, at = 0): AudioBufferSourceNode {
     const s = this.ctx!.createBufferSource();
     s.buffer = this.bank.get(name)?.[0] ?? null;
     s.loop = true;
-    s.start();
+    s.start(at);
     this.nodes.push(s);
     return s;
   }
@@ -273,12 +309,9 @@ export class FlightAudio {
   private build(): void {
     for (const n of this.nodes) n.stop();
     this.nodes = [];
-    if (this.mode !== 'heli') {
-      this.p = null;
-      this.buildEngine();
-      return;
-    }
-    this.e = null;
+    this.p = this.e = this.g = null;
+    if (this.mode === 'ground') return this.buildGround();
+    if (this.mode !== 'heli') return this.buildJet();
     const v = this.visual!.audio;
     const out = this.outside;
 
@@ -291,13 +324,9 @@ export class FlightAudio {
     const tail = this.osc('sawtooth', 60);
     tail.connect(this.filter('lowpass', 420, 0.8)).connect(tailGain).connect(out);
 
-    // Turbine whine: two tones a little apart, and combustion hiss.
-    const turbGain = this.gain(0);
-    const turbA = this.osc('sine', v.turbineHz);
-    const turbB = this.osc('triangle', v.turbineHz * 0.503);
-    turbA.connect(turbGain);
-    turbB.connect(this.gain(0.35)).connect(turbGain);
-    turbGain.connect(this.master);
+    // Turbine whistle, and combustion hiss.
+    const turbGain = this.gain(0), turb = this.loopOf('turbine');
+    turb.connect(turbGain).connect(this.master);
     const hissGain = this.gain(0);
     const hissFilter = this.filter('bandpass', 2600, 0.6);
     this.noiseSource().connect(hissFilter).connect(hissGain).connect(out);
@@ -315,50 +344,57 @@ export class FlightAudio {
     const rainFilter = this.filter('highpass', 1800, 0.4);
     this.noiseSource().connect(rainFilter).connect(rainGain).connect(this.master);
 
-    this.p = { push, pushGain, slap, slapGain, tail, tailGain, turbA, turbB, turbGain, hissGain, hissFilter, rumble, rumbleGain, windGain, windFilter, rainGain, rainFilter };
+    this.p = { push, pushGain, slap, slapGain, tail, tailGain, turb, turbGain, hissGain, hissFilter, rumble, rumbleGain, windGain, windFilter, rainGain, rainFilter };
+  }
+
+  /** Wind and rain, as every machine and anyone on foot hears them. */
+  private buildAir(): Air {
+    const windGain = this.gain(0), windFilter = this.filter('lowpass', 400, 0.5), rainGain = this.gain(0);
+    this.noiseSource().connect(windFilter).connect(windGain).connect(this.master);
+    this.noiseSource().connect(this.filter('highpass', 1800, 0.4)).connect(rainGain).connect(this.master);
+    return { windGain, windFilter, rainGain };
+  }
+
+  /** `full`: the airspeed at which the wind is at its loudest, m/s. */
+  private updateAir(a: Air, f: AudioFrame, full: number, quiet: number): void {
+    const t = this.ctx!.currentTime, w = Math.min(1, f.airspeed / full);
+    a.windGain.gain.setTargetAtTime((0.01 + 0.2 * w * w) * quiet * (f.cockpit ? 0.4 : 1), t, 0.08);
+    a.windFilter.frequency.setTargetAtTime(250 + 2500 * w, t, 0.08);
+    a.rainGain.gain.setTargetAtTime(f.precip * (f.snow ? 0.02 : 0.1) * quiet, t, 0.08);
+    this.outside.frequency.setTargetAtTime(f.cockpit ? 2600 : 18000, t, 0.1);
+  }
+
+  /** Endless pink noise, the raw stuff of exhaust. */
+  private roarSource(): AudioBufferSourceNode {
+    const s = this.ctx!.createBufferSource();
+    s.buffer = this.pink;
+    s.loop = true;
+    s.start();
+    this.nodes.push(s);
+    return s;
   }
 
   /**
-   * Jets: a turbine whine that climbs with the spool, a broad roar of exhaust
-   * noise, and the deep, ragged rumble of the afterburner. Ground vehicles: the
-   * engine's firing note (or a turbine's whine for the tank), and the clatter of
-   * track links or the hum of tyres, both following the speed.
+   * Jets: a turbine whistle that climbs with the spool, a broad roar of exhaust
+   * noise, and the deep, ragged rumble of the afterburner.
    */
-  private buildEngine(): void {
-    const ctx = this.ctx!, out = this.outside;
-    const whineGain = this.gain(0);
-    const whine = this.osc('sine', 3000);
+  private buildJet(): void {
+    const out = this.outside;
+    const whineGain = this.gain(0), whine = this.loopOf('turbine');
     whine.connect(whineGain).connect(this.master);
-    const roarGain = this.gain(0);
-    const roarFilter = this.filter('lowpass', 600, 0.6);
-    const roar = ctx.createBufferSource();
-    roar.buffer = this.pink;
-    roar.loop = true;
-    roar.start();
-    this.nodes.push(roar);
-    roar.connect(roarFilter).connect(roarGain).connect(out);
+    const roarGain = this.gain(0), roarFilter = this.filter('lowpass', 600, 0.6);
+    this.roarSource().connect(roarFilter).connect(roarGain).connect(out);
     const abGain = this.gain(0);
     this.loopOf('burner').connect(abGain).connect(out);
-    const engineGain = this.gain(0);
-    const engineFilter = this.filter('lowpass', 300, 1.4);
-    const engine = this.osc('sawtooth', 30);
-    const engine2 = this.osc('square', 15);
+    const engineGain = this.gain(0), engineFilter = this.filter('lowpass', 300, 1.4);
+    const engine = this.osc('sawtooth', 30), engine2 = this.osc('square', 15);
     engine.connect(engineFilter);
     engine2.connect(this.gain(0.5)).connect(engineFilter);
     engineFilter.connect(engineGain).connect(out);
-    const diesel = this.loopOf('diesel'), dieselGain = this.gain(0), dieselFilter = this.filter('lowpass', 900, 0.7);
-    diesel.connect(dieselFilter).connect(dieselGain).connect(out);
-    const clatter = this.loopOf('tracks'), clatterGain = this.gain(0);
-    clatter.connect(clatterGain).connect(out);
-    const windGain = this.gain(0);
-    const windFilter = this.filter('lowpass', 400, 0.5);
-    this.noiseSource().connect(windFilter).connect(windGain).connect(this.master);
-    const rainGain = this.gain(0);
-    this.noiseSource().connect(this.filter('highpass', 1800, 0.4)).connect(rainGain).connect(this.master);
-    this.e = { whine, whineGain, roarGain, roarFilter, abGain, engine, engine2, engineGain, engineFilter, diesel, dieselGain, dieselFilter, clatter, clatterGain, windGain, windFilter, rainGain };
+    this.e = { whine, whineGain, roarGain, roarFilter, abGain, engine, engine2, engineGain, engineFilter, air: this.buildAir() };
   }
 
-  private updateEngine(f: AudioFrame): void {
+  private updateJet(f: AudioFrame): void {
     const e = this.e!, d = this.aircraft!;
     const t = this.ctx!.currentTime;
     const set = (param: AudioParam, value: number, k = 0.08) => param.setTargetAtTime(value, t, k);
@@ -368,53 +404,118 @@ export class FlightAudio {
     const prop = this.mode === 'jet' ? (d as { engine?: { prop?: { rpm: number; blades: number } } }).engine?.prop : undefined;
     if (prop) {
       // Turboprops: the deep drone of the blades passing (four props, beating a little against
-      // each other), a softer turbine whine and less exhaust roar than a jet.
+      // each other), a softer turbine whistle and less exhaust roar than a jet.
       const bpf = (prop.rpm / 60) * prop.blades * Math.max(0.05, n);
       set(e.engine.frequency, bpf, 0.3);
       set(e.engine2.frequency, bpf * 0.5 + 0.7, 0.3);
       set(e.engineFilter.frequency, 180 + 420 * n * (0.6 + 0.4 * f.torque));
       set(e.engineGain.gain, 0.3 * n * (0.5 + 0.5 * f.torque) * quiet * (f.cockpit ? 0.8 : 1));
-      set(e.whine.frequency, 700 + 1500 * n, 0.25);
-      set(e.whineGain.gain, 0.006 * n * n * quiet);
+      set(e.whine.playbackRate, (700 + 1500 * n) / TURBINE_HZ, 0.25);
+      set(e.whineGain.gain, 0.02 * n * n * quiet);
       set(e.roarGain.gain, 0.18 * n * n * (0.5 + 0.5 * f.torque) * quiet * inside);
       set(e.roarFilter.frequency, 220 + 700 * n);
       set(e.abGain.gain, 0);
-      set(e.clatterGain.gain, 0);
-      set(e.dieselGain.gain, 0);
-    } else if (this.mode === 'jet') {
-      set(e.whine.frequency, 900 + 4200 * n, 0.2);
-      set(e.whineGain.gain, 0.022 * n * n * quiet * (f.cockpit ? 1.4 : 1));
+    } else {
+      set(e.whine.playbackRate, (900 + 2900 * n) / TURBINE_HZ, 0.2);
+      set(e.whineGain.gain, 0.07 * n * n * quiet * (f.cockpit ? 1.4 : 1));
       set(e.roarGain.gain, 0.6 * n * n * (0.6 + 0.4 * f.torque) * quiet * inside);
       set(e.roarFilter.frequency, 300 + 1500 * n);
       set(e.abGain.gain, (f.afterburner ? 0.6 : 0.14 * n * f.torque) * quiet * inside, 0.25);
       set(e.engineGain.gain, 0);
-      set(e.clatterGain.gain, 0);
-      set(e.dieselGain.gain, 0);
-    } else {
-      const g = d as { class?: string; tracked?: boolean };
-      const turbine = g.class === 'mbt';
-      const speed = f.groundSpeed ?? 0;
-      // Firing note: about 25 Hz at idle to 75 Hz flat out (diesels); the tank's turbine whines instead.
-      const fire = 22 + 55 * n;
-      set(e.engineGain.gain, 0);
-      set(e.diesel.playbackRate, fire / 50, 0.12);
-      set(e.dieselFilter.frequency, 500 + 2200 * n * (0.4 + 0.6 * f.torque));
-      set(e.dieselGain.gain, (turbine ? 0 : 0.36) * (0.45 + 0.55 * n) * (0.7 + 0.3 * f.torque) * quiet);
-      set(e.whine.frequency, turbine ? 1800 + 2600 * n : 700 + 500 * n, 0.2);
-      set(e.whineGain.gain, (turbine ? 0.026 : 0.003) * n * quiet);
-      set(e.roarGain.gain, (turbine ? 0.24 : 0.05) * n * (0.4 + 0.6 * f.torque) * quiet);
-      set(e.roarFilter.frequency, 250 + 700 * n);
-      set(e.abGain.gain, 0);
-      // Track links strike the sprocket about every 15 cm; tyres only hiss.
-      set(e.clatter.playbackRate, Math.max(0.12, Math.min(2.4, speed / (g.tracked ? 0.15 : 0.9) / 20)));
-      set(e.clatterGain.gain, (g.tracked ? 0.26 : 0) * Math.min(1, speed / 3) * quiet);
-      if (!g.tracked) set(e.roarGain.gain, (0.03 * n + 0.05 * Math.min(1, speed / 22)) * quiet);
     }
-    const w = Math.min(1, f.airspeed / (this.mode === 'jet' ? 250 : 40));
-    set(e.windGain.gain, (0.01 + 0.2 * w * w) * quiet * (f.cockpit ? 0.4 : 1));
-    set(e.windFilter.frequency, 250 + 2500 * w);
-    set(e.rainGain.gain, f.precip * (f.snow ? 0.02 : 0.1) * quiet);
-    set(this.outside.frequency, f.cockpit ? 2600 : 18000, 0.1);
+    this.updateAir(e.air, f, this.mode === 'jet' ? 250 : 40, quiet);
+  }
+
+  /** A ground vehicle: its diesel or turbine, and its tracks or tyres. */
+  private buildGround(): void {
+    const d = this.aircraft!, out = this.outside;
+    if (!isGround(d)) return;
+    const motorGain = this.gain(0), motorFilter = this.filter('lowpass', 900, 0.6);
+    motorFilter.connect(motorGain).connect(out);
+    const m = motorOf(d), k = this.engineKey(d);
+    if (m.kind !== 'diesel') this.drive = null;
+    else if (this.drive?.motor !== m) this.drive = new Drivetrain(m);
+    // Started together and always sped up together, so their firings fall on the same beat.
+    const at = this.ctx!.currentTime + 0.03;
+    const motor = (k?.rpms ?? []).map((rpm, i) => {
+      const src = this.loopOf(`${k!.key}:${i}`, at), gain = this.gain(0);
+      src.playbackRate.value = Math.max(1, this.drive!.rpm) / rpm;
+      src.connect(gain).connect(motorFilter);
+      return { src, gain, rpm };
+    });
+    // A tank's turbine, or a diesel's turbocharger: the same whistle at very different strengths.
+    const whineGain = this.gain(0), whine = this.loopOf('turbine');
+    whine.connect(whineGain).connect(out);
+    const rush = this.gain(0), rushFilter = this.filter('lowpass', 600, 0.5);
+    this.roarSource().connect(rushFilter).connect(rush).connect(out);
+    const runFilter = this.filter('lowpass', 2600, 0.5);
+    runFilter.connect(out);
+    const run = (d.tracked ? ['tracksSlow', 'tracksFast'] : ['tyres']).map((name) => {
+      const src = this.loopOf(name), gain = this.gain(0);
+      src.connect(gain).connect(runFilter);
+      return { src, gain };
+    });
+    const squeal = this.gain(0);
+    if (d.tracked) this.loopOf('squeal').connect(squeal).connect(out);
+    this.g = { motor, motorGain, motorFilter, whine, whineGain, rush, rushFilter, run, runFilter, squeal, air: this.buildAir() };
+  }
+
+  private updateGround(f: AudioFrame): void {
+    const g = this.g!, d = this.aircraft!;
+    if (!isGround(d)) return;
+    // A moment ahead, so that everything set here takes effect together.
+    const t = this.ctx!.currentTime + 0.012;
+    const set = (param: AudioParam, value: number, k = 0.08) => param.setTargetAtTime(value, t, k);
+    const quiet = f.paused || f.destroyed ? 0 : 1;
+    const speed = f.groundSpeed ?? 0, pace = Math.min(1.1, speed / (d.perf.topSpeedKmh / 3.6));
+    // The physics idles at 0.3; below that the engine is being cranked or running down.
+    const n = Math.max(0, Math.min(1, (f.rotorN - 0.3) / 0.7)), alive = Math.min(1, f.rotorN / 0.3), pull = Math.min(1, f.torque);
+    const m = motorOf(d);
+    if (m.kind === 'diesel' && this.drive) {
+      const drive = this.drive;
+      if (!f.paused) drive.update(f.dt, pace, pull, alive);
+      const rpm = Math.max(30, drive.rpm), revs = Math.max(0, (rpm - m.idle) / (m.top - m.idle)), steps = g.motor;
+      // Between which two recordings the engine is, by ratio.
+      const at = Math.max(0, Math.min(steps.length - 1, (Math.log(rpm / m.idle) / Math.log(m.top / m.idle)) * (steps.length - 1)));
+      steps.forEach((s, i) => {
+        set(s.src.playbackRate, rpm / s.rpm, 0.05);
+        set(s.gain.gain, Math.sqrt(Math.max(0, 1 - Math.abs(at - i))), 0.05);
+      });
+      set(g.motorFilter.frequency, 700 + 900 * revs + 2200 * drive.load);
+      set(g.motorGain.gain, 0.42 * m.level * alive * alive * (0.5 + 0.22 * revs + 0.28 * drive.load) * quiet);
+      // The turbocharger spools with the fire it is fed; its rush of air is most of what is heard.
+      const boost = revs * (0.25 + 0.75 * drive.load);
+      set(g.whine.playbackRate, (1500 + 2300 * boost) / TURBINE_HZ, 0.3);
+      set(g.whineGain.gain, 0.022 * m.level * boost * quiet, 0.2);
+      set(g.rush.gain, 0.1 * m.level * alive * (0.15 + 0.85 * boost) * quiet, 0.12);
+      set(g.rushFilter.frequency, 420 + 900 * boost);
+    } else if (m.kind === 'turbine') {
+      // The gas generator idles at over half speed and never drops far below it.
+      const spool = alive * (0.6 + 0.4 * Math.max(pull, n * 0.7));
+      set(g.whine.playbackRate, (m.whine * Math.max(0.1, spool)) / TURBINE_HZ, 0.45);
+      set(g.whineGain.gain, 0.16 * m.level * spool * spool * quiet, 0.3);
+      set(g.rush.gain, 0.6 * m.level * alive * (0.3 + 0.35 * n + 0.35 * pull) * quiet, 0.25);
+      set(g.rushFilter.frequency, 380 + 700 * n + 500 * pull, 0.25);
+    }
+    const moving = Math.min(1, speed / 2.5), fast = Math.min(1, pace);
+    if (d.tracked) {
+      // Links a second, each side. Slow, each pad is a separate thud; fast, they run into a roar.
+      const rate = speed / trackPitch(d), blend = Math.max(0, Math.min(1, Math.log(Math.max(1, rate) / 26) / Math.log(60 / 26)));
+      const level = 0.5 * moving * (0.45 + 0.55 * Math.sqrt(fast)) * quiet;
+      set(g.run[0].src.playbackRate, Math.max(0.45, Math.min(2.2, rate / 18)));
+      set(g.run[1].src.playbackRate, Math.max(0.5, Math.min(2, rate / 80)));
+      set(g.run[0].gain.gain, level * Math.sqrt(1 - blend));
+      set(g.run[1].gain.gain, level * Math.sqrt(blend));
+      set(g.runFilter.frequency, f.soft ? 1500 : 2600);
+      set(g.squeal.gain, 0.05 * Math.abs(f.steer ?? 0) * moving * (1 - 0.6 * fast) * quiet, 0.2);
+    } else {
+      // Heavy lugged tyres growl on a road; on soft ground they only rumble.
+      const size = Math.min(1, d.mass.empty / 16000);
+      set(g.run[0].src.playbackRate, Math.max(0.35, Math.min(2, speed / 15)));
+      set(g.run[0].gain.gain, (0.2 + 0.12 * size) * moving * (0.15 + 0.85 * fast) * quiet);
+      set(g.runFilter.frequency, f.soft ? 650 : 1900);
+    }
+    this.updateAir(g.air, f, 40, quiet * 0.7);
   }
 
   private servo: { out: GainNode; whine: OscillatorNode; rush: AudioBufferSourceNode; peak: number } | null = null;
@@ -449,9 +550,13 @@ export class FlightAudio {
   update(f: AudioFrame): void {
     this.hydraulics(f.paused ? 0 : f.servo ?? 0);
     if (this.ctx && this.burst && this.ctx.currentTime > this.burst.until) this.endBurst();
-    if (this.ctx && this.e && this.aircraft && this.mode !== 'heli') {
+    if (this.ctx && this.g) {
+      this.updateGround(f);
+      return;
+    }
+    if (this.ctx && this.e && this.aircraft) {
       // On foot there is no engine: only the wind and the rain.
-      this.updateEngine(this.mode === 'foot' ? { ...f, rotorN: 0, engineOn: false, torque: 0, load: 0, groundSpeed: 0, afterburner: false, cockpit: false } : f);
+      this.updateJet(this.mode === 'foot' ? { ...f, rotorN: 0, engineOn: false, torque: 0, load: 0, groundSpeed: 0, afterburner: false, cockpit: false } : f);
       return;
     }
     if (!this.ctx || !this.p || !this.aircraft || !this.visual || !isHeli(this.aircraft)) return;
@@ -478,9 +583,8 @@ export class FlightAudio {
     set(p.tailGain.gain, 0.022 * n * n * (0.6 + 0.4 * f.torque) * v.gain * (f.cockpit ? 0.5 : 1) * quiet);
 
     const ng = this.ng;
-    set(p.turbA.frequency, v.turbineHz * (0.25 + 0.75 * ng), 0.15);
-    set(p.turbB.frequency, v.turbineHz * 0.503 * (0.25 + 0.75 * ng), 0.15);
-    set(p.turbGain.gain, 0.03 * v.turbineGain * ng * ng * (f.cockpit ? 1.5 : 1) * quiet);
+    set(p.turb.playbackRate, (v.turbineHz / TURBINE_HZ) * (0.25 + 0.75 * ng), 0.15);
+    set(p.turbGain.gain, 0.09 * v.turbineGain * ng * ng * (f.cockpit ? 1.5 : 1) * quiet);
     set(p.hissGain.gain, 0.05 * ng * (0.5 + 0.5 * f.torque) * quiet);
     set(p.hissFilter.frequency, 1800 + 1600 * ng);
     set(p.rumble.frequency, v.rumbleHz * Math.max(0.05, f.rotorN));
@@ -661,11 +765,11 @@ export class FlightAudio {
   handShot(look: ArmLook): void {
     if (!this.ctx) return;
     if (!isTube(look)) {
-      // Small calibres crack higher and shorter; the shotgun and the marksman's rifle are heavier. Then the action.
-      const [take, level, rate, low, action] = GUN_SOUND[look as keyof typeof GUN_SOUND];
+      // Small calibres crack higher and shorter; the shotgun and the marksman's rifle are heavier.
+      // The action is in the recording already.
+      const [take, level, rate, low] = GUN_SOUND[look as keyof typeof GUN_SOUND];
       this.shot(take, level, { dest: this.boomBus, send: 0.3, rate });
       this.thump(low, 170 * Math.min(1, rate), 70 * Math.min(1, rate), 0.045 + low * 0.1, 0, this.master);
-      this.noiseHit(0.05, 'bandpass', action, action * 0.65, 0.03, 0.035, 2.4, true);
       if (look === 'shotgun') {
         this.noiseHit(0.17, 'bandpass', 1500, 900, 0.05, 0.2, 1.8, true);
         this.noiseHit(0.2, 'bandpass', 2300, 1500, 0.045, 0.4, 2, true);
@@ -775,20 +879,19 @@ export class FlightAudio {
     this.shot('cannon', 0.15 + Math.pow(near, 1.7), { distance, pan });
   }
 
-  /** A shell striking: steel rings and showers scrap, earth just thuds. */
-  shellImpact(distance: number, hitSomething: boolean, pan = 0): void {
+  /** A shell striking. */
+  shellImpact(distance: number, on: Struck, pan = 0): void {
     const near = Math.max(0, 1 - distance / 3000);
-    this.shot(hitSomething ? 'steel' : 'dirt', 0.95 * Math.pow(near, 1.4), { distance, pan, rate: hitSomething ? 0.75 : 1 });
-    if (hitSomething) this.shot('dirt', 0.5 * Math.pow(near, 1.6), { distance, pan });
+    this.shot(on, 0.95 * Math.pow(near, 1.4), { distance, pan, rate: on === 'dirt' ? 1 : 0.75 });
   }
 
-  /** A bullet striking near us: a knock off steel, a smack in the dirt, and now and then a ricochet. */
-  bulletImpact(distance: number, hard: boolean, pan = 0): void {
+  /** A bullet striking near us: a knock off steel, a smack in brick or dirt, and now and then a ricochet off something hard. */
+  bulletImpact(distance: number, on: Struck, pan = 0): void {
     const near = Math.max(0, 1 - distance / 260);
     if (near <= 0.02) return;
     const k = near * near;
-    this.shot(hard ? 'steel' : 'dirt', (hard ? 0.16 : 0.13) * k, { distance, pan, rate: 1.6 + 0.5 * Math.random(), send: 0.05 });
-    if (Math.random() < 0.12) this.shot('ricochet', 0.12 * k, { distance, pan });
+    this.shot(on, 0.14 * k, { distance, pan, rate: 1.5 + 0.4 * Math.random(), send: 0.05 });
+    if (on !== 'dirt' && Math.random() < 0.08) this.shot('ricochet', 0.1 * k, { distance, pan });
   }
 
   /** Enemy fire heard from a distance: the report comes after the round has gone by. */
@@ -1054,7 +1157,20 @@ export class FlightAudio {
   /** Touching down or striking the ground at `speed` m/s. */
   impact(speed: number): void {
     const k = Math.min(1, speed / 9);
-    if (k < 0.04) return;
+    if (!this.ctx || k < 0.04) return;
+    // The physics reports a contact on every step it lasts. It is one knock, unless it gets harder.
+    const now = this.ctx.currentTime, last = this.knock;
+    const same = now - last.at < 0.22 && speed < last.speed * 1.5;
+    this.knock = { at: now, speed: same ? last.speed : speed };
+    if (same) return;
+    const d = this.aircraft;
+    if (d && isGround(d) && speed < d.damage.hardLanding) {
+      // Riding over something: the hull heaves on its springs and what is stowed in it shifts.
+      const h = Math.max(0, speed - 1.8) / d.damage.hardLanding, m = Math.min(1, 0.5 + d.mass.empty / 60000);
+      this.thump(0.9 * h * m, 62, 30, 0.13, 0, this.outside);
+      this.layer(this.brown, 1.3 * h * m, 'lowpass', 520, 110, 0.012, 0.2, 0, 0.6, this.outside);
+      return;
+    }
     // Skids and airframe meeting the ground: a dull thud, never a clang.
     this.thump(0.25 + 0.75 * k, 95 + 40 * k, 38, 0.12 + 0.2 * k);
     this.layer(this.brown, 0.3 + 0.7 * k, 'lowpass', 500 + 1500 * k, 90, 0.002, 0.12 + 0.3 * k, 0, 0.6, this.boomBus, 0.15 * k);
@@ -1064,7 +1180,9 @@ export class FlightAudio {
 
   /** Our own aircraft blowing up around us. */
   explode(): void {
-    this.boom(8, 2.4);
+    // The blow that did it is drowned in this.
+    if (this.ctx) this.knock = { at: this.ctx.currentTime + 0.3, speed: Infinity };
+    this.boom(8, OWN_BLAST);
     this.shot('crunch', 0.9, { delay: 0.12, rate: 0.85, dest: this.boomBus });
     this.shot('steel', 0.4, { delay: 0.9 });
     // Fuel and ammunition going, one after another.
@@ -1107,16 +1225,32 @@ export class FlightAudio {
     this.layer(this.pink, level * 0.8, 'bandpass', f0 * 0.8, f1 * 0.9, Math.min(0.6, fall * 0.3), Math.max(0.3, fall - 0.2), 0, 0.4, this.outside, 0);
   }
 
-  /** A round striking the airframe: a hard knock through the structure, not a bell. */
+  /**
+   * A round striking us: a hard knock through the structure, not a bell; on foot, a dull punch.
+   * `heavy`: a warhead, whose blast is played on its own; this is what it does to the airframe.
+   */
   ping(heavy: boolean): void {
     if (!this.ctx) return;
-    if (heavy) {
-      this.boom(6, 1.3);
-      this.shot('crunch', 0.6, { dest: this.master, delay: 0.03, rate: 1.2, send: 0 });
-      return;
+    if (this.mode === 'foot') {
+      this.thump(0.5, 130, 55, 0.07, 0, this.master);
+      this.noiseHit(0.22, 'lowpass', 900, 200, 0.06, 0, 0.8, true);
+    } else if (heavy) this.shot('crunch', 0.6, { dest: this.master, delay: 0.03, rate: 1.2, send: 0 });
+    else {
+      this.shot('steel', 0.42, { dest: this.master, rate: 0.9 + 0.3 * Math.random(), send: 0, lowpass: 4500 });
+      this.thump(0.4, 170, 75, 0.06, 0, this.master);
     }
-    this.shot('steel', 0.42, { dest: this.master, rate: 1.1 + 0.5 * Math.random(), send: 0, lowpass: 6000 });
-    this.thump(0.4, 210, 90, 0.05, 0, this.master);
+  }
+
+  /** A target of ours destroyed: a low double knock, felt more than heard. The hit marker shows the hits. */
+  kill(): void {
+    this.thump(0.22, 150, 95, 0.05, 0, this.master);
+    this.thump(0.26, 115, 70, 0.08, 0.09, this.master);
+  }
+
+  /** The trigger or the release pressed with nothing left: a relay closing on nothing. */
+  empty(): void {
+    this.thump(0.16, 190, 110, 0.03, 0, this.master);
+    this.noiseHit(0.09, 'lowpass', 1300, 500, 0.03, 0, 0.8, true);
   }
 
   // ---- The nuclear bomb ------------------------------------------------------------
@@ -1249,6 +1383,18 @@ export class FlightAudio {
 
 /** The baked sounds' sample rate: nothing in them sits above 14 kHz. */
 const BAKE_RATE = 32000;
+/** The size of our own aircraft blowing up. */
+export const OWN_BLAST = 2.4;
+/** How many engine speeds a diesel is baked at. */
+const ENGINE_STEPS = 3;
+/** The main whistle of the baked turbine, Hz. */
+const TURBINE_HZ = 2000;
+
+interface Air {
+  windGain: GainNode;
+  windFilter: BiquadFilterNode;
+  rainGain: GainNode;
+}
 
 /** Brown noise (integrated white), normalised. */
 function makeBrown(ctx: BaseAudioContext, seconds: number): AudioBuffer {

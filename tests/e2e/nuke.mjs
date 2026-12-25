@@ -3,7 +3,9 @@
 // burst in the same place for both, everyone inside the radius dead and the bomber alive, the
 // zones and score, and what somebody finds who joins afterwards. Saves screenshots.
 //
-//   RELAY=ws://localhost:8787 node tests/e2e/nuke.mjs
+// Then one in a singleplayer world others have joined with PvP off, where it must not kill them.
+//
+//   RELAY=ws://localhost:8787 node tests/e2e/nuke.mjs [match|coop]
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,19 +32,21 @@ const check = (ok, label, detail = '') => {
   if (!ok) failed = true;
 };
 
-async function player(name, extra) {
+const part = process.argv[2];
+
+async function player(name, extra, at = url) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   await ctx.addInitScript((n) => localStorage.setItem('helisim.settings.v1', JSON.stringify({ callsign: n, quality: 'low' })), name);
   const page = await ctx.newPage();
   const errors = [];
   page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e.stack ?? e)));
-  await page.goto(url + extra);
+  await page.goto(at + extra);
   await page.waitForFunction(() => window.__game?.ready && window.__net()?.client.status === 'online', null, { timeout: 90000 });
   return { page, errors, wait: (fn, ms = 15000, arg) => page.waitForFunction(fn, arg, { timeout: ms, polling: 40 }), run: (fn, arg) => page.evaluate(fn, arg), snap: (n) => page.screenshot({ path: join(out, `nuke-${n}.png`) }) };
 }
 
-try {
+if (part !== 'coop') try {
   const [a, b] = await Promise.all([player('Alpha', ''), player('Bravo', '&autostart=1&aircraft=rifleman')]);
   await b.run(() => { const g = window.__game; window.__net().setTeam(1); g.deploy(g.aircraft, g.findSpawn()); });
   await b.wait(() => window.__game.ready && window.__game.mode === 'fly', 30000);
@@ -124,6 +128,24 @@ try {
   for (const [n, p] of [['Alpha', a], ['Bravo', b], ['Charlie', c]]) check(p.errors.length === 0, `no errors for ${n}`, p.errors.slice(0, 3).join(' | '));
 } catch (e) {
   check(false, 'ran to the end', String(e.stack ?? e));
+}
+if (part !== 'match') try {
+  const world = url.replace('mp=DOM-', 'mp=COOP-');
+  const [a, b] = await Promise.all([player('Alpha', '&autostart=1&aircraft=medium', world), player('Bravo', '&autostart=1&aircraft=rifleman', world)]);
+  await a.wait(() => window.__net().peers.size === 1, 20000);
+  // Alpha is out of the way in the hangar; the bomb goes off 4 km from Bravo.
+  const to = await b.run(() => { const p = window.__game.sim.body.pos; return { x: p.x + 4000, z: p.z }; });
+  await a.run((to) => { const g = window.__game; g.setMode('menu'); g.nukes.drop({ x: to.x, y: g.env.ground(to.x, to.z) + 900, z: to.z, vx: 0, vy: 0, vz: 0 }); }, to);
+  await b.wait(() => !!window.__game.nukes.bomb, 6000);
+  await b.page.waitForTimeout(1500);
+  await b.snap('coop-warning');
+  check(/cannot hurt you/.test(await b.page.locator('.nuke-card').innerText()), 'with PvP off, the warning says so');
+  await b.wait(() => (window.__game.nukes.blasts[0]?.shock ?? 0) > 6000, 90000);
+  const end = await b.run(() => { const g = window.__game, q = g.nukes.blasts[0]; return { dead: g.sim.body.destroyed, met: q.met, left: +g.nukes.left(q.x + 5000, q.z).toFixed(2) }; });
+  check(!end.dead && end.met && end.left < 0.2, 'and the blast flattens the country but not the other player', JSON.stringify(end));
+  for (const [n, p] of [['Alpha', a], ['Bravo', b]]) check(p.errors.length === 0, `no errors for ${n} in co-op`, p.errors.slice(0, 3).join(' | '));
+} catch (e) {
+  check(false, 'ran the co-op part to the end', String(e.stack ?? e));
 }
 await browser.close();
 await server.close();

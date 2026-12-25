@@ -1,8 +1,8 @@
 import { PoseBuffer } from '../net/interp';
 import type { Incoming, NetClient } from '../net/netClient';
-import { ChatAllowance, cleanName, DAMAGE_ID, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, packDamage, SEND_RATE, SHOT_STRIDE, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
+import { ChatAllowance, cleanName, DAMAGE_ID, encodePose, Flag, isEvent, isPose, MAX_SHOTS, MAX_TRACKS, MSL_STRIDE, packDamage, SEND_RATE, SHOT_STRIDE, VEHICLE_CODES, type GameEvent, type PeerInfo, type WeatherSnap } from '../net/protocol';
 import { AIRCRAFT } from '../data/aircraft';
-import { MATCH_SQUADS, ROPE } from '../data/squads';
+import { GARRISON, MATCH_SQUADS, ROPE, SHARE } from '../data/squads';
 import { LOADOUTS, PVP } from '../data/weapons';
 import { ON_FOOT } from '../data/arms';
 import { isFoot, isGround, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
@@ -23,6 +23,7 @@ const BEARING_BIN = (2 * Math.PI) / 180;
  * target sees itself (a few metres from where this game sees it) barely turns it. */
 const ORIGIN_OUT = 2000;
 import { sizeOf, type Game } from './game';
+import { packPlaces, unpackPlaces, type ParkedAt } from './squadShare';
 import { TREE_ID } from './trees';
 import { NUKE_ID } from './nuke';
 import { NUKE } from '../data/nuke';
@@ -34,7 +35,8 @@ import { roleOf } from '../render/soldierModel';
  * runs their own compounds (which shoot only at them); what is shared is where
  * everyone is and what has been destroyed, so the wrecks are the same for all.
  *
- * Pilots can fight. The shooter's game decides hits against where it draws the
+ * Pilots can fight (in a match the other team, in a singleplayer world others have
+ * joined everyone or nobody, as it was set up). The shooter's game decides hits against where it draws the
  * other aircraft and sends them; the target's game applies the damage and,
  * when it goes down, says who did it. Each game also checks its own aircraft
  * against the others for mid-air collisions.
@@ -88,6 +90,8 @@ export interface Peer {
   kind: VehicleKind;
   /** On foot: what they hold and how they stand, their stride, and how long they have been down (−1: up). */
   man: { arm: number; pitch: number; kneel: number; roped: boolean; phase: number; dead: number };
+  /** Empty vehicles they left standing about (a shared singleplayer world). */
+  parked: (ParkedAt & { spec: VehicleSpec; heading: number; view: RemoteAircraft })[];
 }
 
 /** A player's game is running: heard from in the last HOST_AWAY seconds (a hidden tab sends nothing). */
@@ -178,6 +182,8 @@ export class Multiplayer {
   /** A team has been picked for this player (automatically, or from the menu). */
   teamPicked = false;
   private matchTimer = 0;
+  private placeTimer = 0;
+  private placeMark = '';
   private squadTimer = 0;
   private squadSent = -Infinity;
   /** Players who have left, until their id joins again (the relay reuses ids). */
@@ -219,6 +225,11 @@ export class Multiplayer {
     game.onNukeHit = (b, harm) => {
       if (harm > 0 && !b.mine && this.peers.has(b.by)) this.lastHit = { id: b.by, at: performance.now() / 1000 };
     };
+    if (game.share) {
+      // Only a match has sides to pick.
+      this.teamPicked = true;
+      game.garrisons.manned = (c) => game.share!.manned(c) || this.seesTo(c.site.x, c.site.z);
+    }
     const foot = game.foot;
     foot.lift = () => this.liftHere();
     foot.board = (l) => {
@@ -237,10 +248,10 @@ export class Multiplayer {
   /** A team mate's vehicle close enough to climb into, standing still. */
   private liftHere(): Lift | null {
     const g = this.game, b = g.foot.body;
-    if (!b || !g.match) return null;
+    if (!b || !g.friend(g.team)) return null;
     let best: Lift | null = null, d: number = SEATS.ride;
     for (const p of this.peers.values()) {
-      if (!p.shown || p.destroyed || p.team !== g.team || p.kind === 'foot' || p.kind === 'jet') continue;
+      if (!p.shown || p.destroyed || !g.friend(p.team) || p.kind === 'foot' || p.kind === 'jet') continue;
       if (Math.hypot(p.vx, p.vy, p.vz) > SEATS.slow || Math.abs(p.y - p.hy - b.feet) > 2.5) continue;
       const dx = b.pos.x - p.x, dz = b.pos.z - p.z, c = Math.cos(p.heading), s = Math.sin(p.heading);
       const gap = Math.hypot(Math.max(0, Math.abs(dx * c + dz * s) - p.hx), Math.max(0, Math.abs(-dx * s + dz * c) - p.hz));
@@ -410,6 +421,7 @@ export class Multiplayer {
     this.watchOwnAircraft(now);
     this.pickTeam(dt);
     this.runMatch(dt);
+    this.runShare(dt);
     this.sendCollapses();
     this.sendDamage(dt);
   }
@@ -500,6 +512,70 @@ export class Multiplayer {
     this.squadSent = now;
     this.squadTimer = MATCH_SQUADS.every;
     if (this.peers.size) this.client.send({ t: 'ev', e: { k: 'sq', s: S.pack() } });
+  }
+
+  /** Someone here longer than this player is out near a compound: its soldiers are for their game to put out. */
+  private seesTo(x: number, z: number): boolean {
+    for (const p of this.peers.values()) if (p.id < this.client.id && p.shown && this.active(p) && Math.hypot(p.x - x, p.z - z) < GARRISON.near - 100) return true;
+    return false;
+  }
+
+  /** A singleplayer world others may join: this player's squads to them and theirs to this game, and the compounds and empty vehicles likewise. */
+  private runShare(dt: number): void {
+    const g = this.game, S = g.share;
+    if (!S) return;
+    const online = this.client.status === 'online', c = g.combat;
+    c.shared = this.peers.size > 0;
+    c.company = this.peers.size ? (x, z, r) => {
+      for (const p of this.peers.values()) if (p.shown && Math.hypot(p.x - x, p.z - z) < r) return true;
+      return false;
+    } : null;
+    S.update(dt, performance.now() / 1000, this.client.id, online, g.renderPos.x, g.renderPos.z, (id) => this.carrier(id));
+    const asks = S.asks.splice(0);
+    this.placeTimer -= dt;
+    if (!online || !this.peers.size) return;
+    for (const e of asks) this.client.send({ t: 'ev', e });
+    for (const s of S.pack()) this.client.send({ t: 'ev', e: { k: 'sq', s } });
+    const parked = g.foot.parked, mark = `${parked.length} ${g.holds.mine.size}`;
+    if (this.placeTimer > 0 && mark === this.placeMark) return;
+    this.placeTimer = SHARE.every;
+    this.placeMark = mark;
+    const left = parked.filter((p) => !p.sim.body.destroyed).map((p): ParkedAt => {
+      const b = p.sim.body;
+      return { code: (VEHICLE_CODES as readonly string[]).indexOf(p.data.id), x: b.pos.x, y: b.pos.y, z: b.pos.z, q: [b.q.x, b.q.y, b.q.z, b.q.w] };
+    });
+    this.client.send({ t: 'ev', e: { k: 'match', m: packPlaces([...g.holds.mine].map((o) => ({ id: o.site.id, v: o.held ? 1 : o.taking })), left) } });
+  }
+
+  /** What another player holds, and the vehicles they have left standing. */
+  private takePlaces(p: Peer, m: number[]): void {
+    const { held, parked } = unpackPlaces(m);
+    for (const h of held) this.game.holds.told(h.id, h.v);
+    const old = p.parked;
+    p.parked = parked.flatMap((v, k) => {
+      const id = VEHICLE_CODES[v.code], spec = id && Object.hasOwn(VEHICLES, id) ? VEHICLES[id] : null;
+      if (!spec || isFoot(spec)) return [];
+      const [x, y, z, w] = v.q, view = old[k]?.view ?? new RemoteAircraft(this.fleet, this.game.effects, this.game.env, id);
+      if (view.aircraftId !== id) view.setAircraft(id);
+      return [{ ...v, spec, heading: Math.atan2(-2 * (x * z + w * y), 1 - 2 * (x * x + y * y)), view }];
+    });
+    for (const o of old) if (!p.parked.some((n) => n.view === o.view)) o.view.dispose();
+  }
+
+  /** Other players' empty vehicles, standing as they were left. */
+  private drawParked(): void {
+    const me = this.game.renderPos, pose = this.pose;
+    for (const p of this.peers.values()) {
+      for (const v of p.parked) {
+        v.view.visible = Math.hypot(v.x - me.x, v.y - me.y, v.z - me.z) < DRAW_RANGE;
+        const kind = kindOf(v.spec);
+        Object.assign(pose, {
+          x: v.x, y: v.y, z: v.z, vx: 0, vy: 0, vz: 0, qx: v.q[0], qy: v.q[1], qz: v.q[2], qw: v.q[3], rotorN: 0, powered: false, destroyed: false, rotorOk: true, tailRotorOk: true,
+          turretYaw: 0, gunPitch: 0, gearDown: true, afterburner: false, form: kind === 'foot' ? 'heli' : kind, onWheels: false, onGround: true, firing: false,
+        });
+        v.view.update(pose);
+      }
+    }
   }
 
   /** The host runs the match and sends it out; everyone else follows. */
@@ -596,14 +672,13 @@ export class Multiplayer {
   /** The falling bomb as something to lock on to and hit. Its id is nobody's. */
   private readonly bombTarget: PilotTarget = { id: BOMB_TARGET, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: NUKE.target.radius, alive: true, air: true };
 
-  /** Pilots shown, for combat to aim at and hit: in a match, only the other team. */
+  /** Pilots shown, for combat to aim at and hit: none on this player's own side. */
   private refreshTargets(): void {
     const list: PilotTarget[] = [];
-    const teams = !!this.game.match;
-    for (const p of this.peers.values()) if (p.shown && (!teams || p.team !== this.game.team)) list.push(p.target);
+    for (const p of this.peers.values()) if (p.shown && !this.game.friend(p.team)) list.push(p.target);
     // A nuclear bomb on its way down can be shot to pieces, by anyone it is not for.
     const b = this.game.nukes.bomb, T = this.bombTarget;
-    if (b && !b.mine && (!teams || this.teamOf(b.by) !== this.game.team)) {
+    if (b && !b.mine && !this.game.friend(this.teamOf(b.by) ?? (this.game.team === 0 ? 1 : 0))) {
       const f = b.fall;
       Object.assign(T, { x: f.x, y: f.y, z: f.z, vx: f.vx, vy: f.vy, vz: f.vz });
       list.push(T);
@@ -624,7 +699,10 @@ export class Multiplayer {
     this.game.footfall.length = 0;
     foot.lift = foot.board = foot.leave = null;
     this.game.env.colliders.clearMoving();
+    this.game.garrisons.manned = null;
     const c = this.game.combat;
+    c.shared = false;
+    c.company = null;
     c.recordShots = false;
     c.firedRounds.length = 0;
     this.game.weather.follower = false;
@@ -649,7 +727,7 @@ export class Multiplayer {
         // Back after a lost link: what this player did meanwhile, nobody here has heard.
         if (msg.peers.length) this.damageOut.push(...packDamage(this.game.buildings.allShared(true), true));
         const others = msg.peers.length;
-        this.onNotice?.(others ? `Online · ${others} other pilot${others === 1 ? '' : 's'} here` : 'Online · waiting for other pilots', 'ok');
+        this.onNotice?.(others ? `Online · ${others} other player${others === 1 ? '' : 's'} here` : 'Online · waiting for other players', 'ok');
         break;
       }
       case 'join':
@@ -666,6 +744,9 @@ export class Multiplayer {
           this.matchTimer = 0;
           this.squadTimer = 0;
         }
+        // And every game here tells them of its own squads, and what it holds.
+        this.game.share?.greet();
+        this.placeTimer = 0;
         break;
       case 'leave': {
         this.departed.add(msg.id);
@@ -757,18 +838,24 @@ export class Multiplayer {
         break;
       }
       case 'sq':
-        if (this.game.squadMatch && this.fromHost(from, at)) this.game.squadMatch.unpack(e.s);
+        if (this.game.share) this.game.share.unpack(e.s, from);
+        else if (this.game.squadMatch && this.fromHost(from, at)) this.game.squadMatch.unpack(e.s);
         break;
       case 'sqb':
       case 'sqh':
-        if (this.hosting) this.game.squadMatch?.hear(e, from);
+        if (this.game.share) {
+          if (e.k === 'sqh') this.game.share.hear(e, from);
+        } else if (this.hosting) this.game.squadMatch?.hear(e, from);
         break;
-      case 'match':
-        if (this.game.match && this.fromHost(from, at)) {
+      case 'match': {
+        const p = this.peers.get(from);
+        if (this.game.share && p) this.takePlaces(p, e.m);
+        else if (this.game.match && this.fromHost(from, at)) {
           this.game.match.unpack(e.m);
           this.snapshotAt = at;
         }
         break;
+      }
       case 'bld':
         if (e.id.startsWith(NUKE_ID)) {
           g.nukes.hear(e.id, from);
@@ -831,8 +918,8 @@ export class Multiplayer {
     const g = this.game, h = g.sim.body;
     if (h.destroyed) return;
     const peer = this.peers.get(from);
-    // In a match, teammates cannot hurt each other.
-    if (g.match && peer && peer.team === g.team) return;
+    // Those on the same side cannot hurt each other.
+    if (peer ? g.friend(peer.team) : !!g.open && !g.open.pvp) return;
     let amount = Math.min(PVP.maxHit, e.a) * (isFoot(g.aircraft) ? ON_FOOT.frail : g.aircraft.damage.fragility);
     if (g.foot.riding) return; // the vehicle takes it
     const spec = g.aircraft;
@@ -944,9 +1031,11 @@ export class Multiplayer {
       const nx = dx / d, ny = dy / d, nz = dz / d;
       const t = p.target;
       const closing = -((h.vel.x - t.vx) * nx + (h.vel.y - t.vy) * ny + (h.vel.z - t.vz) * nz);
+      // Where players cannot hurt each other, that goes for flying into someone too: they are pushed apart.
+      const safe = !!g.open && !g.open.pvp;
       // A ground vehicle's rotorN is its engine speed, not blades.
       const mySpin = h.kind !== 'ground' && h.rotorN > 0.4, theirSpin = !peerGround && p.rotorN > 0.4;
-      if (closing > PVP.crashSpeed || mySpin || theirSpin) {
+      if (!safe && (closing > PVP.crashSpeed || mySpin || theirSpin)) {
         h.takeHit(2, `Mid-air collision with ${p.name}`, 1);
         return;
       }
@@ -960,7 +1049,7 @@ export class Multiplayer {
   /** On foot, a hull that comes on fast kills; a slow one only pushes (solidPeers). Rotors turn overhead. */
   private runOver(): void {
     const g = this.game, b = g.foot.body!;
-    if (g.foot.riding) return;
+    if (g.foot.riding || (g.open && !g.open.pvp)) return;
     for (const p of this.peers.values()) {
       if (!p.shown || p.kind === 'foot') continue;
       const dx = b.pos.x - p.x, dy = b.pos.y - p.y, dz = b.pos.z - p.z;
@@ -970,7 +1059,7 @@ export class Multiplayer {
       // How fast the hull comes at them, along the line between.
       const d = Math.hypot(dx, dz) || 1, closing = ((p.vx - b.vel.x) * dx + (p.vz - b.vel.z) * dz) / d;
       if (closing < PVP.crashSpeed) continue;
-      this.lastHit = p.team === g.team && g.match ? this.lastHit : { id: p.id, at: performance.now() / 1000 };
+      this.lastHit = g.friend(p.team) ? this.lastHit : { id: p.id, at: performance.now() / 1000 };
       b.takeHit(2, `Run over by ${p.name}`);
       return;
     }
@@ -986,9 +1075,16 @@ export class Multiplayer {
     const g = this.game, c = g.env.colliders, h = g.sim.body;
     c.clearMoving();
     if (g.mode !== 'fly' || !g.ready) return;
+    const safe = !!g.open && !g.open.pvp;
     for (const p of this.peers.values()) {
+      for (const v of p.parked) {
+        const h = kindOf(v.spec) === 'heli' ? v.spec.body.height * 0.72 : v.spec.body.height;
+        if (Math.hypot(v.x - g.sim.body.pos.x, v.z - g.sim.body.pos.z) < SOLID_RANGE) c.addMoving(v.x, v.y, v.z, v.spec.body.width / 2, h / 2, v.spec.body.length / 2, v.heading);
+      }
       // People get out of the way.
       if (!p.shown || p.kind === 'foot' || p.id === g.foot.riding) continue;
+      // Where players cannot hurt each other, only one standing still is solid.
+      if (safe && (!p.onGround || Math.hypot(p.vx, p.vz) > SEATS.slow)) continue;
       const dx = h.pos.x - p.x, dy = h.pos.y - p.y, dz = h.pos.z - p.z;
       if (dx * dx + dz * dz > SOLID_RANGE * SOLID_RANGE) continue;
       const cos = Math.cos(p.heading), sin = Math.sin(p.heading);
@@ -1012,6 +1108,7 @@ export class Multiplayer {
       target: { id: p.id, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 3, alive: false },
       team: 0, known: false, poseAt: -Infinity, vehicle: 'medium', kind: 'heli',
       man: { arm: 0, pitch: 0, kneel: 0, roped: false, phase: 0, dead: -1 },
+      parked: [],
     };
     this.peers.set(p.id, peer);
     // Someone new: the player running the match tells them what has become of the buildings.
@@ -1021,6 +1118,7 @@ export class Multiplayer {
 
   private removePeer(p: Peer): void {
     p.view?.dispose();
+    for (const v of p.parked) v.view.dispose();
     this.peers.delete(p.id);
     this.game.combat.dropRemote(p.id);
     this.threats = this.threats.filter((t) => t.from !== p.id);
@@ -1277,6 +1375,7 @@ export class Multiplayer {
       pose.tailRotorOk = (sample.f & Flag.TailOk) !== 0;
       peer.view.update(pose);
     }
+    this.drawParked();
     this.fleet.update(dt, g.sky.daylight, g.engine.timeUniform.value, g.mode !== 'fly' || !g.ready);
   }
 }

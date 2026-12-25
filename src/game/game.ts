@@ -46,6 +46,7 @@ import { KeyboardInput } from './input';
 import { FieldRepair, Resupply, type SupplyEvent } from './resupply';
 import { Spotting } from './spotting';
 import { SquadMatch } from './squadMatch';
+import { SquadShare } from './squadShare';
 import { Transport, type TransportEvent } from './transport';
 import { WeatherSystem } from './weather';
 import { WorldEnvironment } from './worldEnv';
@@ -78,6 +79,8 @@ export interface GameOptions {
   hour?: number;
   /** The endless open world, or the bounded multiplayer battlefield. */
   map?: MapKind;
+  /** The open world, with others allowed in: whether the players can hurt each other. */
+  open?: { pvp: boolean };
 }
 
 /** What sort of place a start is: it decides how each kind of vehicle starts there. */
@@ -95,6 +98,8 @@ export interface SpawnPoint {
   kind?: StartKind;
   /** Start in the air this high above the point. */
   air?: number;
+  /** Start by this player (their id), wherever they are by then. */
+  by?: number;
 }
 
 /** A start offered on the Deploy page. */
@@ -133,6 +138,19 @@ const BACK_IN = 40;
 
 /** Ground vehicles aim through the middle of the screen (the camera looks where the gun should). */
 export const AIM_NDC_GROUND = 0.04;
+
+/** Another player who is out in the world. */
+export interface Fellow {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+}
+
+/** A little way behind someone, facing as they do. */
+const behind = (p: Fellow) => ({ x: p.x - Math.sin(p.heading) * 140, z: p.z + Math.cos(p.heading) * 140, heading: p.heading });
 
 /** Top-level orchestration: owns the world, the simulation and the renderer, and runs the frame loop. */
 export class Game {
@@ -270,10 +288,14 @@ export class Game {
   onNet: ((dt: number) => void) | null = null;
   /** The other players, for a medic or an engineer among them (set by Multiplayer). */
   mates: (() => Iterable<Helper>) | null = null;
+  /** A singleplayer world others may join: whether the players in it can hurt each other. Null in a match, and alone. */
+  readonly open: { pvp: boolean } | null;
+  /** Its squads, shared with whoever is here. */
+  readonly share: SquadShare | null;
   /** Medics and engineers at work on and near this player. */
   readonly aid = new Aid();
   /** Where everyone else in the match is, so a start can keep clear of them (set by Multiplayer). */
-  others: (() => { x: number; y: number; z: number }[]) | null = null;
+  others: (() => Fellow[]) | null = null;
   /** Events from other pilots' worlds, shown with this frame's combat effects. */
   readonly injected: CombatEvent[] = [];
 
@@ -341,7 +363,9 @@ export class Game {
       dug: () => { this.craters.version++; },
     });
     this.craters.deep = (x, z) => this.nukes.dig(x, z);
-    this.feltKey = opts.map === 'arena' ? null : `heli-sim.felled2.${opts.seed}`; // 2: tree grid step changed, so old keys name other trees
+    this.open = opts.open ?? null;
+    // (With others about, the trees are the same for everyone: none are down from before.)
+    this.feltKey = opts.map === 'arena' || this.open ? null : `heli-sim.felled2.${opts.seed}`; // 2: tree grid step changed, so old keys name other trees
     this.loadFelled();
     this.props = new PropSystem(this.engine, this.pool, {
       onStructures: (key, cell) => {
@@ -399,9 +423,10 @@ export class Game {
     this.supply = new Resupply(this.world);
     this.holds = new Holds(this.squads, this.combat);
     this.rescues = new Rescues(this.squads, this.world, (x, z, range) => this.supply.near(x, z, range));
+    this.share = this.open ? new SquadShare(this.squads, this.squadFight, this.transport) : null;
     this.spotting = new Spotting(this.squads, this.combat);
     this.foot = new OnFoot(this);
-    this.ropeView = new RopeView(this.engine, () => (this.squadMatch ? [this.transport.ropes, this.playerRopes, ...this.squadMatch.ropes()] : [this.transport.ropes, this.playerRopes]));
+    this.ropeView = new RopeView(this.engine, () => [this.transport.ropes, this.playerRopes, ...(this.squadMatch ?? this.share)?.ropes() ?? []]);
     this.supplyView = new SupplyView(this.engine, this.supply, (x, z) => Math.max(0, this.world.height(x, z)));
     this.airfieldView = new AirfieldView(this.engine, this.world);
     this.weather = new WeatherSystem(opts.seed, opts.weather ?? 'auto', opts.hour ?? -1);
@@ -498,7 +523,7 @@ export class Game {
       }));
       const best = pads.findIndex((p) => p.preferred);
       pads.forEach((p, i) => (p.preferred = i === (best >= 0 ? best : 0)));
-      return [...pads, { x: o.x, z: o.z, heading: o.heading, name: 'Free flight', kind: 'air', air: 300, meta: 'Airborne, 300 m' }];
+      return [...this.besideFriends(300), ...pads, { x: o.x, z: o.z, heading: o.heading, name: 'Free flight', kind: 'air', air: 300, meta: 'Airborne, 300 m' }];
     }
     if (kind === 'foot') return this.footStarts();
     const sites = suppliesNear(this.world, o.x, o.z, START_RANGE[kind]).filter((s) => s.serves === kind && s.spawn);
@@ -508,10 +533,35 @@ export class Game {
       meta: `${kind === 'jet' ? 'Runway' : 'Motor pool'} · ${km(dist(s))}`,
     }));
     if (list[0]) list[0].preferred = true;
-    if (kind === 'jet') list.push({ x: o.x, z: o.z, heading: o.heading, name: 'Air start', kind: 'air', air: 700, meta: 'Airborne, 700 m' });
+    if (kind === 'jet') list.push({ x: o.x, z: o.z, heading: o.heading, name: 'Air start', kind: 'air', air: 700, meta: 'Airborne, 700 m' }, ...this.besideFriends(700));
     else list.push({ x: o.x, z: o.z, heading: o.heading, name: `Road near ${o.name ?? 'the start'}`, kind: 'road', meta: 'Nearest clear road' });
     if (!list.some((s) => s.preferred)) list[0].preferred = true;
     return list;
+  }
+
+  /** In a shared world: in the air behind each player on this one's side. The world has no edge, and they may be anywhere in it. */
+  private besideFriends(air: number): StartPoint[] {
+    if (!this.friend(this.team)) return [];
+    return (this.others?.() ?? []).map((p) => ({ ...behind(p), name: `With ${p.name}`, kind: 'air', air, by: p.id, meta: `Airborne, ${air} m · ${(Math.hypot(p.x - this.anchor.x, p.z - this.anchor.z) / 1000).toFixed(1)} km` }));
+  }
+
+  /**
+   * In a shared world others may stand where this start is. Beside them, then: helicopters in a
+   * hover over the pad, others further along or a little to one side.
+   */
+  private clearOfOthers(data: VehicleSpec, at: SpawnPoint): { spot: SpawnPoint; up: number } {
+    const others = this.others?.() ?? [], kind = kindOf(data);
+    if (!this.share || !others.length) return { spot: at, up: 0 };
+    const friend = at.by ? others.find((p) => p.id === at.by) : null;
+    if (friend) at = { ...at, ...behind(friend) };
+    const air = at.air ?? (kind === 'jet' && at.kind !== 'runway' ? 700 : 0), base = (p: SpawnPoint) => (p.y ?? Math.max(0, this.env.ground(p.x, p.z))) + air;
+    const [side, ahead, gap] = air ? [70, 0, 60] : kind === 'jet' ? [0, 60, 40] : kind === 'foot' ? [2.5, 0, 2] : [14, 0, 10];
+    const along = (k: number): SpawnPoint => {
+      const s = ((k + 1) >> 1) * (k & 1 ? 1 : -1) * side, f = k * ahead, c = Math.cos(at.heading), n = Math.sin(at.heading);
+      return k ? { ...at, x: at.x + c * s + n * f, z: at.z + n * s - c * f } : at;
+    };
+    if (kind === 'heli' && !air) return Match.clearStart(1, 6, 28, 24, () => at, base, others);
+    return Match.clearStart(8, air ? 3 : 1, 60, gap, along, base, others, () => 0);
   }
 
   /** Where a soldier can start: what their side holds first, then its bases. */
@@ -730,7 +780,7 @@ export class Game {
     if (!s || Math.hypot(s.x - at.x, s.z - at.z) > 150) {
       // Squads out in the field do not follow; those holding a compound, waiting for help or close to the new place stay.
       for (const q of [...this.squads.squads]) {
-        if (!q.team && !q.stranded && Math.hypot(q.x - at.x, q.z - at.z) > 1500 && !this.holds.has(q)) this.squads.remove(q.id);
+        if (!q.team && !q.stranded && !q.remote && Math.hypot(q.x - at.x, q.z - at.z) > 1500 && !this.holds.has(q)) this.squads.remove(q.id);
       }
       this.squadHome = { x: at.x, z: at.z, heading: at.heading, placed: false };
     }
@@ -756,8 +806,9 @@ export class Game {
 
   /** Squads missing at home: two belong there, as long as there are not too many out in the field. */
   private homeWant(h: { x: number; z: number }): number {
-    const ours = this.squads.squads.filter((q) => q.team === 0 && !q.stranded);
-    const here = ours.filter((q) => Math.hypot(q.x - h.x, q.z - h.z) < 150).length, aboard = this.transport.aboard.length;
+    const ours = this.squads.squads.filter((q) => q.team === 0 && !q.stranded && !q.remote);
+    // (Another player's at the same home will do as well.)
+    const here = this.share?.standing(0, h.x, h.z, 150) ?? ours.filter((q) => Math.hypot(q.x - h.x, q.z - h.z) < 150).length, aboard = this.transport.aboard.length;
     const free = ours.filter((q) => !this.holds.has(q)).length;
     return Math.min(2 - here, TRANSPORT.most - free - aboard, TRANSPORT.all - ours.length - aboard);
   }
@@ -827,12 +878,13 @@ export class Game {
   deploy(data: VehicleSpec, at: SpawnPoint): void {
     if (canTransform(data.id)) data = VEHICLES[data.id]!;
     this.life = 0;
+    const { spot: open, up } = this.clearOfOthers(data, at);
     this.foot.forget();
     this.foot.clearParked(this.match ? null : at);
     if (isFoot(data)) {
       const m = this.match, held = m && at.zone !== undefined && m.state.owners[at.zone] === this.team;
       // A match: a zone the team still holds, or its base. Never anywhere else.
-      const from = !m ? at : held ? this.zoneSpot(at.zone!) : this.footStarts().find((s) => s.zone === undefined)!;
+      const from = !m ? open : held ? this.zoneSpot(at.zone!) : this.footStarts().find((s) => s.zone === undefined)!;
       if (m) this.supply.home = null;
       this.spawn(data, from);
       if (!m && at.kind === 'pad') this.setSquadHome(at);
@@ -867,17 +919,17 @@ export class Game {
       return;
     }
     const kind = kindOf(data);
-    if (at.air) this.spawn(data, at, at.air, kind === 'jet' ? 230 : 0);
+    if (at.air) this.spawn(data, open, at.air + up, kind === 'jet' ? 230 : 0);
     else if (kind === 'jet') {
-      if (at.kind === 'runway') this.spawn(data, at);
-      else this.spawn(data, at, 700, 230);
+      if (at.kind === 'runway') this.spawn(data, open);
+      else this.spawn(data, open, 700 + up, 230);
     } else if (kind === 'ground') {
-      const from = at.kind === 'garage' ? at : this.groundSpawn(at);
+      const from = at.kind === 'garage' ? open : this.groundSpawn(open);
       this.spawn(data, from);
       if (data.squads) this.setSquadHome(from);
     }
     else {
-      this.spawn(data, at);
+      this.spawn(data, at, up);
       this.setSupplyHome(at);
     }
     this.lastPad = at;
@@ -909,6 +961,11 @@ export class Game {
     rig.handover(this.renderPos, this.stillMotion.matches);
     this.radarLock = false;
     this.onReshape?.();
+  }
+
+  /** Whether players of this team are on this player's side: the same team in a match; in a world others have joined, everyone, unless they may fight. */
+  friend(team: Team): boolean {
+    return this.match ? team === this.team : !!this.open && !this.open.pvp;
   }
 
   /** Play this match from now on. */
@@ -967,6 +1024,8 @@ export class Game {
   private frameInner(dt: number): void {
     let h = this.sim.body;
     const live = !this.paused && this.ready && this.mode === 'fly';
+    // With other players here the squads carry on whatever this one is doing.
+    const going = live || !!this.squadMatch || (this.ready && !!this.share && !!this.combat.company);
     this.craters.clock += dt;
     this.craterSweep -= dt;
     if (this.craterSweep <= 0) {
@@ -993,8 +1052,8 @@ export class Game {
       this.supply.update(dt, h, this.combat);
       this.fieldRepair.update(dt, h, this.combat.perk);
       this.aid.update(dt, {
-        me: h, spec: this.aircraft, team: this.team, riding: !!this.foot.riding, mates: this.match ? this.mates?.() ?? null : null,
-        squads: this.squads.squads, revive: this.match || this.online ? null : (q) => this.squads.revive(q), parked: this.foot.parked,
+        me: h, spec: this.aircraft, team: this.team, riding: !!this.foot.riding, mates: this.friend(this.team) ? this.mates?.() ?? null : null,
+        squads: this.squads.squads, revive: this.match ? null : (q) => (this.share ? this.share.raise(q) : this.squads.revive(q)), parked: this.foot.parked,
       });
     } else {
       this.supply.update(0, h, this.combat);
@@ -1059,22 +1118,25 @@ export class Game {
     this.updateNuke(burning);
     this.updateWeather(live || this.mode === 'menu' || this.onNet ? dt : 0, w.y);
     this.updateEffects(live ? dt : 0, dt);
-    if (this.ready && !this.match) this.placeHomeSquads(live ? dt : 0);
-    if (this.ready && !this.match && !this.online) this.garrisons.update(live ? dt : 0, this.renderPos.x, this.renderPos.z);
+    if (this.ready && !this.match && (!this.share || this.share.settled)) {
+      this.placeHomeSquads(live ? dt : 0);
+      this.garrisons.update(going ? dt : 0, this.renderPos.x, this.renderPos.z);
+    }
     if (live) this.transport.update(dt, h, this.sim.actions.isHeld('troops'), this.combat.perk, this.supply.status.serving);
-    if (live && this.ready && !this.match && !this.online) {
+    if (going && this.ready && !this.match) {
       this.assault.update(dt);
-      this.holds.man = this.foot.body && !this.foot.riding && !h.destroyed ? h.pos : null;
+      this.holds.man = live && this.foot.body && !this.foot.riding && !h.destroyed ? h.pos : null;
       this.holds.update(dt);
+    }
+    if (live && this.ready && !this.match) {
       this.rescues.update(dt, { x: h.pos.x, z: h.pos.z, can: this.kind === 'heli' && !!this.aircraft.squads, aboard: this.transport.aboard, served: this.supply.status.serving }, this.supply.all);
       this.markRescue(dt);
     }
     this.transportEvents = this.transport.takeEvents().concat(this.assault.takeEvents(), this.holds.takeEvents(), this.rescues.takeEvents());
-    // A match's squads carry on whatever this player is doing.
-    this.squads.update(live || this.squadMatch ? dt : 0);
+    this.squads.update(going ? dt : 0);
     if (this.mode === 'fly') this.spotting.update(dt, this.player.x, this.player.y, this.player.z, this.player.alive);
     this.foot.after(dt, live);
-    this.squadView.update(live || this.squadMatch ? dt : 0, w);
+    this.squadView.update(going ? dt : 0, w);
     this.squadView.people.length = 0;
     this.ropeView.update();
     this.terrain.update(w.x, w.y, w.z);
@@ -1502,7 +1564,7 @@ export class Game {
       this.barrelMark.on = false;
     }
     if (live) c.update(dt, p, inp, true);
-    else if ((this.mode === 'menu' || this.squadMatch) && dt > 0) c.update(dt, p, inp, false);
+    else if ((this.mode === 'menu' || this.squadMatch || c.shared) && dt > 0) c.update(dt, p, inp, false);
     this.combatEvents = c.takeEvents();
     for (const e of this.combatEvents) {
       if (e.type === 'bombRelease') this.bayTimer = 4;
@@ -2030,8 +2092,9 @@ export class Game {
       if (this.life < b.t || r > NUKE.reach) b.met = r > NUKE.reach ? b.shock > r : true;
       else if (r <= to && this.mode === 'fly' && !h.destroyed) {
         b.met = true;
-        const s = shockAt(r);
         this.rig.kick(r < NUKE.kill ? 1.6 : 1.2);
+        if (this.spared(b)) return this.nukeRuin(b, from, hit, at);
+        const s = shockAt(r);
         // Thrown outward and tumbled, hard enough that it has to be flown out of.
         const k = s.push / Math.max(1, r);
         h.vel.x += (h.pos.x - b.x) * k;
@@ -2045,6 +2108,16 @@ export class Game {
         if (s.harm > 0 && !this.foot.riding) h.takeHit(s.harm, r < NUKE.fireball ? 'Vaporised by a nuclear blast' : 'Killed by a nuclear blast', s.harm > 1 ? 1 : 0);
       }
     }
+    this.nukeRuin(b, from, hit, at);
+  }
+
+  /** Where players cannot hurt each other, somebody else's nuclear bomb shakes this one and no more. */
+  spared(b: { mine: boolean }): boolean {
+    return !b.mine && !!this.open && !this.open.pvp;
+  }
+
+  /** What the shock does to everything else that lives or stands there. */
+  private nukeRuin(b: NukeBlast, from: number, hit: (d: number) => boolean, at: (x: number, y: number, z: number) => number): void {
     if (from >= NUKE.kill) return;
     for (const q of [...this.squads.squads]) for (let k = 0; k < q.soldiers.length; k++) {
       const m = q.soldiers[k];
@@ -2052,7 +2125,7 @@ export class Game {
     }
     // In a match, what stands at the compounds is everyone's: each game brings its own down.
     for (const c of this.combat.compounds.values()) if (!c.destroyed && hit(at(c.site.x, c.site.y, c.site.z))) this.combat.destroyCompound(c, this.online || !b.mine);
-    for (const p of this.foot.parked) if (!p.sim.body.destroyed && hit(at(p.sim.body.pos.x, p.sim.body.pos.y, p.sim.body.pos.z))) p.sim.body.takeHit(3, 'Killed by a nuclear blast', 1);
+    if (!this.spared(b)) for (const p of this.foot.parked) if (!p.sim.body.destroyed && hit(at(p.sim.body.pos.x, p.sim.body.pos.y, p.sim.body.pos.z))) p.sim.body.takeHit(3, 'Killed by a nuclear blast', 1);
   }
 
   /** The shock of a burst reached this player (set by Multiplayer: whose bomb it was decides who gets the credit). */

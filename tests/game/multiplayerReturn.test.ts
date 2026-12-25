@@ -60,6 +60,9 @@ function harness(mode: 'ctf' | 'koth' = 'ctf', buildings = new BuildingDamage(ne
     combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], extraIncoming: 0, dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {}, takeEvents: () => [] },
     weather: { revision: 0, skip() {} },
     team: 0 as 0 | 1,
+    friend(t: number) {
+      return t === this.team;
+    },
     mode: 'menu',
     ready: true,
     match,
@@ -96,6 +99,7 @@ describe('a host returning from a long hidden spell, through Multiplayer.update'
       combat: { recordShots: false, pilots: [] as unknown[], firedRounds: [], extraIncoming: 0, dropRemote() {}, applyRemotePart() {}, applyRemoteCompound() {}, takeEvents: () => [] },
       weather: { revision: 0, skip() {} },
       team: 0,
+      friend: (t: number) => t === 0,
       mode: 'menu',
       ready: true,
       match,

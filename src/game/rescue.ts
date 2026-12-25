@@ -73,6 +73,11 @@ export class Rescues {
       this.look(p);
       return;
     }
+    // Another player has picked it up since: it is in their hands.
+    if (q.remote) {
+      this.over(null, RESCUE.next);
+      return;
+    }
     const aboard = p.aboard.includes(q), here = aboard || this.sim.get(q.id) === q;
     const dist = Math.hypot(q.x - p.x, q.z - p.z);
     if (!q.alive || !here) {
@@ -172,7 +177,7 @@ export class Rescues {
     if ((this.mend += dt) < TRANSPORT.mend) return;
     this.mend = 0;
     for (const q of this.sim.squads) {
-      if (q.team || !q.alive || q.ride || q.target || count(q.alive) === SQUAD.size) continue;
+      if (q.team || q.remote || !q.alive || q.ride || q.target || count(q.alive) === SQUAD.size) continue;
       if (at(sites, q.x, q.z)) this.sim.revive(q);
     }
   }
