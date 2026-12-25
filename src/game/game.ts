@@ -305,6 +305,7 @@ export class Game {
   private readonly tmpQ = new THREE.Quaternion();
   private readonly dust = new THREE.Color(0.55, 0.48, 0.36);
   private dustTimer = 0;
+  private readonly foam = { smoke: 0, fire: 0, foam: 0 };
   private readonly camPrev = { x: 0, y: 0, z: 0 };
   private readonly camVel = { x: 0, y: 0, z: 0 };
   private discX = 0;
@@ -1775,8 +1776,9 @@ export class Game {
         if (!s) return;
         w.obj.position.y = w.y + (s.compression - run.stroke * 0.6);
         w.obj.rotation.x = -s.spin;
-        if (w.steers) w.obj.rotation.y = -b.steer * b.data.perf.turn * (Math.PI / 180) * 0.8;
+        if (w.steers) w.obj.rotation.y = -b.steer * w.steers * b.data.perf.turn * (Math.PI / 180) * 0.8;
       });
+      if (b.afloat && b.engine === 'running') for (const s of m.screws ?? []) s.rotation.z -= dt * (b.throttle < 0 ? -1 : 1) * (3 + 20 * Math.abs(b.throttle));
       // Search radars turn while there is power.
       if (b.engine === 'running' && !b.destroyed) for (const s of m.spinners ?? []) s.rotation.y += dt * 2.6;
       // Rotary guns spin up while firing and run down after.
@@ -1816,6 +1818,7 @@ export class Game {
     }
     this.camPrev.x = w.x; this.camPrev.y = w.y; this.camPrev.z = w.z;
     const W = this.weather;
+    if (h instanceof GroundVehicle && h.wet > 0.12 && simDt > 0) this.effects.wake(this.foam, p.x, p.z, Math.sin(h.att.heading), -Math.cos(h.att.heading), h.vel.x, h.vel.z, [h.data.body.length / 2, h.data.body.width / 2], simDt);
     this.effects.update({
       dt: simDt,
       hubX, hubY, hubZ,

@@ -351,6 +351,16 @@ export class World {
         out.b += (0.27 - out.b) * k;
       }
     }
+    // River landings: a bare gravel slip down to the water.
+    const slip = this.arena?.landingAt(x, z) ?? 0;
+    if (slip > 0) {
+      out.trees *= 1 - Math.min(1, slip * 2);
+      const k = slip * 0.85;
+      out.r += (0.5 - out.r) * k;
+      out.g += (0.46 - out.g) * k;
+      out.b += (0.38 - out.b) * k;
+      out.rock *= 1 - k;
+    }
     // Airfields: mown grass, no trees, anywhere near the graded ground.
     const air = this.runwayAt(x, z);
     if (air) {

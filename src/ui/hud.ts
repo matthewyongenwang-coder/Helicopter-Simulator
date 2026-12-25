@@ -32,6 +32,8 @@ export interface HudState {
     reload?: number;
     shell?: string;
     shellsLeft?: string;
+    /** In the water: swimming, or in deeper than it should be. */
+    water?: 'afloat' | 'deep' | null;
   };
   /** The Osprey: its shape (null for everything else). */
   shape?: FormState | null;
@@ -361,6 +363,7 @@ export class Hud {
     if (isHeli(s.aircraft)) {
       if (s.brake && s.tel.onGround && s.aircraft.gear.type === 'wheels' && s.engine === 'running') items.push(['info', 'Wheel brake']);
     } else if (v && !s.destroyed) {
+      if (v.water) items.push(v.water === 'afloat' ? ['info', 'Swimming'] : ['warning', 'Deep water · turn back']);
       if (v.fbwOff) items.push(['warning', 'FBW OFF']);
       if (v.stall) items.push(['warning blink', 'Stall']);
       if (v.gearDown === false && s.tel.radarAlt < 60 && s.tel.verticalSpeed < -2 && s.tel.airspeed < 110) items.push(['warning', 'Gear up']);

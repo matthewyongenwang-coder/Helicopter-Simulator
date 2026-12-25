@@ -1205,7 +1205,7 @@ export class CrewStation {
 
   constructor(private c: CrewGeo, private ring: { y: number; z: number }) {
     const cls = c.cls;
-    const white = cls === 'mbt' || cls === 'ifv';
+    const white = cls === 'mbt' || cls === 'ifv' || cls === 'lav';
     const kit = (this.kit = new Kit(1, {
       panel: 0x3a3f3a, trim: white ? 0x7c7a70 : 0x4a5246, wall: white ? 0xb4b0a2 : 0x56604f, frame: 0x2a2d2a,
       floor: 0x2b2d2b, seat: 0x2f3329, cushion: 0x262a22, strap: 0x5e5a44,
@@ -1215,7 +1215,7 @@ export class CrewStation {
     this.group = kit.group;
     this.breech.position.set(0, c.gunY, 0);
     kit.group.add(this.breech);
-    if (cls === 'mbt' || cls === 'ifv') this.turretInterior();
+    if (white) this.turretInterior();
     else if (cls === 'light') this.ringMount();
     else this.fireControlCab();
     kit.finish();

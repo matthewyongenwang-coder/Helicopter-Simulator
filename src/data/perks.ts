@@ -141,6 +141,10 @@ export const PERKS: Record<string, Perk[]> = {
     { name: 'TOW crew', text: 'Reloads the TOW launcher 35% faster.', effects: { launchInterval: 0.65 } },
     { name: 'Quick resupply', text: 'Garages turn you around 50% faster.', effects: { resupply: 1.5 } },
   ],
+  lav: [
+    { name: 'Wide berth', text: 'Enemy machine guns and flak hold fire until you are within 70% of their range.', effects: { spotRange: 0.7 } },
+    { name: 'Landing party', text: 'Garages turn you around 35% faster, and the crew patches the hull up to 40% health after 12 s without taking a hit.', effects: { resupply: 1.35, fieldRepairTo: 0.4, fieldRepairRate: 0.012, fieldRepairDelay: 12 } },
+  ],
   spaa: [
     { name: 'Fire-control radar', text: 'The radar lays your rounds on the lead from 60% farther off it.', effects: { gunLead: 1.6 } },
     { name: 'Camouflage netting', text: 'Missiles aimed at you lock from only 75% of their range.', effects: { seekerRange: 0.75 } },

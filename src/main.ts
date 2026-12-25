@@ -633,6 +633,7 @@ function vehicleInstruments() {
     const C = c.loadout.cannon;
     return {
       throttle: b.throttle, turretYaw: b.turretYaw,
+      water: b.afloat ? 'afloat' as const : !b.data.swim && b.wet > 0.3 ? 'deep' as const : null,
       reload: C ? c.reloading / C.reload : 0,
       shell: C ? C.shells[c.shell].name : c.loadout.artillery ? 'Rockets' : isAdminVehicle(game.aircraft.id) ? 'Miniguns' : c.loadout.gun?.name,
       shellsLeft: C ? `${c.shellsLeft[c.shell]} left` : c.loadout.artillery ? `${c.rocketsLeft} + ${c.heavyLeft}` : c.loadout.gun ? `${c.gunAmmo}` : `${c.missilesLeft} msl`,

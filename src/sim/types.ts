@@ -59,6 +59,8 @@ export interface Environment {
    * ground under them (or a roof far overhead) being returned instead.
    */
   surface(x: number, z: number, y: number, out: SurfaceHit): void;
+  /** Height of the solid ground at (x, z), under the water where there is some. */
+  bed(x: number, z: number): number;
   /** Wind velocity (world, m/s) including gusts at a point and time. */
   wind(x: number, y: number, z: number, t: number, out: Vec3): void;
   /** Air density, kg/m³. */

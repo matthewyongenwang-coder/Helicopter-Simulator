@@ -454,6 +454,13 @@ Object.assign(LOADOUTS, {
     },
     flares: 0, salvo: 0, dispensers: [],
   },
+  lav: {
+    gun: {
+      name: '25 mm M242', caliber: 25, rate: 3.4, ammo: 630, speed: 1100, damage: 26, splash: 1.5, spread: 0.0015,
+      muzzles: [[0, 0, 0]], yawLimit: 0, pitchMin: 0, pitchMax: 0, tracerEvery: 2, pen: 65, onTurret: true,
+    },
+    flares: 0, salvo: 0, dispensers: [],
+  },
   spaa: {
     gun: {
       // Two six-barrel rotary guns: a wall of lighter rounds, laid by the radar onto the lead.

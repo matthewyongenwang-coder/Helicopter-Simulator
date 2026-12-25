@@ -30,6 +30,8 @@ export const HEAVY_START_X = 8000;
 export const HEAVY_AIR_HALF = 10000;
 /** Ground level of the field. */
 const BASE_Y = 24;
+/** River landings: half the width of the sloped part and how far it eases back into the bank either side, and how far it runs up from the middle of the river, m. */
+const LANDING = { half: 32, ease: 45, reach: 95 };
 /** How far from the middle each team's motor pool stands (the bases are 3 km out), and its set-back from the highway, m. */
 const MOTOR_POOL_X = 2050;
 const MOTOR_POOL_SET_BACK = 55;
@@ -91,6 +93,8 @@ export class Arena {
   readonly depots: Zone[] = [];
   /** Capture points: Domination uses all three, King of the Hill the middle one. */
   readonly points: Zone[] = [];
+  /** Where the river's steep banks slope down gently on both sides, for vehicles that swim: places along it (z). */
+  readonly landings: number[] = [];
   /** The ruined district: a centre and radius inside the city. */
   readonly ruins: { x: number; z: number; r: number };
   private flats: Flat[] = [];
@@ -183,6 +187,10 @@ export class Arena {
     this.depots.push({ id: 'sup3', name: 'Farm fuel depot', x: 900, z: -300 * flip, r: 55 });
     for (const s of [...this.supplies, ...this.depots]) this.flats.push({ x0: s.x - 60, z0: s.z - 60, x1: s.x + 60, z1: s.z + 60, y: 0, blend: 60 });
 
+    // Landings: one on each side of the city, and two farther out, all clear of the bridges.
+    const past = city.radius + 170;
+    this.landings.push(-3050, -2150, city.z - past, city.z + past, 2150, 3050);
+
     this.points.push({ id: 'A', name: 'Alpha', x: rx(-1700) + 320, z: -1700, r: 70 });
     this.points.push({ id: 'B', name: 'Bravo', x: city.x, z: city.z, r: 80 });
     this.points.push({ id: 'C', name: 'Charlie', x: rx(1700) - 320, z: 1700, r: 70 });
@@ -197,6 +205,19 @@ export class Arena {
   /** Centre line of the river at a given z. */
   riverX(z: number): number {
     return this.ra * Math.sin(z / 900 + this.rp) + 70 * this.nRiver.get(z / 600, 3.1);
+  }
+
+  /** How much of a river landing a place along the river is, 0–1. */
+  private landingAlong(z: number): number {
+    let k = 0;
+    for (const l of this.landings) k = Math.max(k, 1 - smoothstep(LANDING.half, LANDING.half + LANDING.ease, Math.abs(z - l)));
+    return k;
+  }
+
+  /** Is this the gravel of a river landing? 0–1. */
+  landingAt(x: number, z: number): number {
+    const k = this.landingAlong(z);
+    return k > 0 ? k * (1 - smoothstep(LANDING.reach - 10, LANDING.reach + 12, Math.abs(x - this.riverX(z)))) : 0;
   }
 
   /** Inside the ground battle area? (`margin` widens it.) */
@@ -252,7 +273,7 @@ export class Arena {
     const d = Math.abs(x - this.riverX(z));
     const valley = 1 - smoothstep(40, 300, d);
     e += (8 - e) * valley * 0.85 * (1 - rim * 0.5);
-    const channel = 1 - smoothstep(18, 38, d);
+    const channel = 1 - smoothstep(18, 38 + (LANDING.reach - 38) * this.landingAlong(z), d);
     e += (-3.5 - e) * channel;
     out.h = e;
     out.cont = Math.max(out.cont, 0.35);

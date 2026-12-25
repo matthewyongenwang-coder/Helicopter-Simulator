@@ -7,11 +7,22 @@ import { SurfaceKind, type ControlInput, type Environment } from './types';
 /** Engine power multiplier over the real figures in data/vehicles.ts, for pace across the map. */
 const POWER_GAIN = 2.4;
 
+/** In the water. */
+const WATER = {
+  /** How deep it may stand before the engine drowns: the centre of gravity this far under, as a share of its height. */
+  drown: 0.25,
+  /** How hard the propellers push, m/s², and the sideways drag of a hull all the way in, 1/s. */
+  thrust: 1.9,
+  side: 1.8,
+  /** The most the water slows anything that drives into it, m/s². */
+  most: 13,
+};
+
 interface Wheel {
   x: number;
   z: number;
-  /** Steers with the front axle. */
-  steers: boolean;
+  /** How far it steers, as a share of the front axle's lock. */
+  steers: number;
   /** Suspension compression, m (for drawing the road wheels). */
   compression: number;
   /** Wheel spin angle, rad. */
@@ -26,6 +37,9 @@ interface Wheel {
  * by steering its front wheels and leans and slides when pushed too hard.
  * The engine delivers its power up to the grip available. The turret and gun
  * slew toward a commanded aim at their real traverse and elevation rates.
+ *
+ * Wheels and tracks follow the bed under water. A vehicle that can swim floats once
+ * it is deep enough and is driven by its propellers and rudders; any other drowns.
  *
  * Controls: W/S throttle forward and back, A/D steer, Space brakes, J engine.
  */
@@ -42,6 +56,9 @@ export class GroundVehicle extends RigidBody {
   steer = 0;
   /** Engine speed 0–1 (idle ≈ 0.3), for sound. */
   rpm = 0;
+  /** How much of the hull is under water, 0–1, and whether it is swimming. */
+  wet = 0;
+  afloat = false;
   private startClock = 0;
   private readonly k: number;
   private readonly c: number;
@@ -54,11 +71,12 @@ export class GroundVehicle extends RigidBody {
   constructor(readonly data: GroundData, env: Environment) {
     super(env, data.fuel.capacity, data.mass.empty + data.mass.crew);
     const d = data, run = d.running;
-    for (const z of run.z) {
+    run.z.forEach((z, i) => {
+      const steers = d.tracked ? 0 : i === 0 ? 1 : i < (run.steered ?? 1) ? 0.6 : 0;
       for (const x of [-run.track / 2, run.track / 2]) {
-        this.wheels.push({ x, z, steers: !d.tracked && z === run.z[0], compression: 0, spin: 0, touching: false });
+        this.wheels.push({ x, z, steers, compression: 0, spin: 0, touching: false });
       }
-    }
+    });
     const m = this.mass();
     const n = this.wheels.length;
     // Springs that sit at 60 % of their travel under the vehicle's own weight.
@@ -91,7 +109,8 @@ export class GroundVehicle extends RigidBody {
     super.spawn(o);
     this.turretYaw = 0;
     this.gunPitch = 0;
-    this.throttle = this.steer = 0;
+    this.throttle = this.steer = this.wet = 0;
+    this.afloat = false;
     this.engine = 'running';
     this.rpm = 0.3;
     this.rotorN = 0.3;
@@ -176,7 +195,7 @@ export class GroundVehicle extends RigidBody {
     for (const w of this.wheels) {
       const r = this.toWorld(w.x, run.y, w.z, this.r).sub(this.pos);
       const wx = this.pos.x + r.x, wy = this.pos.y + r.y, wz = this.pos.z + r.z;
-      this.env.surface(wx, wz, wy + 0.5, this.hit);
+      this.footing(wx, wz, wy + 0.5);
       // Bottom of the wheel at full droop.
       const droop = run.stroke * 0.6;
       const bottom = wy - run.radius - droop;
@@ -200,7 +219,7 @@ export class GroundVehicle extends RigidBody {
       // Wheel axes on the ground plane (front wheels steered).
       let fx = fwd.x, fz = fwd.z;
       if (w.steers && steerAngle !== 0) {
-        const c = Math.cos(steerAngle), s = Math.sin(steerAngle);
+        const c = Math.cos(steerAngle * w.steers), s = Math.sin(steerAngle * w.steers);
         fx = fwd.x * c + right.x * s;
         fz = fwd.z * c + right.z * s;
       }
@@ -240,9 +259,11 @@ export class GroundVehicle extends RigidBody {
       const most = 0.55 * load * d.body.length * 0.25;
       this.M.y += clamp(this.Iyy * 6 * (want - this.omega.y), -most, most);
     } else if (touching) this.M.y -= this.omega.y * this.Iyy * 0.1;
+    this.swim(m, vFwd, running);
     touching += this.hullContacts(m);
     const t = this.tel;
-    t.onGround = touching > 0;
+    // Afloat counts as down: it is not flying.
+    t.onGround = touching > 0 || this.afloat;
     t.gearLoad = load / (m * G);
     t.collective = this.throttle;
     t.torque = Math.abs(this.throttle);
@@ -255,9 +276,61 @@ export class GroundVehicle extends RigidBody {
     if (this.impact > 2) this.noteImpact(this.impact);
     if (this.impact > d.damage.crash) this.destroy('Wrecked');
     else if (this.impact > d.damage.hardLanding) this.takeHit(((this.impact - d.damage.hardLanding) / (d.damage.crash - d.damage.hardLanding)) * 0.4, 'Wrecked');
-    // Under water the engine drowns.
-    if (this.hit.kind === SurfaceKind.Water && this.pos.y < -d.body.height * 0.4) this.destroy('Drowned');
     this.slewTurret(dt);
+  }
+
+  /** Wheels, tracks and hull stand on the bed, not on the water. */
+  protected override footing(x: number, z: number, y: number): void {
+    const h = this.hit, env = this.env;
+    env.surface(x, z, y, h);
+    if (h.kind !== SurfaceKind.Water) return;
+    const e = 0.5, dx = env.bed(x + e, z) - env.bed(x - e, z), dz = env.bed(x, z + e) - env.bed(x, z - e), l = Math.hypot(dx, 1, dz);
+    h.height = Math.min(h.height, env.bed(x, z));
+    h.nx = -dx / l;
+    h.ny = 1 / l;
+    h.nz = -dz / l;
+    h.kind = SurfaceKind.Terrain;
+  }
+
+  /** The water's hold on the hull: it drags, it lifts one that floats and lets it be steered across, and it drowns the rest. */
+  private swim(m: number, vFwd: number, running: boolean): void {
+    const d = this.data, S = d.swim, h = this.hit;
+    this.env.surface(this.pos.x, this.pos.z, this.pos.y, h);
+    const centre = h.kind === SurfaceKind.Water ? h.height : -Infinity;
+    // Six points round the hull at the waterline, each holding up its share of the weight when it is level with the water.
+    const line = S?.line ?? d.running.y + d.body.height * 0.4, draught = line - d.running.y - 0.2;
+    let wet = 0;
+    for (const sz of [-1, 0, 1]) for (const sx of [-1, 1]) {
+      const r = this.toWorld(sx * d.body.width * 0.42, line, sz * d.body.length * 0.42, this.r).sub(this.pos);
+      const y = this.pos.y + r.y;
+      this.env.surface(this.pos.x + r.x, this.pos.z + r.z, y, h);
+      if (h.kind !== SurfaceKind.Water) continue;
+      // A light chop, out where it is deep enough to float.
+      const chop = S ? 0.045 * Math.sin(this.time * 1.9 + (this.pos.x + r.x) * 0.7) + 0.03 * Math.sin(this.time * 2.7 + (this.pos.z + r.z) * 0.9) : 0;
+      const under = clamp(1 + (h.height + chop - y) / draught, 0, 2);
+      wet += Math.min(1, under) / 6;
+      if (!S || this.destroyed || under <= 0) continue;
+      this.pointVel(r, this.v);
+      this.applyAt(0, Math.max(0, (m / 6) * (G * under - 4.5 * this.v.y * Math.min(1, under))), 0, r);
+    }
+    this.wet = wet;
+    this.afloat = !!S && wet > 0.7 && !this.destroyed;
+    if (wet > 0) {
+      const top = (S?.speedKmh ?? 12) / 3.6, vs = this.vel.dot(this.right);
+      const along = Math.min(WATER.most, WATER.thrust * (0.15 * Math.min(1, Math.abs(vFwd / top)) + 0.85 * (vFwd / top) ** 2)) * wet, side = Math.min(WATER.most, WATER.side * Math.abs(vs)) * wet;
+      this.F.addScaled(this.fwd, -m * along * Math.sign(vFwd));
+      this.F.addScaled(this.right, -m * side * Math.sign(vs));
+      if (S && wet > 0.35) {
+        // Propellers and rudders; it pivots slowly with no way on.
+        if (running) this.F.addScaled(this.fwd, m * WATER.thrust * this.throttle * (this.throttle < 0 ? 0.35 : 1) * wet);
+        const way = Math.max(Math.abs(this.throttle), Math.min(1, Math.abs(vFwd) / top));
+        const want = running ? -this.steer * S.turn * DEG * (0.35 + 0.65 * way) * (vFwd < -0.5 ? -1 : 1) : 0;
+        this.M.y += this.Iyy * 2.5 * wet * (want - this.omega.y);
+      } else this.M.y -= this.Iyy * wet * this.omega.y;
+      this.M.x -= this.Ixx * 1.2 * wet * this.omega.x;
+      this.M.z -= this.Izz * 1.2 * wet * this.omega.z;
+    }
+    if (!S && this.pos.y < centre - d.body.height * WATER.drown) this.destroy('Drowned');
   }
 
   /** Turn the turret and lift the gun toward the aim, at their real rates. */

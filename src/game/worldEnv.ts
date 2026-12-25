@@ -59,6 +59,10 @@ export class WorldEnvironment implements Environment {
     return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
   }
 
+  bed(x: number, z: number): number {
+    return this.ground(x, z);
+  }
+
   surface(x: number, z: number, y: number, out: SurfaceHit): void {
     const c = WorldEnvironment.CELL;
     const fx = x / c, fz = z / c;

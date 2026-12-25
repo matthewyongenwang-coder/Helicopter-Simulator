@@ -104,7 +104,7 @@ export interface JetData extends Common {
   };
 }
 
-export type GroundClass = 'mbt' | 'ifv' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc';
+export type GroundClass = 'mbt' | 'ifv' | 'lav' | 'spaa' | 'sam' | 'mlrs' | 'light' | 'apc';
 
 export interface GroundData extends Common {
   kind: 'ground';
@@ -113,7 +113,9 @@ export interface GroundData extends Common {
   engine: { powerKW: number };
   perf: { topSpeedKmh: number; reverseKmh: number; /** Pivot rate for tracks, deg/s; full lock steering angle for wheels. */ turn: number };
   /** Wheels or road wheels on each side, from front to back: z positions, the track width, and their height under the CG. */
-  running: { z: number[]; track: number; y: number; radius: number; stroke: number };
+  running: { z: number[]; track: number; y: number; radius: number; stroke: number; /** Axles that steer, from the front (1 if left out). */ steered?: number };
+  /** It swims: how fast, how quickly it turns (deg/s), and the height on its hull the water comes to, from the CG. */
+  swim?: { speedKmh: number; turn: number; line: number };
   turret: {
     /** Turret ring above the CG and along the hull. */
     y: number;
@@ -302,6 +304,24 @@ const ifv: GroundData = {
   armor: { front: 60, side: 30, rear: 25, top: 15 },
 };
 
+const lav: GroundData = {
+  id: 'lav', kind: 'ground', class: 'lav', tracked: false, name: 'LAV-25', designation: 'Light armored vehicle', role: 'Amphibious troop carrier',
+  blurb: 'Eight wheels, a 25 mm cannon and room for a squad. Drive it into a river or a lake and it swims across, where nothing else can follow. Thin armour and no answer to a tank.',
+  squads: 1,
+  door: { z: 3.6, ramp: true },
+  mass: { empty: 12600, maxTakeoff: 13700, crew: 270, payloadStd: 0 },
+  fuel: { capacity: 270, burnRated: 65, idleFraction: 0.22 },
+  body: { length: 6.39, width: 2.5, height: 2.69 },
+  damage: { fragility: 0.85, hardLanding: 7, crash: 21 },
+  engine: { powerKW: 330 },
+  perf: { topSpeedKmh: 145, reverseKmh: 40, turn: 30 },
+  running: { z: [-2.2, -1.08, 0.72, 1.84], track: 2.14, y: -0.6, radius: 0.52, stroke: 0.32, steered: 2 },
+  // Twice the real 10 km/h, so a crossing takes seconds and not a minute.
+  swim: { speedKmh: 24, turn: 26, line: 0.25 },
+  turret: { y: 0.82, z: 0.35, traverse: 60, elevate: 45, elevMin: -8, elevMax: 60, gunY: 0.14, barrel: 2.9 },
+  armor: { front: 20, side: 12, rear: 10, top: 8 },
+};
+
 const spaa: GroundData = {
   id: 'spaa', kind: 'ground', class: 'spaa', tracked: false, name: 'AA truck', designation: 'Twin 20 mm rotary', role: 'Anti-aircraft gun truck',
   blurb: 'Twin six-barrel rotary guns on a 6×6 truck. Put the sight near an aircraft and the radar leads it for you. Keep it away from tanks.',
@@ -359,7 +379,7 @@ const humvee: GroundData = {
 };
 
 export const JETS: Record<string, JetData> = { f16, f22, f35, a10, b52, ac130 };
-export const GROUND: Record<string, GroundData> = { mbt, ifv, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
+export const GROUND: Record<string, GroundData> = { mbt, ifv, lav, spaa, samtruck: samTruck, rocket: rocketTruck, humvee };
 
 export const VEHICLES: Record<string, VehicleSpec> = { ...AIRCRAFT, ...JETS, ...GROUND, ...SOLDIERS, [OSPREY_ID]: OSPREY_FORMS.heli };
 
@@ -373,7 +393,7 @@ export function specFor(id: string, kind: VehicleKind | undefined): VehicleSpec 
 }
 export const isAdminVehicle = (id: string): boolean => Object.hasOwn(VEHICLES, id) && !!VEHICLES[id].admin;
 export const JET_ORDER = ['f16', 'f22', 'f35', 'a10', 'b52', 'ac130'];
-export const GROUND_ORDER = ['mbt', 'ifv', 'spaa', 'samtruck', 'rocket', 'humvee'];
+export const GROUND_ORDER = ['mbt', 'ifv', 'lav', 'spaa', 'samtruck', 'rocket', 'humvee'];
 export const ADMIN_ORDER = [OSPREY_ID];
 export const VEHICLE_ORDER: string[] = [...AIRCRAFT_ORDER, ...JET_ORDER, ...GROUND_ORDER, ...SOLDIER_ORDER, ...ADMIN_ORDER];
 

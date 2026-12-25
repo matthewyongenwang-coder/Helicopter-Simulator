@@ -14,6 +14,7 @@ import { bodyGeometry, clothe, heldGeometry, roleOf, Stuff } from './soldierMode
 import { weather } from './weathering';
 import { buildB52Model } from './b52Model';
 import { buildA10Model } from './a10Model';
+import { lavBody, type BodyKit } from './lavModel';
 
 /**
  * Models for the jets and ground vehicles. They return the helicopter model's
@@ -30,7 +31,9 @@ export interface VehicleModel extends HeliModel {
   /** Ground: turret (rotation.y), gun cradle (rotation.x), road wheels, and the muzzle point. */
   turret?: THREE.Group;
   gun?: THREE.Group;
-  wheels?: { obj: THREE.Object3D; x: number; z: number; y: number; steers: boolean }[];
+  wheels?: { obj: THREE.Object3D; x: number; z: number; y: number; /** Share of the steering lock it turns through. */ steers: number }[];
+  /** Propellers of a vehicle that swims: they turn about z while it is afloat. */
+  screws?: THREE.Object3D[];
   /** Jets: gear legs (scaled by travel), afterburner flames, elevons and rudders. */
   gear?: THREE.Group;
   flames?: THREE.Mesh[];
@@ -1076,6 +1079,9 @@ export function buildGroundModel(d: GroundData): VehicleModel {
     }
   };
 
+  const parts: BodyKit = { d, kit, exterior, shell, turret, gun, cockpit, body, bodyDark, mud, dark, steel, bare, rubber, cloth, glass, optic, lamp, amber, soot, smokeLaunchers, periscope, antenna };
+  let screws: THREE.Object3D[] | undefined;
+
   if (d.tracked) {
     const mbt = d.class === 'mbt';
     const yb = run.y + 0.02;
@@ -1173,7 +1179,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
           kit.cyl(w, bare, 0.025, 0.025, 0.58, 0, Math.cos(a) * run.radius * 0.2, Math.sin(a) * run.radius * 0.2, 'x', 5);
         }
         exterior.add(w);
-        wheels.push({ obj: w, x, z, y: run.y, steers: false });
+        wheels.push({ obj: w, x, z, y: run.y, steers: 0 });
         kit.box(exterior, steel, 0.12, 0.1, 0.5, x - sx * 0.35, run.y + 0.05, z - 0.2, 0.3);
       }
       kit.cyl(exterior, dark, rIdler, rIdler, 0.5, x, yIdler, zIdler, 'x', 18);
@@ -1317,18 +1323,21 @@ export function buildGroundModel(d: GroundData): VehicleModel {
     }
     muzzleZ = bz0 - t.barrel;
   } else {
-    const light = d.class === 'light';
+    const light = d.class === 'light', lav = d.class === 'lav';
     const zf = -L / 2, zr = L / 2;
     const yFrame = run.y + run.radius * 0.3;
-    // Chassis rails, cross members, axles and differentials.
-    for (const sx of [-1, 1]) kit.box(shell, dark, 0.14, 0.26, L * 0.92, sx * (run.track / 2 - 0.45), yFrame, 0);
-    for (let k = 0; k < 6; k++) kit.box(shell, dark, run.track - 0.9, 0.12, 0.12, 0, yFrame, -L * 0.42 + k * L * 0.17);
-    for (const z of run.z) {
-      kit.cyl(shell, dark, 0.08, 0.08, run.track - 0.25, 0, run.y, z, 'x', 10);
-      kit.sphere(shell, dark, 0.22, 0, run.y, z, 1, 0.8, 0.9, 10);
+    // Chassis rails, cross members, axles and differentials (the LAV's hull is its own frame).
+    if (!lav) {
+      for (const sx of [-1, 1]) kit.box(shell, dark, 0.14, 0.26, L * 0.92, sx * (run.track / 2 - 0.45), yFrame, 0);
+      for (let k = 0; k < 6; k++) kit.box(shell, dark, run.track - 0.9, 0.12, 0.12, 0, yFrame, -L * 0.42 + k * L * 0.17);
+      for (const z of run.z) {
+        kit.cyl(shell, dark, 0.08, 0.08, run.track - 0.25, 0, run.y, z, 'x', 10);
+        kit.sphere(shell, dark, 0.22, 0, run.y, z, 1, 0.8, 0.9, 10);
+      }
     }
 
-    if (light) {
+    if (lav) ({ crew, muzzleZ, screws } = lavBody(parts));
+    else if (light) {
       // Humvee: wide, low hood; armoured cab; cargo bed; flared fenders.
       const yb = run.y + 0.25, yh = run.y + 0.98, yr = t.y - 0.02;
       const zc0 = zf + 1.55, zc1 = zr - 1.05;
@@ -1545,7 +1554,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
     }
 
     // Wheels: tyre with sidewalls and tread blocks, rim, hub and nuts.
-    for (const z of run.z) {
+    for (const [axle, z] of run.z.entries()) {
       for (const sx of [-1, 1]) {
         const w = new THREE.Group();
         w.rotation.order = 'YXZ';
@@ -1564,14 +1573,14 @@ export function buildGroundModel(d: GroundData): VehicleModel {
           kit.cyl(w, bare, 0.02, 0.02, 0.04, sx * (tw / 2 + 0.02), Math.cos(a) * r * 0.42, Math.sin(a) * r * 0.42, 'x', 6);
         }
         exterior.add(w);
-        wheels.push({ obj: w, x: (sx * run.track) / 2, z, y: run.y, steers: z === run.z[0] });
+        wheels.push({ obj: w, x: (sx * run.track) / 2, z, y: run.y, steers: axle === 0 ? 1 : axle < (run.steered ?? 1) ? 0.6 : 0 });
       }
     }
   }
 
   // Lights: tail lights (red), a blackout marker (green, small), a headlight (white); the beacon sits inside the hull.
   const H = d.body.height;
-  const lt = lights(exterior, [[-W / 2 + 0.25, run.y + 0.9, L / 2 + 0.03], [W / 2 - 0.3, run.y + 0.9, L / 2 + 0.03], [W / 2 - 0.35, run.y + 0.95, -L / 2 - 0.05]], [0, run.y + 0.5, 0], 0.045);
+  const lt = lights(exterior, [[-W / 2 + 0.25, run.y + 0.9, L / 2 + 0.03], [W / 2 - 0.3, run.y + 0.9, L / 2 + 0.03], d.class === 'lav' ? [0.91, run.y + 1.03, -L / 2 + 0.25] : [W / 2 - 0.35, run.y + 0.95, -L / 2 - 0.05]], [0, run.y + 0.5, 0], 0.045);
   lt.landingLight.position.set(0, run.y + 1, -L / 2);
   lt.landingLight.target.position.set(0, run.y - 1, -L / 2 - 30);
   root.add(lt.landingLight, lt.landingLight.target);
@@ -1582,7 +1591,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
   // The cab's outside panes are flat stand-ins: from the seat, the interior's own glass is what shows.
   const cabGlass = shell.children.filter((o) => (o as THREE.Mesh).material === glass);
   // In a tank or IFV the outside gun mount reaches back through the turret front, into the crew's space.
-  const hideInside = d.class === 'mbt' || d.class === 'ifv' ? [shell, ...turretSkin, gun] : d.class === 'light' ? [] : [...(d.class === 'mlrs' ? [] : turretSkin), ...cabGlass];
+  const hideInside = d.class === 'mbt' || d.class === 'ifv' || d.class === 'lav' ? [shell, ...turretSkin, gun] : d.class === 'light' ? [] : [...(d.class === 'mlrs' ? [] : turretSkin), ...cabGlass];
   // A station in the truck's cab stays put; the others turn with the turret (the game keeps crewEye).
   const crewLocal = crew.hull ? undefined : crew.eye.clone();
   let station: CrewStation | null = null;
@@ -1591,7 +1600,7 @@ export function buildGroundModel(d: GroundData): VehicleModel {
     eye: new THREE.Vector3(0, t.y + 1.2, t.z),
     crewLocal, crewEye: crewLocal ? crewLocal.clone().add(turret.position) : crew.eye.clone(), hideInside,
     ...lt, exhaust: new THREE.Vector3(0, H * 0.3 + run.y, L / 2), materials, missiles: [],
-    turret, gun, wheels, spinners, gatlings,
+    turret, gun, wheels, spinners, gatlings, screws,
     updateCockpit: (f: CockpitFrame) => {
       if (!station) {
         station = new CrewStation(crew, { y: t.y, z: t.z });

@@ -1313,6 +1313,8 @@ export class Multiplayer {
         g.injected.push({ type: 'explosion', x: s[0], y: s[1] + 0.5, z: s[2], size: 1.3, remote: true, show: true });
       }
       g.effects.trail(peer.trail, s[0], s[1] + 0.6, s[2], s[7], s[8], s[9], peer.health, peer.destroyed, dt);
+      const car = isGround(spec) && !peer.destroyed && s[1] < 1.2 && dist < 900 && g.env.ground(s[0], s[2]) < -0.4 ? spec.body : null;
+      if (car) g.effects.wake(peer.trail, s[0], s[2], Math.sin(peer.heading), -Math.cos(peer.heading), s[7], s[9], [car.length / 2, car.width / 2], dt);
       peer.swapTimer -= dt;
       if (!peer.view) peer.view = new RemoteAircraft(this.fleet, g.effects, g.env, sample.a);
       else if (sample.a !== peer.view.aircraftId && peer.swapTimer <= 0) {

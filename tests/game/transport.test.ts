@@ -64,11 +64,11 @@ function rig(id: string, o: { up?: number; airborne?: boolean; payload?: number;
 describe('carrying squads', () => {
   it('only the vehicles meant to have seats have them', () => {
     const seats = Object.fromEntries(Object.entries(VEHICLES).filter(([, v]) => v.squads).map(([id, v]) => [id, v.squads]));
-    expect(seats).toEqual({ utility: 1, medium: 1, rescue: 1, heavy: 4, ifv: 1 });
+    expect(seats).toEqual({ utility: 1, medium: 1, rescue: 1, heavy: 4, ifv: 1, lav: 1 });
     for (const id of Object.keys(seats)) expect(VEHICLES[id].door, id).toBeDefined();
   });
 
-  it.each(['utility', 'medium', 'rescue', 'heavy', 'ifv'])('%s: a squad gets in, and gets out again where it has been flown', (id) => {
+  it.each(['utility', 'medium', 'rescue', 'heavy', 'ifv', 'lav'])('%s: a squad gets in, and gets out again where it has been flown', (id) => {
     const r = rig(id), q = r.squads.add(0, 100, 120, 0);
     r.run(1);
     expect(r.T.status.press).toBe('in');
@@ -98,7 +98,7 @@ describe('carrying squads', () => {
     expect(Math.hypot(q.x - r.body.pos.x, q.z - r.body.pos.z)).toBeGreaterThan(30);
   });
 
-  it.each(['utility', 'heavy', 'ifv'])('%s: nobody walks through it on the way in', (id) => {
+  it.each(['utility', 'heavy', 'ifv', 'lav'])('%s: nobody walks through it on the way in', (id) => {
     for (const a of [0, 1, 2, 3, 4, 5]) {
       const r = rig(id), w = r.spec.body.width / 2, back = r.spec.door!.z;
       const q = r.squads.add(0, 100 + Math.sin(a) * 20, 100 + Math.cos(a) * 20, 0);
