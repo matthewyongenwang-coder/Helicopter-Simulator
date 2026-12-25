@@ -24,6 +24,8 @@ const BEARING_BIN = (2 * Math.PI) / 180;
 const ORIGIN_OUT = 2000;
 import { sizeOf, type Game } from './game';
 import { TREE_ID } from './trees';
+import { NUKE_ID } from './nuke';
+import { NUKE } from '../data/nuke';
 import { roleOf } from '../render/soldierModel';
 
 /**
@@ -112,6 +114,8 @@ export function hitGroup(hit: { id: number; missile: boolean; pen?: number; fx?:
   return { key: `${head}|b${q}`, fx: target.x + Math.sin(a) * ORIGIN_OUT, fz: target.z - Math.cos(a) * ORIGIN_OUT };
 }
 
+/** The falling nuclear bomb's id among the targets. */
+export const BOMB_TARGET = -53;
 /** Pilots further than this are not drawn (they would be specks); they still show on the minimap. */
 const DRAW_RANGE = 6000;
 /** Someone on foot is not drawn beyond this, m. */
@@ -204,6 +208,17 @@ export class Multiplayer {
     game.mates = () => this.mates();
     game.others = () => [...this.peers.values()].filter((p) => p.shown);
     this.weatherRev = game.weather.revision;
+    const N = game.nukes;
+    N.send = (id) => {
+      if (this.peers.size) this.client.send({ t: 'ev', e: { k: 'bld', id } });
+    };
+    N.onBurst = (b) => {
+      if (this.hosting) game.match?.nuke(this.teamOf(b.by), b.mine ? this.client.name : this.peers.get(b.by)?.name ?? 'A pilot');
+    };
+    // Killed by somebody's bomb is killed by them.
+    game.onNukeHit = (b, harm) => {
+      if (harm > 0 && !b.mine && this.peers.has(b.by)) this.lastHit = { id: b.by, at: performance.now() / 1000 };
+    };
     const foot = game.foot;
     foot.lift = () => this.liftHere();
     foot.board = (l) => {
@@ -574,14 +589,25 @@ export class Multiplayer {
       this.oldNews.add(id);
     }
     this.damageOut = packDamage(this.game.buildings.allShared(), true);
+    for (const id of this.game.nukes.news()) this.client.send({ t: 'ev', e: { k: 'bld', id, q: true } });
     if (again) this.replayAgainAt = performance.now() / 1000 + REPLAY_AGAIN;
   }
+
+  /** The falling bomb as something to lock on to and hit. Its id is nobody's. */
+  private readonly bombTarget: PilotTarget = { id: BOMB_TARGET, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: NUKE.target.radius, alive: true, air: true };
 
   /** Pilots shown, for combat to aim at and hit: in a match, only the other team. */
   private refreshTargets(): void {
     const list: PilotTarget[] = [];
     const teams = !!this.game.match;
     for (const p of this.peers.values()) if (p.shown && (!teams || p.team !== this.game.team)) list.push(p.target);
+    // A nuclear bomb on its way down can be shot to pieces, by anyone it is not for.
+    const b = this.game.nukes.bomb, T = this.bombTarget;
+    if (b && !b.mine && (!teams || this.teamOf(b.by) !== this.game.team)) {
+      const f = b.fall;
+      Object.assign(T, { x: f.x, y: f.y, z: f.z, vx: f.vx, vy: f.vy, vz: f.vz });
+      list.push(T);
+    }
     this.game.combat.pilots = list;
   }
 
@@ -591,6 +617,7 @@ export class Multiplayer {
     this.clearPeers();
     this.fleet.hide();
     this.game.others = this.game.mates = null;
+    this.game.nukes.send = this.game.nukes.onBurst = this.game.onNukeHit = null;
     const foot = this.game.foot;
     foot.stay();
     this.game.playerRopes.length = 0;
@@ -609,6 +636,7 @@ export class Multiplayer {
     switch (msg.t) {
       case 'welcome': {
         this.clearPeers();
+        this.game.nukes.me = this.client.id;
         this.departed.clear();
         for (const p of msg.peers) this.addPeer(p);
         const c = this.game.combat;
@@ -742,6 +770,10 @@ export class Multiplayer {
         }
         break;
       case 'bld':
+        if (e.id.startsWith(NUKE_ID)) {
+          g.nukes.hear(e.id, from);
+          break;
+        }
         if (e.d) for (const r of e.d) g.buildings.takeRecord(r, e.q === true);
         if (e.id === DAMAGE_ID) break;
         this.collapsed.add(e.id);
@@ -852,6 +884,11 @@ export class Multiplayer {
     const c = this.game.combat;
     let urgent = false;
     for (const hit of c.pvpHits) {
+      if (hit.id === BOMB_TARGET) {
+        // Hits are shares of a vehicle: a missile is most of one, a cannon round a sliver.
+        this.game.nukes.hurt(hit.amount * NUKE.target.hp);
+        continue;
+      }
       const pen = Math.round(hit.pen ?? 12);
       const g = hitGroup(hit, this.peers.get(hit.id));
       const key = g.key;
@@ -1007,7 +1044,7 @@ export class Multiplayer {
         case 'partDestroyed': if (!e.remote) out = { k: 'part', id: e.compound.site.id, i: e.part.index }; break;
         case 'compoundDestroyed': if (!e.remote) out = { k: 'cmp', id: e.compound.site.id }; break;
         case 'explosion': if (!e.remote) out = { k: 'boom', x: r1(e.x), y: r1(e.y), z: r1(e.z), s: e.size }; break;
-        case 'missileLaunch': if (!e.remote && !e.enemy) out = { k: 'launch', x: r1(e.x), y: r1(e.y), z: r1(e.z), ...(e.at ? { at: e.at } : {}) }; break;
+        case 'missileLaunch': if (!e.remote && !e.enemy) out = { k: 'launch', x: r1(e.x), y: r1(e.y), z: r1(e.z), ...(e.at && e.at > 0 ? { at: e.at } : {}) }; break;
         case 'toss': out = { k: 'gr', x: r2(e.x), y: r2(e.y), z: r2(e.z), vx: r2(e.vx), vy: r2(e.vy), vz: r2(e.vz), t: r2(e.fuse), s: e.smoke ? 1 : 0 }; break;
         case 'flare': if (!e.remote) out = { k: 'flare', x: r1(e.x), y: r1(e.y), z: r1(e.z) }; break;
         default: break;
@@ -1051,7 +1088,7 @@ export class Multiplayer {
       const vx = dropping ? q.vx : q.dx * q.speed, vy = dropping ? q.vy : q.dy * q.speed, vz = dropping ? q.vz : q.dz * q.speed;
       const sp = Math.hypot(vx, vy, vz);
       const dx = sp > 1e-3 ? vx / sp : q.dx, dy = sp > 1e-3 ? vy / sp : q.dy, dz = sp > 1e-3 ? vz / sp : q.dz;
-      m.push(q.id!, r2(q.x), r2(q.y), r2(q.z), r4(dx), r4(dy), r4(dz), r1(sp), r2(q.age), q.target.kind === 'pilot' ? q.target.id : 0);
+      m.push(q.id!, r2(q.x), r2(q.y), r2(q.z), r4(dx), r4(dy), r4(dz), r1(sp), r2(q.age), q.target.kind === 'pilot' ? Math.max(0, q.target.id) : 0);
     }
     this.client.send({ t: 'ev', e: { k: 'msl', m } });
   }

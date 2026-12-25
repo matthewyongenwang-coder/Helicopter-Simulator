@@ -6,3 +6,8 @@
 const ADMIN_PASSWORD = 'Claudeontop';
 
 export const isAdminPassword = (typed: string): boolean => typed.trim() === ADMIN_PASSWORD;
+
+/** The B-52's nuclear bomb has a password of its own, asked for the same way (see the Hangar's B-52 page). */
+const NUKE_PASSWORD = 'Qwennotsobad';
+
+export const isNukePassword = (typed: string): boolean => typed.trim() === NUKE_PASSWORD;

@@ -391,6 +391,19 @@ graphics quality reloads the page too). Firing its guns at the ground close by f
 Chromium on this machine: about 600 rounds and 50 frames a second. Its 100 bursts a second are
 shown as at most two at a time, or the flashes would hide everything.
 
+## Admin nuclear bomb
+
+A B53 for the B-52, unlocked by a password of its own on the B-52's page in the Hangar.
+
+- Radii are for 9 Mt from published overpressure curves: 2.2 km fireball, 6.5 km for concrete, 14.5 km for
+  everything else, 28 km for burns and broken windows.
+- A match is played on 7 km, so the bomb always reaches both bases. Warning, countdown and a bomb that can be shot
+  down are what makes that a fair fight; the board is wiped and a bonus counted, the round is not simply won.
+- Bridges, pads and runways are scorched but stay, or neither side could start or cross again.
+- Checked with three browsers in one match. At high quality in Chromium on this machine a frame with the cloud in
+  view costs no more than the same view before the burst (about 20 ms with the frame loop stopped).
+- At most three ground zeros are remembered; a fourth makes the first grow back.
+
 ## Known issues
 
 - The 2 s autohover figure depends on the entry state. On the medium, 10 m/s drift takes
@@ -413,8 +426,8 @@ shown as at most two at a time, or the flashes would hide everything.
 - Multiplayer: each pilot's compounds shoot only at that pilot; other aircraft make no
   engine sound. PvP hits are decided by the shooter's game, so a modified client could
   cheat; fine among friends, not for strangers.
-- The admin password is checked in the browser, so anyone who reads the code can unlock the
-  Osprey. Fine among friends.
-- Players on a version from before the Osprey cannot see one.
+- The admin passwords are checked in the browser, so anyone who reads the code can unlock the
+  Osprey and the nuclear bomb. Fine among friends.
+- Players on a version from before the Osprey cannot see one, and those from before the nuclear bomb do not feel it.
 - The relay is deployed by hand (`npm run deploy` in `relay/`). A merge to master puts only the
   game live.

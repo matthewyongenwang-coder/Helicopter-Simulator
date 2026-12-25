@@ -125,6 +125,20 @@ One seed drives everything. All generation is a deterministic function of positi
 - Audio graph per aircraft: blade-pass thump, turbine whine, wind, warnings. One-shot sounds
   (`audio/synth.ts`) are baked once in `audio/synthWorker.ts` and played from buffers.
 
+### The nuclear bomb
+
+- `data/nuke.ts` holds it all as plain functions of distance and time: how far the shock has got, what is left
+  standing, the crater, the fall. Physics, shaders, sound and every player's game use the same ones, so only the
+  drop, the burst and the end of a bomb are ever sent (`bld` events whose id starts with `N:`, which the relay passes on).
+- `game/nuke.ts` (`NukeWar`) runs the falling bomb and the bursts, and flattens colliders cell by cell as the shock
+  crosses them. The game that dropped a bomb decides when it bursts or fails; if it leaves, the others burst it.
+- Nothing is destroyed object by object. `render/nukeWarp.ts` gives every scenery material the last three ground
+  zeros and how far each shock has got, and the vertex shader bends it to fit, so scenery that streams in later is
+  already ruined.
+- `render/mushroom.ts` ray-marches the fireball and cloud at part resolution. `render/nukeView.ts` does the rest: the
+  bomb and its parachutes, dust wall, flash, and the fireball's light, which borrows the sun (see the rule on lights above).
+- `ui/nukeHud.ts` is the warning card and its marks.
+
 ## Verification
 
 - `npm test`: Vitest physics and world tests (headless, scripted inputs).

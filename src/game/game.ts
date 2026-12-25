@@ -5,7 +5,10 @@ import { ON_FOOT } from '../data/arms';
 import { NAV, TRANSPORT } from '../data/squads';
 import { bombCount, MATCH_RULES } from '../data/weapons';
 import { Aid, type Helper } from './aid';
-import { packIds, Trees } from './trees';
+import { cellKey, packIds, Trees } from './trees';
+import { NukeWar, shockAt, type NukeBlast, type NukeEvent } from './nuke';
+import { NUKE } from '../data/nuke';
+import { NukeView } from '../render/nukeView';
 import type { VehicleFeed } from '../render/cockpit';
 import { buildVehicleModel, type VehicleModel } from '../render/vehicleModels';
 import { poseOsprey } from '../render/ospreyModel';
@@ -125,6 +128,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 export const AIM_NDC_Y = { chase: 0.3, cockpit: 0, orbit: 0 } as const;
 /** Seconds a vehicle may spend outside the battlefield before it is lost. */
 export const OUT_OF_BOUNDS = 10;
+/** The same for one that ran from a nuclear bomb, once the shock is past: time to turn round and start back, for as long as it does it is let alone. */
+const BACK_IN = 40;
 
 /** Ground vehicles aim through the middle of the screen (the camera looks where the gun should). */
 export const AIM_NDC_GROUND = 0.04;
@@ -176,6 +181,14 @@ export class Game {
   readonly ropeView: RopeView;
   /** Buildings cut through or brought down this frame, for the audio. */
   buildingEvents: BuildingEvent[] = [];
+  /** The nuclear bomb in the air, and the bursts there have been. */
+  readonly nukes: NukeWar;
+  /** The B-52 carries one (its password has been given, and it is loaded). */
+  nukeLoaded = false;
+  nukeEvents: NukeEvent[] = [];
+  readonly nukeView: NukeView;
+  /** Seconds since this player last started afresh: a burst from before then is not theirs to meet. */
+  private life = 0;
   /** Combat events from this frame, for the HUD and audio. */
   combatEvents: CombatEvent[] = [];
   /** Supply points and the ground crew; events from this frame. */
@@ -320,11 +333,20 @@ export class Game {
     this.water = new Water(this.engine, this.sky);
     this.water.heightAt = (x, z) => this.env.ground(x, z);
     this.trees = new Trees(this.env.colliders);
+    this.nukes = new NukeWar({
+      ground: (x, z) => Math.max(0, this.world.height(x, z)),
+      safe: (x, z) => this.nearStart(x, z),
+      colliders: this.env.colliders,
+      sweep: (b, from, to) => this.nukeSweep(b, from, to),
+      dug: () => { this.craters.version++; },
+    });
+    this.craters.deep = (x, z) => this.nukes.dig(x, z);
     this.feltKey = opts.map === 'arena' ? null : `heli-sim.felled2.${opts.seed}`; // 2: tree grid step changed, so old keys name other trees
     this.loadFelled();
     this.props = new PropSystem(this.engine, this.pool, {
       onStructures: (key, cell) => {
         this.buildings.restore(key, cell.colliders, cell.x0, cell.z0);
+        this.nukes.forget(key);
         this.env.colliders.add(key, cell.x0, cell.z0, cell.colliders);
         this.interiors.addCell(key, cell);
       },
@@ -332,7 +354,10 @@ export class Game {
         this.interiors.removeCell(key);
         this.env.colliders.remove(key);
       },
-      onForest: (cell) => this.trees.addCell(cell),
+      onForest: (cell) => {
+        this.nukes.forget(cellKey(cell.cx, cell.cz));
+        this.trees.addCell(cell);
+      },
       onForestRemove: (cx, cz) => this.trees.removeCell(cx, cz),
       isFelled: (key) => this.trees.felled.has(key),
     });
@@ -347,13 +372,19 @@ export class Game {
     this.combat.solids = {
       test: (ax, ay, az, bx, by, bz, out) => this.env.colliders.segment(ax, ay, az, bx, by, bz, out),
       hit: (h, damage) => {
+        if (this.nukes.left(h.cx, h.cz) < 1) return; // rubble already
         this.buildings.shot(h, damage);
         this.trees.shot(h, damage);
       },
     };
+    this.combat.nukeHold = () => this.match?.state.ended ? 'The round is over' : this.nukes.hold();
     this.combatView = new CombatView(this.engine, this.effects, this.combat, (x, z) => this.combat.surface(x, z, 30));
+    this.nukeView = new NukeView(this.engine, this.effects, this.sky, this.clouds, this.nukes, (x, z) => Math.max(0, this.env.ground(x, z)));
     this.buildingView = new BuildingView(this.engine, this.effects, this.combatView, this.props);
-    this.interiors = new Interiors(this.env.colliders, (x, z) => this.world.height(x, z), (cell, lx, lz) => !!this.buildings.buildings.get(buildingId(cell, lx, lz))?.down, new InteriorView(this.engine, this.props));
+    this.interiors = new Interiors(this.env.colliders, (x, z) => this.world.height(x, z), (cell, lx, lz) => {
+      const c = this.env.colliders.loadedCell(cell);
+      return !!this.buildings.buildings.get(buildingId(cell, lx, lz))?.down || (!!c && this.nukes.left(c.x0 + lx, c.z0 + lz) < 0.97);
+    }, new InteriorView(this.engine, this.props));
     const nav = new SquadNav((tx, tz, done) => {
       // After the world close by (its cells count 0.35 to 1.2 a metre), before the far distance.
       this.pool.submit({ type: 'nav', tx, tz }, () => 600, (res) => res.type === 'nav' && done(res.tile));
@@ -657,6 +688,7 @@ export class Game {
     this.combat.matchRules = !!this.match;
     this.env.groundVehicle = isGround(data) || isFoot(data);
     this.env.colliders.walkIn = isFoot(data);
+    this.combat.nuke = this.nukeLoaded;
     this.combat.arm(data.id);
     this.combatView.reset();
     this.supply.reset();
@@ -794,6 +826,7 @@ export class Game {
    */
   deploy(data: VehicleSpec, at: SpawnPoint): void {
     if (canTransform(data.id)) data = VEHICLES[data.id]!;
+    this.life = 0;
     this.foot.forget();
     this.foot.clearParked(this.match ? null : at);
     if (isFoot(data)) {
@@ -953,6 +986,7 @@ export class Game {
       }
       if (this.sim.shape && this.sim.shape.swaps !== this.swaps) this.reshape();
       this.flightTime += dt;
+      this.life += dt;
       for (const a of this.sim.takeGameActions()) this.handleAction(a);
       this.trackPad(dt);
       this.checkBounds(dt);
@@ -1020,6 +1054,9 @@ export class Game {
     const w = this.rig.world;
     this.updateCombat(dt, live);
     // Online, the clock is the room's: pausing does not stop it.
+    // Nor does a wait for the world to load stop a blast: the flash would hang there, white.
+    const burning = this.onNet || (this.mode === 'fly' && !this.paused) ? dt : 0;
+    this.updateNuke(burning);
     this.updateWeather(live || this.mode === 'menu' || this.onNet ? dt : 0, w.y);
     this.updateEffects(live ? dt : 0, dt);
     if (this.ready && !this.match) this.placeHomeSquads(live ? dt : 0);
@@ -1047,6 +1084,12 @@ export class Game {
     if (!this.ready && this.terrain.settled && this.props.settled && this.terrain.stats.generated > 0) this.ready = true;
     this.focus.copy(m.root.position);
     this.sky.update(this.focus);
+    this.nukeView.calm = this.stillMotion.matches;
+    this.nukeView.update(burning, this.nukeEvents, w);
+    if (this.nukeView.kick > 0) {
+      if (this.mode === 'fly') this.rig.kick(this.nukeView.kick);
+      this.nukeView.kick = 0;
+    }
     this.fitShadows();
     this.water.update(this.sky.daylight);
     this.updateEnvironmentMap(dt);
@@ -1463,6 +1506,7 @@ export class Game {
     this.combatEvents = c.takeEvents();
     for (const e of this.combatEvents) {
       if (e.type === 'bombRelease') this.bayTimer = 4;
+      else if (e.type === 'nukeRelease') this.nukes.drop(e);
       else if (e.type === 'compoundRespawned') this.garrisons.rebuilt(e.compound.site.id);
     }
     if (this.lockEvent) {
@@ -1544,8 +1588,8 @@ export class Game {
       } else if (e.type === 'explosion') {
         if (e.show) continue;
         // What another player's blast did to buildings comes from their game (Multiplayer), exact.
-        if (!e.remote) this.buildings.blast(e.x, e.y, e.z, 1100 * e.size, 5 + 4.5 * e.size);
-        this.trees.blast(e.x, e.y, e.z, 500 * e.size, 4 + 5 * e.size);
+        if (!e.remote && this.nukes.left(e.x, e.z) === 1) this.buildings.blast(e.x, e.y, e.z, 1100 * e.size, 5 + 4.5 * e.size);
+        if (this.nukes.left(e.x, e.z) === 1) this.trees.blast(e.x, e.y, e.z, 500 * e.size, 4 + 5 * e.size);
         const g = this.combat.surface(e.x, e.z, 0);
         if (g <= 0.05 || e.y - g > 1.5 + 2.5 * e.size) continue;
         const s = e.size;
@@ -1564,7 +1608,7 @@ export class Game {
     const spec = this.aircraft;
     if (isGround(spec) && (spec.tracked || spec.admin) && !h.destroyed && this.mode === 'fly' && !this.paused) {
       const v = Math.hypot(h.vel.x, h.vel.z);
-      if (v > 2.5) this.trees.ram(h.pos.x, h.pos.z, h.vel.x / v, h.vel.z / v, spec.body.length / 2 + 1.2, spec.body.width / 2 + 0.3);
+      if (v > 2.5 && this.nukes.left(h.pos.x, h.pos.z) === 1) this.trees.ram(h.pos.x, h.pos.z, h.vel.x / v, h.vel.z / v, spec.body.length / 2 + 1.2, spec.body.width / 2 + 0.3);
     }
     for (const e of this.trees.takeEvents()) {
       const t = e.tree;
@@ -1641,7 +1685,8 @@ export class Game {
     sky.setTime(W.hour);
     sky.hemi.intensity += W.flash * 2.2;
     sky.sun.intensity *= 1 - 0.35 * cur.cover * (1 - cur.overcast);
-    this.terrain.cloudShadow.value = (1 - cur.overcast) * Math.min(1, cur.cover * 2.5);
+    this.nukeView.shine(this.rig.world, dt);
+    this.terrain.cloudShadow.value = this.nukeView.lit ? 0 : (1 - cur.overcast) * Math.min(1, cur.cover * 2.5);
     this.clouds.update(sky.daylight, sky.fog.density, cur.lightning > 0 ? cur.precip : 0, W.flash);
     this.water.setWind(W.windX, W.windZ, cur.chop * (0.7 + W.windSpeed / 14));
   }
@@ -1670,12 +1715,13 @@ export class Game {
       }
       const mis = m.missiles, fired = mis.length - this.combat.missilesLeft;
       for (let i = 0; i < mis.length; i++) mis[i].visible = i >= fired;
-      // Each bomb on its rack until its turn to go: `userData.type` and `userData.n`, its place in that type's release order.
+      // Each bomb on its rack until its turn to go: `userData.kind` and `userData.n`, its place in that kind's release order.
       const stock = this.combat.bombStock, types = this.combat.loadout.bombs ?? [];
       (m.bombs ?? []).forEach((o, i) => {
-        const u = o.userData as { type?: number; n?: number };
-        const t = u.type ?? 0, k = u.n ?? i;
-        o.visible = k >= (types[t]?.count ?? 0) - (stock[t] ?? 0);
+        const u = o.userData as { kind?: string; n?: number };
+        // A kind not aboard (what the nuclear bomb took the place of, or the bomb itself) hangs nowhere.
+        const t = types.findIndex((b) => b.kind === u.kind), k = u.n ?? i;
+        o.visible = t >= 0 && k >= types[t].count - (stock[t] ?? 0);
       });
       // Bomb bay doors: open on a bomb run and for a few seconds after a release.
       if (this.bayTimer > 0) this.bayTimer -= dt;
@@ -1927,13 +1973,90 @@ export class Game {
     const A = this.world.arena, h = this.sim.body;
     if (!A || h.destroyed || this.foot.riding) {
       this.outside = 0;
+      this.ran = false;
       return;
     }
     const lim = isGround(this.aircraft) || isFoot(this.aircraft) ? A.half + 300 : isHeavyAircraft(this.aircraft) ? A.heavyAirHalf : A.airHalf;
     const out = Math.max(Math.abs(h.pos.x), Math.abs(h.pos.z)) > lim;
-    this.outside = out ? this.outside + dt : 0;
-    if (this.outside > OUT_OF_BOUNDS) h.takeHit(10, 'Left the battlefield');
+    // Running from a nuclear bomb, an aircraft may go as far as it likes.
+    const run = this.fleeing && !h.tel.onGround && !isGround(this.aircraft) && !isFoot(this.aircraft);
+    this.ran = out && (run || this.ran);
+    const back = this.ran && h.vel.x * h.pos.x + h.vel.z * h.pos.z < 0;
+    this.outside = !out || run ? 0 : back ? this.outside : this.outside + dt;
+    if (this.outside > this.outLimit) h.takeHit(10, 'Left the battlefield');
   }
+
+  /** It left the battlefield to get away from a nuclear bomb, and is not back yet. */
+  private ran = false;
+  /** Seconds outside before it is lost. */
+  get outLimit(): number {
+    return this.ran ? BACK_IN : OUT_OF_BOUNDS;
+  }
+
+  // ---- The nuclear bomb ----------------------------------------------------------------
+
+  /** One is on its way down, or its shock is still running out toward this aircraft. */
+  get fleeing(): boolean {
+    return !!this.nukes.bomb || this.nukes.blasts.some((b) => !b.met && b.t < 100);
+  }
+
+  /** Close to where a team starts: no crater is dug there. */
+  private nearStart(x: number, z: number): boolean {
+    const A = this.world.arena, R = NUKE.crater.r * NUKE.crater.edge;
+    if (!A) return false;
+    for (let k = 0; k < 12; k++) if (A.inSpawnZone(x + Math.sin(k * 0.5236) * R, z + Math.cos(k * 0.5236) * R) || A.inSpawnZone(x + Math.sin(k * 0.5236) * R * 0.5, z + Math.cos(k * 0.5236) * R * 0.5)) return true;
+    return A.inSpawnZone(x, z);
+  }
+
+  private roundOver = false;
+
+  private updateNuke(dt: number): void {
+    const N = this.nukes, over = !!this.match?.state.ended;
+    N.match = !!this.match;
+    // A new round is fought over a whole country again.
+    if (this.roundOver && !over) N.clear();
+    this.roundOver = over;
+    N.update(dt, this.rig.world);
+    this.nukeEvents = N.takeEvents();
+  }
+
+  /** The shock has crossed the ground between `from` and `to` metres from the burst: nothing standing there lives. */
+  private nukeSweep(b: NukeBlast, from: number, to: number): void {
+    const at = (x: number, y: number, z: number) => Math.hypot(x - b.x, y - b.y, z - b.z);
+    const hit = (d: number) => d <= to && (d > from || from <= NUKE.fireball) && d <= NUKE.kill;
+    const h = this.sim.body;
+    if (!b.met) {
+      const r = at(h.pos.x, h.pos.y, h.pos.z);
+      if (this.life < b.t || r > NUKE.reach) b.met = r > NUKE.reach ? b.shock > r : true;
+      else if (r <= to && this.mode === 'fly' && !h.destroyed) {
+        b.met = true;
+        const s = shockAt(r);
+        this.rig.kick(r < NUKE.kill ? 1.6 : 1.2);
+        // Thrown outward and tumbled, hard enough that it has to be flown out of.
+        const k = s.push / Math.max(1, r);
+        h.vel.x += (h.pos.x - b.x) * k;
+        h.vel.z += (h.pos.z - b.z) * k;
+        h.vel.y += s.push * 0.35;
+        if (!h.tel.onGround) {
+          h.omega.x += (Math.random() - 0.5) * s.push * 0.02;
+          h.omega.z += (Math.random() - 0.5) * s.push * 0.03;
+        }
+        this.onNukeHit?.(b, s.harm);
+        if (s.harm > 0 && !this.foot.riding) h.takeHit(s.harm, r < NUKE.fireball ? 'Vaporised by a nuclear blast' : 'Killed by a nuclear blast', s.harm > 1 ? 1 : 0);
+      }
+    }
+    if (from >= NUKE.kill) return;
+    for (const q of [...this.squads.squads]) for (let k = 0; k < q.soldiers.length; k++) {
+      const m = q.soldiers[k];
+      if (hit(at(m.x, m.y, m.z))) this.squads.kill(q, k, b.x, b.z, 3);
+    }
+    // In a match, what stands at the compounds is everyone's: each game brings its own down.
+    for (const c of this.combat.compounds.values()) if (!c.destroyed && hit(at(c.site.x, c.site.y, c.site.z))) this.combat.destroyCompound(c, this.online || !b.mine);
+    for (const p of this.foot.parked) if (!p.sim.body.destroyed && hit(at(p.sim.body.pos.x, p.sim.body.pos.y, p.sim.body.pos.z))) p.sim.body.takeHit(3, 'Killed by a nuclear blast', 1);
+  }
+
+  /** The shock of a burst reached this player (set by Multiplayer: whose bomb it was decides who gets the credit). */
+  onNukeHit: ((b: NukeBlast, harm: number) => void) | null = null;
 
   /** Remember the helipad the aircraft is resting on, for respawning. */
   private trackPad(dt: number): void {

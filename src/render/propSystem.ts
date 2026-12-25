@@ -6,6 +6,7 @@ import { BOAT_STRIDE, BOX_STRIDE, HOUSE_STRIDE, PAD_STRIDE, POLE_STRIDE, SLAB_ST
 import type { JobHandle, WorkerPool } from '../world/workerPool';
 import type { Engine } from './engine';
 import { NOISE_GLSL, noiseUniforms } from './noise';
+import { NUKE_GLSL, nukeDepth, nukeProof, nukeUniforms, Warp } from './nukeWarp';
 import {
   boatGeometry, boxGeometry, broadleafGeometry, coniferGeometry, helipadTexture, houseGeometry, lampPoleGeometry,
   pylonGeometry, slabGeometry, turbineRotorGeometry, turbineTowerGeometry,
@@ -150,7 +151,7 @@ export class PropSystem {
   private fallFree: number[][] = [[], [], [], []];
   private lastFallAt = 0;
   private gStump = new THREE.CylinderGeometry(0.24, 0.36, 0.75, 7).translate(0, 0.3, 0);
-  private mStump = new THREE.MeshLambertMaterial({ color: 0x5a4632 });
+  private mStump = nukeProof(new THREE.MeshLambertMaterial({ color: 0x5a4632 }), Warp.Topple);
 
   // Shared geometry and materials.
   private gBox = boxGeometry();
@@ -171,14 +172,17 @@ export class PropSystem {
   private mTreeDepth: THREE.MeshDepthMaterial;
   private mBuilding: THREE.MeshStandardMaterial;
   private mHouse: THREE.MeshLambertMaterial;
-  private mSlab = new THREE.MeshLambertMaterial({ color: 0x8d8f92 });
+  private mSlab = nukeProof(new THREE.MeshLambertMaterial({ color: 0x8d8f92 }), Warp.Flat);
   private mRibbon: THREE.MeshLambertMaterial;
   private mPad: THREE.MeshLambertMaterial;
-  private mProp = new THREE.MeshLambertMaterial({ vertexColors: true });
+  private mProp = nukeProof(new THREE.MeshLambertMaterial({ vertexColors: true }), Warp.Topple);
+  /** Shadows of what a nuclear burst has flattened lie as flat as it does. */
+  private dBuilding = nukeDepth(Warp.Building);
+  private dProp = nukeDepth(Warp.Topple);
   private mRotor: THREE.MeshLambertMaterial;
   private mTree: THREE.MeshLambertMaterial;
   private mFarTree: THREE.MeshLambertMaterial;
-  private mWire = new THREE.LineBasicMaterial({ color: 0x1c1e20, transparent: true, opacity: 0.85 });
+  private mWire = nukeProof(new THREE.LineBasicMaterial({ color: 0x1c1e20, transparent: true, opacity: 0.85 }), Warp.Wire);
   private mGlow: THREE.ShaderMaterial;
   private padTex = helipadTexture();
 
@@ -343,6 +347,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += bLamp * bLit * 0.95 + diffuseColor.rgb * vec3(1.0, 0.66, 0.36) * bStreet * uNight * 0.3;');
     };
 
+    nukeProof(this.mBuilding, Warp.Building);
+
     // Houses: walls and roof coloured per instance.
     this.mHouse = new THREE.MeshLambertMaterial({ color: 0xffffff });
     this.mHouse.onBeforeCompile = (sh) => {
@@ -384,6 +390,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
           }`)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.74, 0.42) * (0.03 * uNight * (1.0 - vPart) + 0.5 * hLit);');
     };
+
+    nukeProof(this.mHouse, Warp.Building);
 
     // Roads and streets: asphalt with painted lines.
     this.mRibbon = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
@@ -431,7 +439,9 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         );
     };
 
-    this.mPad = new THREE.MeshLambertMaterial({ map: this.padTex });
+    nukeProof(this.mRibbon, Warp.Flat);
+
+    this.mPad = nukeProof(new THREE.MeshLambertMaterial({ map: this.padTex }), Warp.Flat);
 
     // Turbine rotors spin in the vertex shader.
     this.mRotor = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -447,6 +457,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
           transformed.xy = mat2(cs, sn, -sn, cs) * transformed.xy;`,
         );
     };
+
+    nukeProof(this.mRotor, Warp.Rotor);
 
     // Beyond the detailed trees: simple crowns, their skin broken up into clumps by a noise
     // texture. They come in under the detailed ones as those dither out, and shrink away near
@@ -496,7 +508,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             #include <opaque_fragment>`,
           );
       };
-      return m;
+      return nukeProof(m, Warp.Topple);
     };
     const tr = PROPS.treeRadius;
     this.mTree = treeMat(tr * 0.8, tr, TREE_LOD.mid, 0, true);
@@ -511,11 +523,12 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           transformed *= vec3(0.86, 0.95, 0.86) * step(${(TREE_LOD.near + TREE_LOD.blend / 2).toFixed(1)}, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, uEye));`);
     };
+    nukeProof(this.mTreeDepth, Warp.Topple);
     this.near = new TreeLod(engine, this.eye);
 
     // Street-light glow: additive points, only at night.
     this.mGlow = new THREE.ShaderMaterial({
-      uniforms: { uNight: night, uFogDensity: this.fogDensity, uPixels: { value: 720 } },
+      uniforms: { uNight: night, uFogDensity: this.fogDensity, uPixels: { value: 720 }, ...nukeUniforms() },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -523,12 +536,18 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         uniform float uPixels;
         uniform float uFogDensity;
         varying float vFade;
+        ${NUKE_GLSL}
         void main() {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           float d = length(mv.xyz);
           gl_PointSize = clamp(3.2 * uPixels / d, 1.6, 46.0);
           float f = uFogDensity * d;
           vFade = exp(-f * f);
+          // The power goes out with the shock.
+          if (nukeAny()) {
+            vec2 at = (modelMatrix * vec4(position, 1.0)).xz;
+            if (nukeZ0.z > distance(at, nukeZ0.xy) || nukeZ1.z > distance(at, nukeZ1.xy) || nukeZ2.z > distance(at, nukeZ2.xy)) vFade = 0.0;
+          }
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
@@ -651,21 +670,33 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     this.newGroup(rec);
     const q = this.engine.quality;
 
+    // How high each building's top stands above its ground, by its spot: a crown or a rooftop pad has
+    // to know how far it has to fall when a nuclear blast takes the building from under it.
+    const foot = new Map<string, number>(), spot = (x: number, z: number) => `${x.toFixed(1)},${z.toFixed(1)}`;
+    for (let i = 0; i < cell.boxes.length; i += BOX_STRIDE) {
+      const k = spot(cell.boxes[i], cell.boxes[i + 2]);
+      foot.set(k, Math.min(foot.get(k) ?? Infinity, cell.boxes[i + 1]));
+    }
+    const riseOf = (x: number, y: number, z: number) => Math.max(0, y - (foot.get(spot(x, z)) ?? y));
+
     let n = cell.boxes.length / BOX_STRIDE;
     if (n > 0) {
-      const geo = this.gBox.clone();
+      const geo = this.gBox.clone(), rise = new Float32Array(n);
       const style = new Float32Array(n * 2);
       const mesh = this.instanced(rec, geo, this.mBuilding, n, true);
       for (let i = 0; i < n; i++) {
         const o = i * BOX_STRIDE, b = cell.boxes;
         mesh.setMatrixAt(i, compose(b[o], b[o + 1], b[o + 2], b[o + 6], b[o + 3], b[o + 4], b[o + 5]));
         this.trackBuilding(rec, b[o], b[o + 2], mesh, i);
+        rise[i] = riseOf(b[o], b[o + 1], b[o + 2]);
         style[i * 2] = b[o + 7];
         style[i * 2 + 1] = b[o + 8];
       }
       geo.setAttribute('aStyle', new THREE.InstancedBufferAttribute(style, 2));
+      geo.setAttribute('aRise', new THREE.InstancedBufferAttribute(rise, 1));
       geo.setAttribute('aOpen', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
       mesh.castShadow = mesh.receiveShadow = true;
+      mesh.customDepthMaterial = this.dBuilding;
       this.addPart(rec, mesh, Infinity);
       this.stats.buildings += n;
     }
@@ -686,6 +717,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       geo.setAttribute('aWall', new THREE.InstancedBufferAttribute(wall, 3));
       geo.setAttribute('aRoof', new THREE.InstancedBufferAttribute(roof, 3));
       mesh.castShadow = mesh.receiveShadow = true;
+      mesh.customDepthMaterial = this.dBuilding;
       this.addPart(rec, mesh, Math.min(q.buildingRadius, 4200));
       this.stats.buildings += n;
     }
@@ -718,13 +750,16 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
 
     n = cell.pads.length / PAD_STRIDE;
     if (n > 0) {
-      const mesh = this.instanced(rec, this.gPad, this.mPad, n, false);
+      const geo = this.gPad.clone(), rise = new Float32Array(n);
+      const mesh = this.instanced(rec, geo, this.mPad, n, true);
       for (let i = 0; i < n; i++) {
         const o = i * PAD_STRIDE, p = cell.pads;
+        rise[i] = riseOf(p[o], p[o + 1], p[o + 2]);
         mesh.setMatrixAt(i, compose(p[o], p[o + 1], p[o + 2], p[o + 3], p[o + 4], 1, p[o + 4]));
         // A rooftop pad falls with its building; ground pads share no building's spot.
         this.trackBuilding(rec, p[o], p[o + 2], mesh, i);
       }
+      geo.setAttribute('aRise', new THREE.InstancedBufferAttribute(rise, 1));
       mesh.receiveShadow = true;
       this.addPart(rec, mesh, 5000);
     }
@@ -754,6 +789,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         mesh.setMatrixAt(i, compose(p[o], p[o + 1], p[o + 2], p[o + 3], p[o + 4], p[o + 4], p[o + 4]));
       }
       mesh.castShadow = true;
+      mesh.customDepthMaterial = this.dProp;
       this.addPart(rec, mesh, 7000);
     }
 
@@ -778,6 +814,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         rotors.setMatrixAt(i, compose(t[o] - Math.sin(yaw) * 0.04 * H, t[o + 1] + H, t[o + 2] - Math.cos(yaw) * 0.04 * H, yaw, H, H, H));
       }
       towers.castShadow = true;
+      towers.customDepthMaterial = this.dProp;
       rotors.frustumCulled = false;
       this.addPart(rec, towers, Infinity);
       this.addPart(rec, rotors, Infinity);
@@ -829,6 +866,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       const m = this.instanced(rec, this.gStump, this.mStump, rec.trees!.size, false);
       m.count = 0;
       m.castShadow = true;
+      m.customDepthMaterial = this.dProp;
       this.addPart(rec, m, 900);
       m.updateMatrix();
       rec.stumps = m;

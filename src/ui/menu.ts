@@ -1,14 +1,15 @@
-import { isAdminPassword } from '../data/admin';
+import { isAdminPassword, isNukePassword } from '../data/admin';
 import { canTransform, isAdminVehicle, isFoot, isGround, isHeli, isJet, kindOf, VEHICLE_GROUPS, VEHICLE_ORDER, VEHICLES, type HeliData, type VehicleKind } from '../data/vehicles';
 import { isTube, ON_FOOT } from '../data/arms';
 import { OSPREY_GROUND, OSPREY_JET } from '../data/osprey';
-import { bombCount, LOADOUTS } from '../data/weapons';
+import { bombCount, LOADOUTS, nukeLoadout } from '../data/weapons';
+import { NUKE } from '../data/nuke';
 import { perksOf } from '../data/perks';
 import { GRAPHICS, type QualityName } from '../data/graphics';
 import { WEATHER, WEATHER_ORDER } from '../data/weather';
 import type { StartPoint } from '../game/game';
 import type { Settings } from '../game/settings';
-import { renderThumbnails } from '../render/thumbnails';
+import { renderNuke, renderThumbnails } from '../render/thumbnails';
 import { deriveAircraft } from '../sim/derive';
 import { seedToString } from '../world/rng';
 
@@ -544,6 +545,68 @@ export class Menu {
     );
   }
 
+  // ---- The nuclear bomb ----------------------------------------------------------------
+
+  /** Is the B-52 to carry it? */
+  private armed(id: string): boolean {
+    const s = this.host.settings;
+    return id === 'b52' && s.nuke && s.nukeLoaded;
+  }
+
+  private nukePicture = '';
+
+  /** Load or unload it, and show the difference: the page, and the aircraft in the hangar behind it. */
+  private loadNuke(on: boolean): void {
+    this.host.settings.nukeLoaded = on;
+    this.shown = null;
+    this.showDetails('b52', true);
+    if (this.aircraft === 'b52') this.showPreview();
+  }
+
+  /** The B-52's special weapon: a password first, then a picture of it and a button that puts it aboard. */
+  private specialWeapon(): HTMLElement {
+    const s = this.host.settings;
+    if (!s.nuke) {
+      const input = el('input', { type: 'password', id: 'nuke-password', autocomplete: 'off', spellcheck: false, maxlength: 40, 'aria-describedby': 'nuke-password-error' });
+      const error = el('p', { role: 'alert', id: 'nuke-password-error' });
+      input.addEventListener('keydown', (e) => e.stopPropagation());
+      input.addEventListener('input', () => (error.textContent = ''));
+      return el('section', { class: 'special', 'aria-label': 'Special weapon' },
+        el('div', { class: 'special-head' }, el('div', {}, el('h4', {}, 'Special weapon'), el('p', {}, 'Locked. The admin password opens it.')), icon('lock', 'tag')),
+        el('form', { class: 'det-lock', onsubmit: (e) => {
+          e.preventDefault();
+          if (!isNukePassword(input.value)) {
+            error.textContent = input.value ? 'Wrong password' : 'Type the password first';
+            input.select();
+            return;
+          }
+          s.nuke = true;
+          this.loadNuke(true);
+          this.details.querySelector<HTMLElement>('.special .btn')?.focus({ preventScroll: true });
+        } },
+          el('label', { for: 'nuke-password' }, 'Special weapon password'),
+          el('div', { class: 'seed' }, input, el('button', { class: 'btn', type: 'submit' }, 'Unlock')),
+          error,
+        ),
+      );
+    }
+    this.nukePicture ||= renderNuke();
+    const on = s.nukeLoaded, km = (m: number) => fmt(m / 1000, m % 1000 ? 1 : 0);
+    return el('section', { class: `special${on ? ' on' : ''}`, 'aria-label': 'Special weapon' },
+      ...(this.nukePicture ? [el('img', { class: 'special-pic', src: this.nukePicture, alt: 'The B53 bomb: a fat drab-green case with four fins', draggable: 'false' })] : []),
+      el('div', { class: 'special-head' },
+        el('div', {}, el('h4', {}, 'B53 nuclear bomb'), el('p', {}, on ? 'In the bay' : 'Takes the place of the Mk 84s and the MOP')),
+        el('button', { class: on ? 'btn' : 'btn choose', 'aria-pressed': String(on), onclick: () => this.loadNuke(!on) }, on ? 'Unload' : 'Load'),
+      ),
+      el('dl', { class: 'facts' }, ...([
+        ['Yield', `${NUKE.yieldMt} megatons`],
+        ['Destroys everything to', `${km(NUKE.kill)} km`],
+        ['Shock felt to', `${km(NUKE.reach)} km`],
+      ] as [string, string][]).flatMap(([k, v]) => [el('dt', {}, k), el('dd', { class: 'num' }, v)])),
+      el('p', { class: 'special-note' }, 'It falls by parachute for most of a minute. Turn away at once and keep going: the blast does not spare your side.'),
+    );
+  }
+
   private pick(aircraft: string): void {
     if (this.locked(aircraft)) {
       this.showDetails(aircraft);
@@ -593,10 +656,11 @@ export class Menu {
   }
 
   /** The details panel to the right of the cards. */
-  private showDetails(id: string): void {
+  private showDetails(id: string, still = false): void {
     if (this.shown === id) return;
     this.shown = id;
-    const d = VEHICLES[id], l = LOADOUTS[id], kind = kindOf(d);
+    const d = VEHICLES[id], l = this.armed(id) ? nukeLoadout(LOADOUTS[id]) : LOADOUTS[id], kind = kindOf(d);
+    const scrolled = still ? this.details.querySelector('.det-scroll')?.scrollTop ?? 0 : 0;
     const tile = (ic: IconName, label: string, value: string, sub: string, off = false) =>
       el('div', { class: `arm${off ? ' off' : ''}` }, icon(ic), el('span', { class: 'arm-label' }, label), el('span', { class: 'arm-value num' }, value), el('span', { class: 'arm-sub' }, sub));
     const hp = health(id);
@@ -657,6 +721,7 @@ export class Menu {
           el('span', { class: 'det-sub' }, `${d.designation} · ${d.role}`),
         ),
         el('p', { class: 'det-blurb' }, d.blurb),
+        ...(id === 'b52' ? [this.specialWeapon()] : []),
         el('section', { class: 'perks', 'aria-label': 'Perks' },
           el('h4', { class: 'perks-title' }, 'Perks'),
           el('ul', { class: 'perk-list' }, ...perksOf(id).map((pk) =>
@@ -694,6 +759,10 @@ export class Menu {
           : el('button', { class: 'btn choose wide', onclick: () => this.pick(id) }, `Choose ${d.name}`),
       ),
     );
+    if (still) {
+      this.details.querySelector('.det-scroll')!.scrollTop = scrolled;
+      return;
+    }
     // Restart the cross-fade so each new aircraft visibly arrives.
     this.details.classList.remove('swap');
     void this.details.offsetWidth;

@@ -99,7 +99,7 @@ const bayPage: Draw = (g, f) => {
       const p = from[n];
       const sx = 128 + p[0] * 7.6, sy = 140 + p[2] * 7.4;
       g.fillStyle = n >= t.count - left ? (i === (v.bombType ?? 0) ? AMBER : GREEN) : '#1c2a22';
-      if (t.kind === 'mop') g.fillRect(sx - 3, sy - 9, 6, 18);
+      if (t.kind === 'mop' || t.kind === 'nuke') g.fillRect(sx - 3, sy - 9, 6, 18);
       else g.fillRect(sx - 1.5, sy - 1.5, 3, 3);
     }
   });

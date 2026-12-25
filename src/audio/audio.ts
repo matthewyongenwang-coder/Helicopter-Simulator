@@ -1119,6 +1119,114 @@ export class FlightAudio {
     this.thump(0.4, 210, 90, 0.05, 0, this.master);
   }
 
+  // ---- The nuclear bomb ------------------------------------------------------------
+
+  /** The rack lets go of four tonnes: a clank through the airframe, and the aircraft heaving up without it. */
+  nukeRelease(): void {
+    this.shot('breech', 0.9, { dest: this.master, rate: 0.55, send: 0 });
+    this.shot('steel', 0.5, { dest: this.master, rate: 0.6, send: 0, delay: 0.09 });
+    this.thump(0.9, 64, 24, 0.5, 0.05, this.master);
+  }
+
+  /** Its canopies breaking out: cloth cracking open against the wind. */
+  nukeChute(distance: number): void {
+    const k = Math.pow(Math.max(0, 1 - distance / 5000), 1.6), late = Math.min(9, distance / 343), air = this.ctx ? this.air(distance * 0.5) : null;
+    if (!air || k <= 0.02) return;
+    for (let i = 0; i < 3; i++) this.layer(this.pink, (1 - i * 0.25) * k, 'lowpass', 2400 - 500 * i, 180, 0.004, 0.16 + 0.08 * i, late + i * 0.13, 0.6, air, 0.5);
+    this.thump(0.7 * k, 90, 34, 0.3, late, air);
+    this.layer(this.pink, 0.22 * k, 'bandpass', 700, 420, 0.4, 2.2, late + 0.3, 0.8, air, 0.2);
+  }
+
+  private sirens: { out: GainNode; stop: () => void } | null = null;
+
+  /** The air-raid sirens of the towns round about, winding up and down while a bomb hangs in the air. */
+  siren(on: boolean): void {
+    if (!this.ctx || on === !!this.sirens) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    if (!on) {
+      // Left to run down, as they do.
+      const S = this.sirens!;
+      S.out.gain.setTargetAtTime(0, t, 0.9);
+      setTimeout(S.stop, 5000);
+      this.sirens = null;
+      return;
+    }
+    const out = this.gain(0), low = this.filter('lowpass', 1500, 0.4), wet = this.gain(0.9), osc: OscillatorNode[] = [];
+    out.gain.setTargetAtTime(0.16, t, 1.2);
+    // Three of them, at different distances and never in step: that is what makes it a town and not a phone.
+    for (const [f, period, late, level, pan] of [[412, 8.4, 0, 1, -0.5], [398, 9.1, 1.7, 0.7, 0.45], [431, 7.7, 3.1, 0.45, 0.1]]) {
+      const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = this.gain(level), p = ctx.createStereoPanner();
+      o.type = 'sawtooth';
+      o2.type = 'square';
+      for (const [x, k] of [[o, 1], [o2, 1.2]] as const) {
+        x.frequency.setValueAtTime(90 * k, t);
+        // Up over three seconds, held, and down again: two minutes of it at most.
+        for (let c = 0; c < 14; c++) {
+          const at = t + late + c * period;
+          x.frequency.setTargetAtTime(f * k, at, 0.95);
+          x.frequency.setTargetAtTime(f * 0.62 * k, at + period * 0.56, 1.05);
+        }
+        x.start(t);
+        osc.push(x);
+      }
+      p.pan.value = pan;
+      const g2 = this.gain(0.35);
+      o.connect(g);
+      o2.connect(g2).connect(g);
+      g.connect(p).connect(low);
+    }
+    low.connect(out).connect(this.outside);
+    out.connect(wet).connect(this.reverbIn);
+    this.sirens = { out, stop: () => { for (const o of osc) o.stop(); out.disconnect(); } };
+  }
+
+  /**
+   * The burst itself: light, and no sound at all. The world seems to hold its breath, then the
+   * ground begins to shake, for the shock runs quicker through rock. `wait`: until the blast is here, s.
+   */
+  nukeFlash(distance: number, wait: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime, g = this.master.gain, v = this.muted ? 0 : this.volume, near = Math.max(0, 1 - distance / 45000);
+    if (near <= 0) return;
+    this.siren(false);
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(v * (1 - 0.8 * near), t, 0.03);
+    g.setTargetAtTime(v, t + Math.min(1.5, wait * 0.5), 0.5);
+    // Everything electrical jumps.
+    this.layer(this.noise, 0.18 * near, 'bandpass', 5200, 2400, 0.002, 0.12, 0, 1.4, this.master, 0);
+    const roll = Math.min(3, distance / 5000);
+    if (wait > roll + 0.8) {
+      const run = Math.min(24, wait - roll);
+      this.layer(this.brown, 0.85 * near, 'lowpass', 45, 95, run, 2.5, roll, 0.8, this.boomBus, 0.1);
+      this.thump(0.5 * near, 34, 24, 1.4, roll);
+    }
+  }
+
+  /** The shock goes over the listener, `distance` m from the burst. */
+  nukeShock(distance: number): void {
+    if (!this.ctx) return;
+    const near = Math.max(0, 1 - distance / 24000), far = Math.min(1, Math.max(0, (distance - 9000) / 9000));
+    const faint = Math.pow(Math.max(0, 1 - distance / 90000), 1.5);
+    this.shot('nuke', 1.5 * (1 - 0.75 * far) * Math.min(1, near * 1.6), { dest: this.boomBus, send: 0.5, rate: 1 - 0.12 * far, lowpass: 9000 * (1 - 0.8 * far) + 300 });
+    this.shot('nukeFar', 1.15 * faint * (0.45 + 0.55 * far), { dest: this.boomBus, send: 0.6, rate: 0.95 });
+    this.thump(1.2 * near, 38, 15, 1.6);
+    this.thump(0.9 * near, 30, 15, 2.2, 0.46);
+    // The country groans on for most of a minute.
+    for (let i = 0; i < 9; i++) this.layer(this.brown, 0.42 * faint * Math.exp(-i * 0.2) * (0.6 + 0.6 * Math.random()), 'lowpass', 150 - 8 * i, 42, 1.5, 4 + 2 * Math.random(), 9 + i * 4.2 + 2 * Math.random(), 0.7, this.boomBus, 0.6);
+    for (let i = 0; i < 5; i++) if (near > 0.35) this.shot('collapse', 0.5 * near, { delay: 1.2 + i * 1.1 + Math.random(), rate: 0.7 + 0.2 * Math.random(), pan: Math.random() * 1.6 - 0.8, distance: 500 });
+    // Ears.
+    if (near > 0.3) {
+      const ctx = this.ctx, t = ctx.currentTime + 1.2, o = ctx.createOscillator(), g = this.gain(0);
+      o.frequency.value = 5900;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.018 * near, t + 0.8);
+      g.gain.setTargetAtTime(0, t + 1.5, 2.6);
+      o.connect(g).connect(this.master);
+      o.start(t);
+      o.stop(t + 14);
+    }
+  }
+
   /** Thunder: a crack if the strike is close, then rolling peals that arrive over seconds. */
   thunder(distance: number): void {
     if (!this.ctx) return;

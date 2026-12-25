@@ -2958,6 +2958,231 @@ kbd {
   margin-top: 0;
 }
 
+/* ---- Nuclear warning ----------------------------------------------------------- */
+
+/* A ruler from ground zero: how far it kills, where you are on it, and the shock coming down it. */
+.nuke-card {
+  width: min(400px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 10px 14px 11px;
+  border-radius: 4px;
+  background: rgba(20, 9, 6, 0.82);
+  box-shadow: inset 0 2px 0 var(--danger);
+  animation: nk-in 360ms var(--spring) both;
+}
+.nuke-card.friend {
+  background: rgba(16, 13, 9, 0.8);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+@keyframes nk-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+.nk-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.nk-name {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.nk-name strong {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.nk-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--dim);
+}
+.nk-clock {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.nk-count {
+  font-size: 2.125rem;
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+}
+.nuke-card.deadly .nk-count {
+  color: #ff8375;
+}
+.nk-unit {
+  font-size: 0.75rem;
+  color: var(--dim);
+}
+.nk-track {
+  position: relative;
+  height: 8px;
+  margin-top: 12px;
+  background: rgba(255, 244, 222, 0.12);
+}
+.nk-track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+.nk-kill {
+  width: var(--kill);
+  background: var(--danger);
+}
+.nk-reach {
+  left: var(--kill) !important;
+  width: calc(var(--reach) - var(--kill));
+  background: linear-gradient(90deg, rgba(255, 181, 46, 0.6), rgba(255, 181, 46, 0.08));
+}
+/* What the shock has already crossed is behind it, and spent. */
+.nk-front {
+  background: rgba(20, 9, 6, 0.72);
+  border-right: 3px solid #fff;
+}
+.nuke-card:not(.burst) .nk-front {
+  display: none;
+}
+.nk-track .nk-you {
+  top: -5px;
+  bottom: -5px;
+  width: 4px;
+  margin-left: -2px;
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(20, 9, 6, 0.9);
+}
+.nk-scale {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  margin-top: 7px;
+  font-size: 0.6875rem;
+  color: var(--dim);
+}
+.nk-edge {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.nk-far {
+  font-weight: 650;
+  color: var(--text);
+}
+.nk-order {
+  margin: 7px 0 0;
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.nk-flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: #fffaf0;
+}
+.nk-mark {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  text-shadow: var(--halo);
+}
+.nk-mark i {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -10px 0 0 -10px;
+  border: 2px solid var(--accent);
+  transform: rotate(45deg);
+}
+.nk-mark.hot i {
+  border-color: var(--danger);
+}
+.nk-mark.zero i {
+  height: 9px;
+  border-radius: 50%;
+  margin-top: -6px;
+  transform: none;
+  border-color: #fff;
+}
+.nk-mark b {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  transform: translateX(-50%);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+/* Messages wait under it, and under the card that may be below it. */
+#ui:has(.nuke-card:not([style*='none'])) .toast {
+  top: 274px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nuke-card {
+    animation: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .nuke-card {
+    background: #120705;
+    outline: 1px solid var(--text);
+  }
+}
+
+/* The B-52's one special weapon, on its page in the hangar. */
+.special {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0 4px;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--m-line);
+  border-bottom: 1px solid var(--m-line);
+}
+.special-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.special-head h4 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.special-head p,
+.special-note {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--m-dim);
+}
+.special-pic {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: radial-gradient(ellipse at 50% 88%, rgba(0, 0, 0, 0.42), transparent 62%);
+}
+.special .det-lock {
+  margin-top: 2px;
+}
+.special .btn[aria-pressed] {
+  flex: none;
+  min-width: 92px;
+}
+.special .btn[aria-pressed='true'] {
+  color: var(--m-gold);
+  border-color: var(--m-gold-line);
+  background: transparent;
+}
+
 /* ---- Match HUD ---------------------------------------------------------------- */
 
 .match-hud {

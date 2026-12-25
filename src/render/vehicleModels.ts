@@ -36,7 +36,7 @@ export interface VehicleModel extends HeliModel {
   /** Pitch/roll surfaces: `userData.side` −1 left / +1 right, `userData.roll` and `userData.pitch` how much they follow each. */
   elevons?: THREE.Object3D[];
   rudders?: THREE.Object3D[];
-  /** Bombs on their racks: `userData.type` is the loadout's bomb type, `userData.n` its place in that type's release order. */
+  /** Bombs on their racks: `userData.kind` is the bomb's kind, `userData.n` its place in that type's release order. */
   bombs?: THREE.Object3D[];
   /** Bomb bay doors, hinged along their outer edges: `userData.side` −1 left / +1 right. */
   bayDoors?: THREE.Object3D[];
@@ -656,7 +656,7 @@ export function buildJetModel(d: JetData): VehicleModel {
   for (let i = 0; i < nB; i++) {
     const sx = i % 2 ? 1 : -1, kk = 0.35 + Math.floor(i / 2) * 0.27;
     const b = new THREE.Mesh(bg, bmat);
-    b.userData = { type: 0, n: i };
+    b.userData = { kind: LOADOUTS[d.id]?.bombs?.[0]?.kind, n: i };
     b.position.set(sx * (wx + semi * kk), -0.55, wz + tipLE * kk + (cr - (cr - ct) * kk) * 0.35);
     exterior.add(b);
     bombs.push(b);

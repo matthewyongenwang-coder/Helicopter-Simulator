@@ -5,6 +5,7 @@ import type { JobHandle, WorkerPool } from '../world/workerPool';
 import type { Engine } from './engine';
 import { bush, grassTuft } from './foliage';
 import { foliageMaterial } from './foliageMaterial';
+import { nukeProof, Warp } from './nukeWarp';
 
 interface Cell {
   cx: number;
@@ -33,7 +34,7 @@ export class GroundCover {
   constructor(private engine: Engine, private pool: WorkerPool, eye: { value: THREE.Vector3 }) {
     const R = COVER.radius;
     const fade = new THREE.Vector4(-2, -1, R - FADE, R);
-    const leafy = foliageMaterial(engine, { fade, eye, sway: 0.09, grass: true });
+    const leafy = nukeProof(foliageMaterial(engine, { fade, eye, sway: 0.09, grass: true }), Warp.Grass);
     const rock = new THREE.MeshLambertMaterial({ color: 0xffffff });
     rock.onBeforeCompile = (sh) => {
       sh.uniforms.uEye = eye;
@@ -42,6 +43,7 @@ export class GroundCover {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           transformed *= 1.0 - smoothstep(${(R - FADE).toFixed(1)}, ${R.toFixed(1)}, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, uEye));`);
     };
+    nukeProof(rock, Warp.Flat);
     this.meshes = [grassTuft(), bush(), stone()].map((g, k) => {
       const m = new THREE.InstancedMesh(g, k === CoverKind.Rock ? rock : leafy, ROOM[k]);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

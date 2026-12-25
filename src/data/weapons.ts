@@ -5,6 +5,7 @@
  * own fragility is applied; damage to compounds is in hit points.
  */
 import { ARMS, type HandArm } from './arms';
+import { NUKE } from './nuke';
 import { OSPREY, OSPREY_ID } from './osprey';
 
 export type V3 = [number, number, number];
@@ -67,7 +68,7 @@ export interface CannonSpec {
 }
 
 /** What a bomb looks like (its model, in the rack and falling). */
-export type BombKind = 'mk82' | 'mk84' | 'cbu' | 'jdam' | 'mop' | 'bomblet';
+export type BombKind = 'mk82' | 'mk84' | 'cbu' | 'jdam' | 'mop' | 'bomblet' | 'nuke';
 
 /** Free-fall bombs: one type of the aircraft's bomb load. */
 export interface BombSpec {
@@ -358,6 +359,20 @@ const b52Bombs: BombSpec[] = [
   { name: 'GBU-31 JDAM', short: 'JDAM', kind: 'jdam', count: 12, damage: 5600, radius: 52, blast: 4, pen: 300, load: 0.5, from: RACK.jdam, guided: { accel: 7, reach: 450 } },
   { name: 'GBU-57 MOP 30,000 lb', short: 'MOP', kind: 'mop', count: 1, damage: 26000, radius: 125, blast: 6.5, pen: 3000, load: 3, from: RACK.mop },
 ];
+
+/**
+ * The admin special: a B53 on the bay's strongest rack, amidships, where the Mk 84s and the
+ * penetrator hang otherwise. It is not one of the B-52's usual bombs, so `LOADOUTS` leaves it
+ * out; `nukeLoadout` puts it aboard once its password has been given.
+ */
+export const NUKE_BOMB: BombSpec = {
+  name: 'B53 nuclear bomb', short: 'B53', kind: 'nuke', count: 1, damage: 1e6, radius: NUKE.kill, blast: 7, pen: 1e5, load: 20, from: [[0, -1.02, -1.85]],
+};
+/** The bombs that come off to make room for it. */
+const NUKE_REPLACES: BombKind[] = ['mk84', 'mop'];
+export function nukeLoadout(l: Loadout): Loadout {
+  return l.bombs ? { ...l, bombs: [...l.bombs.filter((b) => !NUKE_REPLACES.includes(b.kind)), NUKE_BOMB] } : l;
+}
 
 Object.assign(LOADOUTS, {
   f16: {

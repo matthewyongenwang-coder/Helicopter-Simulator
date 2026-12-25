@@ -177,6 +177,11 @@ export class ColliderSet {
     return this.cells.get(key)?.data ?? null;
   }
 
+  /** Every loaded cell: its boxes and its corner. */
+  each(fn: (key: string, cell: { data: Float32Array; x0: number; z0: number }) => void): void {
+    for (const c of this.cells.values()) fn(c.key, c);
+  }
+
   /** A loaded cell's boxes and its corner, or null while it is not loaded. */
   loadedCell(key: string): { data: Float32Array; x0: number; z0: number } | null {
     return this.cells.get(key) ?? null;
