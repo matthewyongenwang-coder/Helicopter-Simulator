@@ -307,7 +307,7 @@ const ifv: GroundData = {
 };
 
 const lav: GroundData = {
-  id: 'lav', kind: 'ground', class: 'lav', tracked: false, name: 'LAV-25', designation: 'Light armored vehicle', role: 'Amphibious troop carrier',
+  id: 'lav', kind: 'ground', class: 'lav', tracked: false, name: 'LAV-25', designation: 'Light armored vehicle', role: 'Amphibious carrier',
   blurb: 'Eight wheels, a 25 mm cannon and room for a squad. Drive it into a river or a lake and it swims across, where nothing else can follow. Thin armour and no answer to a tank.',
   squads: 1,
   door: { z: 3.6, ramp: true },

@@ -48,7 +48,7 @@ with full fuel and the default payload setting, from `src/data/aircraft.ts`.
 | Petrel | 1 | 1,162 kg |
 | Nightjar | 1 | 2,445 kg |
 | Atlas | 4 | 9,997 kg |
-| Bradley (IFV) | 1 | weight ignored |
+| Bradley (IFV), LAV-25 | 1 | weight ignored |
 | Everything else | 0 | |
 
 - Boarding adds real weight, so a loaded Mule will feel heavy.

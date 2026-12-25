@@ -197,6 +197,16 @@ One seed drives everything. All generation is a deterministic function of positi
   another. `Combat.sight` and `lineOfSight` ask it, so everything that looks for a target is blinded alike.
 - `Aid` (`src/game/aid.ts`): medics and engineers. The one who is hurt does the sum.
 
+## Vehicles with a job of their own
+
+- `GroundVehicle` meets the water: it wades, drowns in the deep, or swims if its data has `swim`.
+- `Workshop` (`src/game/workshop.ts`) is the repair truck's reach. Whoever is being mended does the sum, as with `Aid`.
+- A drone is a `Missile` with `drone` set, moved by `flyDrone` (`src/game/drone.ts`) from `Combat.droneStick`.
+  `DronePilot` (`src/game/dronePilot.ts`) owns the rest: the buttons, `Simulation.hold` (the truck stays braked),
+  `CameraRig.drone` (the view) and what `DroneOverlay` shows. Other players get it with the other missiles (`msl`);
+  they know it for a drone by the vehicle that sent it. A round that strikes it there sends an ordinary `boom`,
+  and the owner's game takes the drone down if that went off beside it.
+
 ## Multiplayer (`src/net`, `relay/`)
 
 - A room is a world seed and what is played on it (`src/data/modes.ts`): `TDM-…` and the like are matches,

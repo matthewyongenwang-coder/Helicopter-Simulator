@@ -647,7 +647,7 @@ export class Menu {
       : isJet(d)
         ? [
           ['Empty weight', `${fmt(d.mass.empty)} kg`],
-          ['Thrust', `${fmt(d.engine.dryKN)} kN, ${fmt(d.engine.abKN)} kN reheat`],
+          ['Thrust', `${fmt(d.engine.dryKN)} kN${d.engine.abKN > d.engine.dryKN ? `, ${fmt(d.engine.abKN)} kN reheat` : ''}`],
           ['Wing', `${fmt(d.wing.area, 1)} m², ${fmt(d.wing.span, 1)} m span`],
           ['Limits', `${d.handling.gLimit} g, ${d.wing.aoaLimit}° alpha${d.handling.vectoring ? ', thrust vectoring' : ''}`],
         ]

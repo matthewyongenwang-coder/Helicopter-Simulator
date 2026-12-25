@@ -2,9 +2,9 @@
 
 A browser combined-arms game: helicopters, jets and ground vehicles in a seeded world.
 Singleplayer is an endless open world with enemy outposts, alone or with others let in;
-multiplayer is a bounded battlefield for two teams with four game modes. Fight on foot as one of five kinds of soldier, or in one of nineteen vehicles (seven helicopters,
-the F-16, F-22 and F-35, the B-52 and AC-130, a main battle tank, an IFV, an anti-aircraft
-gun truck, a SAM truck, a rocket launcher, a turreted humvee, and an Osprey for admins that
+multiplayer is a bounded battlefield for two teams with four game modes. Fight on foot as one of five kinds of soldier, or in one of twenty-three vehicles (seven helicopters,
+the F-16, F-22, F-35 and A-10, the B-52 and AC-130, a main battle tank, an IFV, a carrier that swims,
+an anti-aircraft gun truck, a SAM truck, a rocket launcher, a drone truck, a repair truck, a turreted humvee, and an Osprey for admins that
 turns from helicopter to jet to ground vehicle), each on its own 6-DOF model at a fixed 120 Hz. Everything
 you see and hear is generated: there are no downloaded models, textures or audio files.
 
@@ -42,7 +42,7 @@ URL parameters: `?seed=K7M2-QX9` (any text works), `quality=low|medium|high`,
 `aircraft=scout|utility|medium|heavy|attack|rescue`, `weather=clear|fair|gale|mist|overcast|showers|rain|storm|fog|snow`,
 `hour=0–24`, `autostart=1` (skip the menu), `mp=TDM-37M2-QX9` (join that match: mode
 `TDM`, `KOTH`, `CTF` or `DOM`, then the map seed). `aircraft=` also takes `f16`, `f22`,
-`f35`, `b52`, `ac130`, `mbt`, `ifv`, `spaa`, `samtruck`, `rocket` and `humvee`. The `osprey` is not
+`f35`, `a10`, `b52`, `ac130`, `mbt`, `ifv`, `lav`, `spaa`, `samtruck`, `rocket`, `drone`, `repair` and `humvee`. The `osprey` is not
 taken here: its password is asked for in the Hangar on every load.
 
 ## Jets
@@ -63,6 +63,9 @@ limit on how fast the nose rotates on the runway. A held pull at rotate speed sc
 All jets also align slowly with their flight path: with the stick still, the nose pitches and yaws
 toward the velocity vector, a little, and less and less as angle of attack grows (nothing past
 about 60% of the stall angle).
+
+The A-10 is the slow one: no afterburner, about 750 km/h flat out, and it turns well inside a fighter.
+Its 30 mm cannon goes through a tank's roof, so dive at 12° or more; along the ground the armour stops it.
 
 | Key | Action |
 |---|---|
@@ -91,11 +94,32 @@ elevation rates, and a small circle shows where the gun actually points.
 | Right click / **G** | Coaxial machine gun (tank), TOW (IFV: flies down your sight line) |
 | **T** | Switch shell (tank: armour-piercing / high explosive; costs a reload) |
 | **C** | Gunner's sight; **O** zooms it |
-| **I** | Pick up or drop off a squad (IFV) |
+| **I** | Pick up or drop off a squad (IFV, LAV-25) |
 | **Enter** | Get out, once you have stopped |
 
 Armour is real: rounds carry a penetration figure, and a hit on armour it cannot get
 through does nothing. Tanks are thickest at the front.
+
+Water stops ground vehicles. They can wade the shallows, but deep water drowns them: use a bridge,
+a landing, or the **LAV-25**, which swims (slowly, steering with the same keys) and climbs out where
+the bank is low.
+
+The **repair truck** mends and rearms friendly vehicles that stand within 14 m while it is stopped,
+other players' included. It is as good as a garage anywhere, but slower, and has one machine gun to defend itself.
+
+The **drone truck** has no gun. Stop, out of sight, and click to launch one of its eight drones. You
+then fly it through its own camera while the truck stands where you left it:
+
+| Key | Action, flying a drone |
+|---|---|
+| Mouse, **W** / **S** | Fly where you look (a dive is faster), back off |
+| **A** / **D**, **Space** / **Shift** | Sideways, up and down |
+| Left click / **F** | Set it off. Flying into something does too |
+| Right click / **G** | Give it up and go back to the truck |
+
+A drone has 90 s of battery and about 2.6 km of radio range; the picture breaks up before the link
+goes. Dive onto a tank's roof: three hits kill one, and its front armour stops a drone along the
+ground. Guns shoot drones down, and if the truck is lost its drone falls.
 
 ## On foot
 
@@ -300,7 +324,7 @@ them, and walls and buildings give them cover. Friendly squads (blue bands) figh
 (red bands) on sight, and your own fire never hurts them.
 
 You can carry the friendly ones. Two squads wait where you start, by the home pad or the Bradley's
-motor pool. The Mule, Nightjar, Petrel and Bradley take one squad and the Atlas takes four. Stop
+motor pool. The Mule, Nightjar, Petrel, Bradley and LAV-25 take one squad and the Atlas takes four. Stop
 within 30 m of a squad and press **I**: they run over and climb in. Set down on open ground, press
 **I** again, and they get out and form up. A helicopter does not have to land for that: hold a
 steady hover below 30 m (**X** does it for you) and press **I**, and they slide down two ropes. Stay
@@ -358,10 +382,14 @@ compounds and to other players alike.
 | F-22A | **Stealth airframe**: missiles aimed at you lock from only 70 % of their range and take 25 % longer to lock. **Advanced countermeasures**: flares are 25 % more likely to pull a missile off. |
 | F-35A | **Sensor fusion**: missiles lock 25 % faster and from 20 % farther away. **Reduced signature**: missiles aimed at you lock from only 80 % of their range. |
 | M1A2 Abrams | **Composite armour**: missiles that get through the armour do 35 % less damage. **Crew repairs**: repairs itself up to 50 % health after 10 s without a hit. |
+| A-10C | **Titanium tub**: missile warheads and flak bursts do 40 % less damage. **Down in the weeds**: SAM radars cannot see it below 160 m. |
 | M2A3 Bradley | **TOW crew**: reloads the TOW 35 % faster. **Quick resupply**: garages turn you around 50 % faster. |
+| LAV-25 | **Wide berth**: enemy machine guns and flak hold fire until you are within 70 % of their range. **Landing party**: garages turn you around 35 % faster, and the crew repairs it up to 40 % health after 12 s without a hit. |
 | AA truck | **Fire-control radar**: the radar lays your rounds on the lead from 60 % farther off it. **Camouflage netting**: missiles aimed at you lock from only 75 % of their range. |
 | SAM truck | **Track-while-scan**: missiles lock 35 % faster. **Long-range search**: missiles lock from 15 % farther away. |
 | M142 HIMARS | **Precision guidance**: half the rocket scatter. **Shoot and scoot**: rockets leave the rails 30 % faster. |
+| M977 drone truck | **Long aerial**: drones fly 25 % farther from the truck. **Ready crew**: the next drone is set to launch in half the time. |
+| M984 repair truck | **Own workshop**: repairs itself to full health after 8 s without a hit. **Behind the lines**: enemy machine guns and flak hold fire until you are within 75 % of their range. |
 | HMMWV | **Scout**: enemy machine guns and flak hold fire until you are within 60 % of their range. **Low profile**: missiles aimed at you lock from only 70 % of their range. |
 | Osprey (admin) | **Living hull**: repairs itself to full health after 4 s without a hit. **Spoofed seekers**: flares are 60 % more likely to pull a missile off, and warheads do 60 % less damage. |
 
@@ -534,6 +562,9 @@ covers what was verified, the design decisions and the known issues.
   squad. Add `ropes`, `atlas`, `capture` or `rescue` for just one.
 - `node tests/e2e/soldier.mjs` plays as a soldier: walking, shooting, every class's guns, grenades and smoke,
   getting in and out, inside buildings, and the menus. Add `look`, `classes`, `seats`, `inside` or `menu` for just one.
+- `node tests/e2e/vehicles.mjs` drives and flies the A-10, LAV-25, repair truck and drone truck, each doing what it is for, and takes
+  all four into a match. Add `a10`, `lav`, `repair`, `drone` or `match` for just one; shared worlds and the match need `RELAY`.
+- `node tests/e2e/models.mjs mbt` photographs a vehicle's model from all sides and inside. Name any vehicles.
 - `node tests/e2e/openworld.mjs` opens a singleplayer world to a second player through a local relay, with PvP off and then on.
 - `node tests/e2e/footmatch.mjs` has two players on foot in one match, healing and smoke included, through a local relay.
 - `node tests/e2e/chat.mjs` has two players write to each other through a local relay.
