@@ -216,7 +216,7 @@ export function buildB52Model(d: JetData): VehicleModel {
   const kit = new Kit();
   const skin = skinTextures();
   const skinned = (p: THREE.MeshStandardMaterialParameters) =>
-    new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.25, map: skin.map, bumpMap: skin.bump, bumpScale: 1.1, roughnessMap: skin.rough, ...p });
+    new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.25, ...skin, ...p });
   // Gunship grey all over; the radome, control surfaces and anti-glare panel darker.
   const GREY = 0x5c6267, DARKER = 0x4b5156;
   const body = skinned({ vertexColors: true });

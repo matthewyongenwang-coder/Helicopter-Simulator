@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { spinDiscs } from '../render/heliModel';
 import { AIRCRAFT } from '../data/aircraft';
 import { airStartSpeed, canTransform, isFoot, isGround, isGunship, isHeavyAircraft, isHeli, isJet, kindOf, specFor, VEHICLES, type VehicleKind, type VehicleSpec } from '../data/vehicles';
 import { ON_FOOT } from '../data/arms';
@@ -1166,7 +1167,8 @@ export class Game {
     this.onFrame?.(dt);
     // The world keeps streaming in round the start point behind the menu, so flying starts at once.
     if (this.mode === 'menu') this.hangar.render(dt, this.sky.daylight);
-    else e.render(dt, this.sky.daylight);
+    else e.render(dt, this.sky.daylight, live && this.rig.mode !== 'cockpit' && !this.rig.foot
+      && !this.rig.drone && !this.rig.freeAim && this.rig.bombDip === null);
     if (this.frames % 6 === 0 && this.hud.classList.contains('on')) this.drawDebug();
   }
 
@@ -1184,10 +1186,8 @@ export class Game {
     const n = h.rotorN;
     m.blades.rotation.y = h.rotorAngle;
     m.tailBlades.rotation.x = h.rotorAngle * 4.7;
-    const blur = THREE.MathUtils.smoothstep(n, 0.3, 0.8);
-    (m.rotorBlur.material as THREE.MeshBasicMaterial).opacity = (h.rotorOk ? 0.42 : 0) * blur;
-    m.rotorBlur.rotation.z = -h.rotorAngle * 0.03;
-    (m.tailBlur.material as THREE.MeshBasicMaterial).opacity = (h.tailRotorOk ? 0.2 : 0) * blur;
+    spinDiscs(m.rotorBlur.material as THREE.MeshBasicMaterial, m.tailBlur.material as THREE.MeshBasicMaterial,
+      n, h.rotorOk, h.tailRotorOk, this.engine.timeUniform.value);
     m.blades.visible = n < 0.9 && h.rotorOk;
     m.tailBlades.visible = n < 0.9 && h.tailRotorOk;
     // Blades droop at rest and cone up under load as centrifugal force takes over.

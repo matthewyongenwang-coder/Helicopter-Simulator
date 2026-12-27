@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { setFogLayers, setFogSun } from './atmosphere';
+import { SCATTER_GLSL, setFogLayers, setFogSun } from './atmosphere';
 import type { Engine } from './engine';
 
 /** GLSL shared by the sky dome and anything that reflects it (water). */
 export const SKY_GLSL = /* glsl */ `
+${SCATTER_GLSL}
+uniform float uAir;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uZenith;
@@ -11,15 +13,21 @@ uniform vec3 uHorizon;
 uniform vec3 uGroundColor;
 uniform float uOvercast;
 vec3 skyColor(vec3 d) {
-  float h = max(d.y, 0.0);
-  vec3 c = mix(uHorizon, uZenith, pow(h, 0.42));
-  // A thin bright band right at the horizon, where the eye looks through the most air.
-  c += uHorizon * 0.16 * exp(-h * 14.0) * (1.0 - 0.6 * uOvercast);
-  c = mix(c, uGroundColor, smoothstep(0.0, -0.12, d.y));
-  float s = max(dot(d, uSunDir), 0.0);
-  // Mie scattering round the sun: a wide warm glow, a tighter halo, and a hot aureole that blooms.
-  float glow = pow(s, 4.0) * 0.2 + pow(s, 24.0) * 0.38 + pow(s, 420.0) * 1.6;
-  c += uSunColor * glow * (1.0 - 0.85 * uOvercast) * smoothstep(-0.1, 0.05, d.y);
+  float h = clamp(d.y, 0.0, 1.0);
+  float mu = clamp(dot(d, uSunDir), -1.0, 1.0);
+  // Curvature bounds the optical path at grazing angles. Three wavelengths
+  // approximate molecular extinction. The air above a high aircraft is thinner.
+  float mass = inversesqrt(h * h + 0.0025);
+  vec3 tau = vec3(0.065, 0.135, 0.30) * uAir;
+  vec3 scatter = (1.0 - exp(-tau * mass)) / max(1.0 - exp(-tau), vec3(0.001));
+  vec3 zenith = uZenith * mix(vec3(1.0), scatter * rayleighPhase(mu), 0.19 * (1.0 - uOvercast));
+  vec3 c = mix(uHorizon, zenith, smoothstep(0.0, 0.76, pow(h, 0.52)));
+  c = mix(uGroundColor, c, smoothstep(-0.12, 0.0, d.y));
+  // A warm band along the solar horizon at sunrise and sunset.
+  float sunset = 1.0 - smoothstep(0.0, 0.4, abs(uSunDir.y));
+  float glow = 0.042 * aerosolPhase(mu) + 1.1 * pow(max(mu, 0.0), 420.0);
+  vec3 band = vec3(0.68, 0.25, 0.06) * sunset * exp(-8.0 * h) * max(mu, 0.0);
+  c += uSunColor * (glow + band) * (1.0 - 0.85 * uOvercast) * smoothstep(-0.1, 0.05, d.y);
   return c;
 }
 `;
@@ -32,6 +40,7 @@ export interface SkyUniforms {
   uHorizon: { value: THREE.Color };
   uGroundColor: { value: THREE.Color };
   uOvercast: { value: number };
+  uAir: { value: number };
   uStars: { value: number };
   /** How much of the sun's (or moon's) disc is in view: 0 with a mushroom cloud in front of it. */
   uDisc: { value: number };
@@ -62,6 +71,7 @@ export class Sky {
     uHorizon: { value: new THREE.Color() },
     uGroundColor: { value: new THREE.Color() },
     uOvercast: { value: 0 },
+    uAir: { value: 1 },
     uStars: { value: 0 },
     uDisc: { value: 1 },
   };
@@ -156,6 +166,8 @@ export class Sky {
     u.uGroundColor.value.copy(hor).multiplyScalar(0.92);
     u.uOvercast.value = this.overcast;
     u.uStars.value = night;
+    u.uAir.value = Math.exp(-Math.max(0, this.engine.camera.position.y) / 8200);
+    zen.multiplyScalar(1 - (1 - u.uAir.value) * 0.62 * day * (1 - this.overcast));
 
     // The light source: sun by day, moon by night (opposite side of the sky).
     const sunCol = SUN_DAY.clone().lerp(SUN_DUSK, 1 - ss(0.0, 0.35, elev));

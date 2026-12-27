@@ -6,16 +6,22 @@ import type { Station } from '../data/aircraftVisual';
 /** Metres of airframe one tile of the skin texture covers. */
 export const SKIN_TILE = 4;
 
-let skinCache: { map: THREE.CanvasTexture; bump: THREE.CanvasTexture; rough: THREE.CanvasTexture } | null = null;
+interface SkinMaps {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.DataTexture;
+  roughnessMap: THREE.CanvasTexture;
+  metalnessMap: THREE.CanvasTexture;
+}
+let skinCache: SkinMaps | null = null;
 
 /**
  * The airframe's skin, shared by every aircraft: panel seams, rivet rows,
  * access hatches with fasteners, and grime that collects along the seams.
- * Three textures from one layout: colour (multiplies the paint), bump (seams
- * sunk, rivet heads raised) and roughness (dirtier is duller). Tiles every
+ * Three textures from one layout: colour, tangent-space normals,
+ * and packed roughness (G) / metalness (B). Tiles every
  * SKIN_TILE metres, built once.
  */
-export function skinTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture; rough: THREE.CanvasTexture } {
+export function skinTextures(): SkinMaps {
   if (skinCache) return skinCache;
   const S = 1024, px = S / SKIN_TILE;
   let seed = 0x2f6a91;
@@ -122,7 +128,37 @@ export function skinTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTe
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
-  skinCache = { map: tex(col.c, true), bump: tex(bump.c, false), rough: tex(rough.c, false) };
+  // Bake once. Central differences wrap at the tile boundary. Canvas rows run
+  // down, so reverse the rows for the GPU and take the opposite Y derivative.
+  const heights = bump.g.getImageData(0, 0, S, S).data;
+  const finish = rough.g.getImageData(0, 0, S, S);
+  const normals = new Uint8ClampedArray(S * S * 4);
+  const at = (x: number, y: number) => heights[4 * ((y & (S - 1)) * S + (x & (S - 1)))];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const i = 4 * (y * S + x), j = 4 * ((S - 1 - y) * S + x);
+    const head = heights[i] > 153, groove = heights[i] < 100;
+    const grain = rnd() - 0.5;
+    const nx = (at(x - 1, y) - at(x + 1, y)) * 0.005 + grain * 0.035;
+    const ny = (at(x, y + 1) - at(x, y - 1)) * 0.005 + (rnd() - 0.5) * 0.035;
+    const nz = 127 / Math.sqrt(1 + nx * nx + ny * ny);
+    normals[j] = 128 + nx * nz;
+    normals[j + 1] = 128 + ny * nz;
+    normals[j + 2] = 128 + nz;
+    normals[j + 3] = 255;
+    // Exposed fasteners catch light, recessed grime scatters it.
+    finish.data[i + 1] = head ? 119 : groove ? 255 : finish.data[i + 1] + grain * 22;
+    finish.data[i + 2] = head ? 255 : groove ? 32 : 168 + grain * 28;
+  }
+  rough.g.putImageData(finish, 0, 0);
+  const normalMap = new THREE.DataTexture(new Uint8Array(normals.buffer), S, S);
+  normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  normalMap.generateMipmaps = true;
+  normalMap.anisotropy = 4;
+  normalMap.needsUpdate = true;
+  const packed = tex(rough.c, false);
+  skinCache = { map: tex(col.c, true), normalMap, roughnessMap: packed, metalnessMap: packed };
   return skinCache;
 }
 
@@ -296,5 +332,54 @@ export function bladeGeometry(chord: number, root: number, tip: number, base: TH
     c[i * 3] = col.r; c[i * 3 + 1] = col.g; c[i * 3 + 2] = col.b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
+}
+
+/** Rounded leading edge and thin trailing edge. The centre section keeps its
+ * full chord, the outer sections taper and sweep back. Local span runs along X. */
+export function tailSurface(span: number, chord: number, thickness: number, sweep: number, fin = false): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, 0);
+  shape.bezierCurveTo(-0.5, 0.68, -0.2, 0.68, 0.5, 0.04);
+  shape.lineTo(0.5, -0.04);
+  shape.bezierCurveTo(-0.2, -0.68, -0.5, -0.68, -0.5, 0);
+  const g = new THREE.ExtrudeGeometry(shape, { depth: 1, steps: fin ? 1 : 2, curveSegments: 7, bevelEnabled: false });
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const along = p.getZ(i), t = fin ? along : Math.abs(2 * along - 1);
+    const scale = 1 - (fin ? 0.26 : 0.22) * t;
+    p.setXYZ(i, p.getX(i) * chord * scale + t * sweep, p.getY(i) * thickness * scale, (along - 0.5) * span);
+  }
+  g.rotateY(-Math.PI / 2);
+  if (fin) g.rotateZ(-Math.PI / 2);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Curved, round-cornered pane or gasket fitted to the actual station profile.
+ * The second ring keeps the middle of a wide window clear of the cabin wall. */
+export function cabinPane(stations: Station[], side: number, z: number, y: number, width: number, height: number, lift: number): THREE.BufferGeometry {
+  const positions: number[] = [], index: number[] = [];
+  const add = (u: number, v: number) => {
+    const py = y + v * height * 0.5, pz = z + u * width * 0.5;
+    positions.push(side * (hullSide(stations, pz, py) + lift), py, pz);
+  };
+  add(0, 0);
+  const segments = 24;
+  const curve = (x: number) => Math.sign(x) * Math.pow(Math.abs(x), 0.36);
+  for (const r of [0.55, 1]) for (let i = 0; i < segments; i++) {
+    const angle = i * Math.PI * 2 / segments;
+    add(r * curve(Math.cos(angle)), r * curve(Math.sin(angle)));
+  }
+  for (let i = 0; i < segments; i++) {
+    const a = i + 1, b = (i + 1) % segments + 1;
+    const c = a + segments, d = b + segments;
+    index.push(0, b, a, a, b, c, c, b, d);
+  }
+  if (side < 0) index.reverse();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
   return g;
 }

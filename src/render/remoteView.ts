@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { spinDiscs } from './heliModel';
 import { isFoot, VEHICLES } from '../data/vehicles';
 import { FORM_RULES, OSPREY_GROUND, type OspreyForm } from '../data/osprey';
 import { OspreyJoints } from '../sim/ospreyJoints';
@@ -131,9 +132,7 @@ export class RemoteAircraft {
     if ('rotor' in d) this.angle = (this.angle + n * (d.rotor.tipSpeed / (d.rotor.diameter / 2)) * dt) % (Math.PI * 2);
     m.blades!.rotation.y = this.angle;
     m.tailBlades!.rotation.x = this.angle * 4.7;
-    const blur = THREE.MathUtils.smoothstep(n, 0.3, 0.8);
-    m.rotorBlur!.opacity = (p.rotorOk ? 0.42 : 0) * blur;
-    m.tailBlur!.opacity = (p.tailRotorOk ? 0.2 : 0) * blur;
+    spinDiscs(m.rotorBlur!, m.tailBlur!, n, p.rotorOk, p.tailRotorOk, engine.timeUniform.value);
     m.blades!.visible = n < 0.9 && p.rotorOk;
     m.tailBlades!.visible = n < 0.9 && p.tailRotorOk;
     const spin = THREE.MathUtils.smoothstep(n, 0.15, 0.75);

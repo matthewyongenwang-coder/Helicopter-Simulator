@@ -214,7 +214,7 @@ export function buildOspreyModel(d: AircraftData): VehicleModel {
   const kit = new Kit();
   const skin = skinTextures();
   const skinned = (p: THREE.MeshStandardMaterialParameters) =>
-    new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.2, map: skin.map, bumpMap: skin.bump, bumpScale: 1.2, roughnessMap: skin.rough, ...p });
+    new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.2, ...skin, ...p });
   const paint = skinned({ color: look.paint });
   const accent = skinned({ color: look.accent });
   const body = skinned({ vertexColors: true });

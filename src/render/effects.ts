@@ -1,3 +1,4 @@
+import { Precipitation } from './precipitation';
 import * as THREE from 'three';
 import type { Engine } from './engine';
 import { NOISE_GLSL, noiseUniforms } from './noise';
@@ -261,8 +262,6 @@ export interface EffectsFrame {
   daylight: number;
 }
 
-const RAIN_BOX = 90;
-
 /** Foam seen from above, the bow at the top: churned water close behind, and two arms spreading as they fade. */
 function wakeTexture(): THREE.Texture {
   const W = 128, H = 256, c = document.createElement('canvas');
@@ -307,13 +306,9 @@ export interface TrailState {
 export class Effects {
   private soft: ParticlePool;
   private fire: ParticlePool;
-  private rain: THREE.LineSegments;
-  private rainPos: Float32Array;
-  private rainOff: Float32Array;
-  private rainMat: THREE.LineBasicMaterial;
-  private snow: THREE.Points;
-  private snowMat: THREE.PointsMaterial;
-  private drops: number;
+  private readonly precipitation: Precipitation;
+  get rain() { return this.precipitation.rain; }
+  get snow() { return this.precipitation.snow; }
   private washAcc = 0;
   /** Foam behind vehicles in the water: as many as are swimming this frame are shown. */
   private readonly wakes: THREE.Mesh[] = [];
@@ -332,26 +327,7 @@ export class Effects {
     this.soft = new ParticlePool(engine, q === 'low' ? 1800 : 3600, false);
     this.fire = new ParticlePool(engine, q === 'low' ? 700 : 1400, true);
     this.sparks = new Sparks(engine, q === 'low' ? 500 : 1400);
-    this.drops = q === 'low' ? 1800 : q === 'medium' ? 3600 : 6000;
-
-    this.rainOff = new Float32Array(this.drops * 3);
-    for (let i = 0; i < this.rainOff.length; i++) this.rainOff[i] = (this.rnd() - 0.5) * RAIN_BOX;
-    this.rainPos = new Float32Array(this.drops * 6);
-    const rg = new THREE.BufferGeometry();
-    rg.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3).setUsage(THREE.DynamicDrawUsage));
-    this.rainMat = new THREE.LineBasicMaterial({ color: 0xaab4c0, transparent: true, opacity: 0, depthWrite: false, fog: false });
-    this.rain = new THREE.LineSegments(rg, this.rainMat);
-    this.rain.frustumCulled = false;
-    this.rain.renderOrder = 40;
-    engine.scene.add(this.rain);
-
-    const sg = new THREE.BufferGeometry();
-    sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.drops * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    this.snowMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, transparent: true, opacity: 0, depthWrite: false, fog: false });
-    this.snow = new THREE.Points(sg, this.snowMat);
-    this.snow.frustumCulled = false;
-    this.snow.renderOrder = 40;
-    engine.scene.add(this.snow);
+    this.precipitation = new Precipitation(engine);
     engine.scene.add(this.flashLight);
   }
 
@@ -424,7 +400,7 @@ export class Effects {
     this.flashLight.intensity *= Math.exp(-dt * 3.5);
     if (f.destroyed) this.flashLight.intensity = Math.max(this.flashLight.intensity, 60 + 40 * this.rnd());
     this.flashLight.position.set(f.exX - o.x, f.exY + 1.5, f.exZ - o.z);
-    this.updatePrecip(f);
+    this.precipitation.update(f);
   }
 
   private emitWash(f: EffectsFrame): void {
@@ -539,61 +515,6 @@ export class Effects {
     while (st.fire >= 1) {
       st.fire -= 1;
       this.fire.emit(x + (r() - 0.5) * 1.2, y + (r() - 0.5) * 0.6, z + (r() - 0.5) * 1.2, vx * 0.8, vy * 0.8 + 2 + 2 * r(), vz * 0.8, 0.35 + 0.35 * r(), 1.4, 0.4, 1.0, 0.42 + 0.3 * r(), 0.1, 0.55, 1.5, 4);
-    }
-  }
-
-  private updatePrecip(f: EffectsFrame): void {
-    const rain = f.snow ? 0 : f.precip;
-    const snow = f.snow ? f.precip : 0;
-    this.rain.visible = rain > 0.02;
-    this.snow.visible = snow > 0.02;
-    if (!this.rain.visible && !this.snow.visible) return;
-    const cam = this.engine.camera.position;
-    const dt = f.dt;
-    const fall = f.snow ? 1.3 : 9.5;
-    // Drop velocity relative to the camera: falling, blown by the wind, and the camera's own motion.
-    const rvx = f.windX - f.camVX, rvy = -fall - f.camVY, rvz = f.windZ - f.camVZ;
-    const half = RAIN_BOX / 2;
-    const off = this.rainOff;
-    const n = Math.floor(this.drops * f.precip);
-    const t = this.engine.timeUniform.value;
-    for (let i = 0; i < this.drops; i++) {
-      let x = off[i * 3] + rvx * dt, y = off[i * 3 + 1] + rvy * dt, z = off[i * 3 + 2] + rvz * dt;
-      if (f.snow) {
-        x += Math.sin(t * 1.3 + i) * 0.6 * dt;
-        z += Math.cos(t * 1.1 + i * 1.7) * 0.6 * dt;
-      }
-      // Wrap into the box around the camera.
-      x = ((((x + half) % RAIN_BOX) + RAIN_BOX) % RAIN_BOX) - half;
-      y = ((((y + half) % RAIN_BOX) + RAIN_BOX) % RAIN_BOX) - half;
-      z = ((((z + half) % RAIN_BOX) + RAIN_BOX) % RAIN_BOX) - half;
-      off[i * 3] = x; off[i * 3 + 1] = y; off[i * 3 + 2] = z;
-    }
-    if (this.rain.visible) {
-      const p = this.rainPos;
-      // Streak length is the distance moved in 1/30 s, so fast flight stretches the rain.
-      const sl = 1 / 30;
-      for (let i = 0; i < this.drops; i++) {
-        const live = i < n;
-        const x = cam.x + off[i * 3], y = cam.y + off[i * 3 + 1], z = cam.z + off[i * 3 + 2];
-        p[i * 6] = x; p[i * 6 + 1] = live ? y : -1e5; p[i * 6 + 2] = z;
-        p[i * 6 + 3] = x - rvx * sl; p[i * 6 + 4] = live ? y - rvy * sl : -1e5; p[i * 6 + 5] = z - rvz * sl;
-      }
-      (this.rain.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-      this.rainMat.opacity = 0.18 + 0.25 * rain;
-      this.rainMat.color.setRGB(0.55, 0.6, 0.66).multiplyScalar(0.25 + 0.75 * f.daylight);
-    }
-    if (this.snow.visible) {
-      const attr = this.snow.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const p = attr.array as Float32Array;
-      for (let i = 0; i < this.drops; i++) {
-        p[i * 3] = cam.x + off[i * 3];
-        p[i * 3 + 1] = i < n ? cam.y + off[i * 3 + 1] : -1e5;
-        p[i * 3 + 2] = cam.z + off[i * 3 + 2];
-      }
-      attr.needsUpdate = true;
-      this.snowMat.opacity = 0.85;
-      this.snowMat.color.setScalar(0.3 + 0.7 * f.daylight);
     }
   }
 }

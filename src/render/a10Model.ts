@@ -159,7 +159,7 @@ export function buildA10Model(d: JetData): VehicleModel {
   const kit = new Kit();
   const skin = skinTextures();
   const skinned = (p: THREE.MeshStandardMaterialParameters) =>
-    new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.18, map: skin.map, bumpMap: skin.bump, bumpScale: 1.1, roughnessMap: skin.rough, ...p });
+    new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.18, ...skin, ...p });
   // Two greys: the darker one over the top, the lighter underneath and round the nose.
   const GREY = 0x747c82, DARKER = 0x596168;
   const body = skinned({ vertexColors: true });

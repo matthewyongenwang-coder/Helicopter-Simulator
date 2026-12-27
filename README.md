@@ -45,6 +45,18 @@ URL parameters: `?seed=K7M2-QX9` (any text works), `quality=low|medium|high`,
 `f35`, `a10`, `b52`, `ac130`, `mbt`, `ifv`, `lav`, `spaa`, `samtruck`, `rocket`, `drone`, `repair` and `humvee`. The `osprey` is not
 taken here: its password is asked for in the Hangar on every load.
 
+## Picture settings
+
+Open **Settings → Picture and sound** to change graphics quality. Medium and High
+use volumetric clouds, automatic resolution scaling and daylight-aware colour grading.
+Low skips the cloud and post-processing passes. Every preset uses the same aircraft
+geometry, generated panel textures and GPU rain and snow.
+
+On Medium and High, **Motion blur** softens fast motion near the edges of the outside
+flight view. The centre, cockpit, sights and HUD stay sharp. The switch takes effect
+immediately and remembers your choice. Its initial value follows your device's
+reduced-motion setting.
+
 ## Jets
 
 Fly-by-wire: the stick commands a pitch and roll rate inside the g and angle-of-attack
@@ -551,10 +563,11 @@ fly it over flat ground with scripted key presses.
   its key is held.
 - **Rendering**: terrain quadtree with skirts and cloud shadows, with soil, turf, rock and
   snow decided per pixel; leafy trees that step down to simpler ones with distance, and
-  grass close by; instanced buildings with lit windows at night; analytic water with fresnel sky reflection; a ray-marched
-  cloud layer; sun shadows around the aircraft; a sky environment map for reflections;
-  particles for downwash, smoke, fire, rain and snow; a rotor that cones under load and leads
-  the fuselage when you move the cyclic. The internal resolution drops by itself when the
+  grass close by and instanced buildings with lit windows at night. The water and sky
+  share a Rayleigh and aerosol scattering model. Clouds use a ray-marched volume with
+  3D density noise. Aircraft use procedural cross-sections, tangent-space normal maps
+  and packed metalness and roughness. The GPU animates rain and snow from vertex IDs.
+  The rotor cones under load and leads the fuselage when you move the cyclic. The internal resolution drops by itself when the
   frame rate does, and climbs back.
 - **Audio**: blade slap from noise modulated at each aircraft's blade-passing frequency,
   turbine whine, gearbox rumble, wind and rain. Each ground vehicle has its own engine (cylinders,

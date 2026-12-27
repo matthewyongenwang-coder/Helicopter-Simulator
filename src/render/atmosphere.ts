@@ -35,6 +35,20 @@ float lampAirlight( vec3 to, vec3 dir, float reach ) {
 }
 `;
 
+/** Normalised Rayleigh phase and a forward aerosol lobe, shared by the sky,
+ * its reflections and the in-scattered sunlight over distant terrain. */
+export const SCATTER_GLSL = /* glsl */ `
+#ifndef AIR_PHASE
+#define AIR_PHASE
+float rayleighPhase(float mu) { return 0.75 * (1.0 + mu * mu); }
+float aerosolPhase(float mu) {
+  const float g = 0.76;
+  float q = max(1.0 + g * g - 2.0 * g * mu, 0.01);
+  return (1.0 - g * g) * inversesqrt(q) / q;
+}
+#endif
+`;
+
 let patched = false;
 
 /** Install the sun-lit fog. Must run before any fogged material is created. */
@@ -78,6 +92,7 @@ export function installAtmosphere(): void {
   varying float vFogDepth;
   varying vec3 vFogDir;
   ${AIRLIGHT_GLSL}
+  ${SCATTER_GLSL}
   #ifdef FOG_EXP2
     uniform float fogDensity;
   #else
@@ -111,8 +126,11 @@ export function installAtmosphere(): void {
       : exp( - fogY0 / fogHm );
     fogFactor = 1.0 - ( 1.0 - fogFactor ) * exp( - fogLayers.y * mistMean * fogDist );
     // Outdoor haze toward the sun is lit by it: the same glow the sky dome draws at the horizon.
-    float fogMu = max( dot( vFogDir / max( fogDist, 1e-3 ), fogSunDir ), 0.0 );
-    vec3 fogCol = fogColor + fogSunColor * ( pow( fogMu, 4.0 ) * 0.2 + pow( fogMu, 24.0 ) * 0.38 );
+    float fogMu = dot( vFogDir / max( fogDist, 1e-3 ), fogSunDir );
+    vec3 fogCol = fogColor + fogSunColor * ( 0.042 * aerosolPhase(fogMu) );
+    // More blue in the air between ridges. Fade back to the horizon colour
+    // at the far clip so the outer terrain edge remains invisible.
+    fogCol += vec3(0.014, 0.044, 0.108) * fogSunColor * rayleighPhase(fogMu) * (1.0 - fogFactor);
   #else
     // Linear fog is the indoor hangar: no sun in there.
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );

@@ -9,13 +9,13 @@ export const POST = {
   /** Spread of each upsample, in source texels. */
   bloomRadius: 1.0,
   shaftStrength: 0.42,
-  vignette: 0.32,
-  saturation: 1.02,
+  vignette: 0.21,
+  saturation: 1.06,
   contrast: 1.02,
   /** Lift of the deepest shadows, so shade has something in it (0 none). */
   toe: 0.035,
-  /** Colour fringe at the screen edge, in pixels at 1080p. */
-  aberration: 1.2,
+  /** Maximum blur radius in scene pixels. */
+  blurRadius: 3.0,
   /** Ambient occlusion: how dark the creases get (0 none … 1 full), and its reach as a fraction of the distance. */
   aoStrength: 0.85,
   aoRadius: 0.06,
@@ -258,13 +258,16 @@ const ADAPT_FRAG = /* glsl */ `
   }`;
 
 const COMPOSITE_FRAG = /* glsl */ `
-  uniform sampler2D tScene;
+  uniform sampler2D tScene, tDepth;
+  uniform mat4 uReproject;
+  uniform vec2 uDepthToNdc;
+  uniform float uShutter, uMaxRadius, uDaylight;
   uniform sampler2D tBloom;
   uniform sampler2D tShafts;
   uniform sampler2D tShaftMask;
   uniform sampler2D tAO;
   uniform sampler2D tAdapt;
-  uniform float uBloom, uShafts, uExposure, uVignette, uSaturation, uContrast, uAberration, uTime, uFlash;
+  uniform float uBloom, uShafts, uExposure, uVignette, uSaturation, uContrast, uTime, uFlash;
   uniform float uAO, uSharpen, uFlare, uToe;
   uniform vec3 uShaftColor;
   uniform vec2 uRes;
@@ -315,22 +318,39 @@ const COMPOSITE_FRAG = /* glsl */ `
     vec2 fromC = vUv - 0.5;
     vec2 texel = 1.0 / uRes;
     float asp = uRes.x / uRes.y;
-    // Lens: a faint colour fringe that grows toward the corners.
-    vec2 ab = fromC * dot(fromC, fromC) * 4.0 * uAberration * (uRes.y / 1080.0) * texel;
     vec3 centre = texture2D(tScene, vUv).rgb;
-    vec3 col;
-    col.r = texture2D(tScene, vUv - ab).r;
-    col.g = centre.g;
-    col.b = texture2D(tScene, vUv + ab).b;
+    vec3 col = centre;
+    // Reproject static scenery into the last camera. Resolve in this frame
+    // only: no history texture, no ghost image behind moving objects.
+    float motion = 0.0;
+    float outer = smoothstep(0.24, 0.56, length(fromC));
+    if (uShutter > 0.0 && outer > 0.0) {
+      float z = texture2D(tDepth, vUv).r;
+      vec4 old = uReproject * vec4(fromC * 2.0, z * uDepthToNdc.x + uDepthToNdc.y, 1.0);
+      vec2 travel = (old.xy / max(old.w, 0.01) * 0.5 - fromC) * uRes;
+      float speed = length(travel);
+      float radius = min(uMaxRadius, speed * uShutter) * outer;
+      if (old.w > 0.0 && radius > 0.4) {
+        vec2 offset = travel * (radius / speed) * texel;
+        // Reject across silhouettes using the distance from the depth clear
+        // value, proportional to inverse distance with either depth convention.
+        float tolerance = max(0.000002, 0.14 * abs(z + uDepthToNdc.y));
+        vec2 delta = abs(vec2(texture2D(tDepth, vUv - offset).r, texture2D(tDepth, vUv + offset).r) - z);
+        vec2 weights = 1.0 - smoothstep(vec2(tolerance), vec2(tolerance * 2.0), delta);
+        vec3 sides = texture2D(tScene, vUv - offset).rgb * weights.x + texture2D(tScene, vUv + offset).rgb * weights.y;
+        motion = smoothstep(0.4, 1.25, radius);
+        col = mix(centre, (centre * 1.5 + sides) / (1.5 + weights.x + weights.y), motion);
+      }
+    }
     // Sharpen: push the pixel away from its neighbours' mean, limited by their spread
     // so hard edges (the sun, a lit window) are left alone rather than haloed.
-    if (uSharpen > 0.0) {
+    if (uSharpen > 0.0 && motion < 1.0) {
       vec3 n = texture2D(tScene, vUv + vec2(texel.x, 0.0)).rgb, s = texture2D(tScene, vUv - vec2(texel.x, 0.0)).rgb;
       vec3 e = texture2D(tScene, vUv + vec2(0.0, texel.y)).rgb, w = texture2D(tScene, vUv - vec2(0.0, texel.y)).rgb;
       vec3 mn = min(min(min(n, s), min(e, w)), centre), mx = max(max(max(n, s), max(e, w)), centre);
       vec3 detail = centre - (n + s + e + w) * 0.25;
       float limit = 0.25 * (dot(mn, vec3(0.333)) + 0.02);
-      col += clamp(detail * uSharpen, -limit, limit);
+      col += clamp(detail * uSharpen * (1.0 - motion), -limit, limit);
       col = max(col, vec3(0.0));
     }
     // Ambient occlusion darkens the creases (light from the sky cannot reach them).
@@ -355,11 +375,17 @@ const COMPOSITE_FRAG = /* glsl */ `
     // In the dark the eye loses colour and leans blue.
     float dim = smoothstep(1.15, 1.9, adapt) * (1.0 - smoothstep(0.02, 0.3, l));
     col = mix(col, l * vec3(0.8, 0.96, 1.28), dim * 0.6);
-    col = mix(vec3(l), col, uSaturation);
+    // Favour muted midtones. Already saturated paint and navigation lights
+    // receive little extra chroma, and night vision has its own pipeline.
+    float chroma = max(max(col.r, col.g), col.b) - min(min(col.r, col.g), col.b);
+    float vibrance = uDaylight * (1.0 - smoothstep(0.08, 0.45, chroma));
+    col = mix(vec3(l), col, mix(1.0, uSaturation, vibrance));
     col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
     // Open the shadows: strongest at black, nothing by the mid tones.
     col += uToe * sqrt(col) * (1.0 - smoothstep(0.0, 0.35, col));
-    col *= mix(vec3(0.965, 0.99, 1.04), vec3(1.035, 1.0, 0.955), smoothstep(0.05, 0.7, l));
+    vec3 shade = mix(vec3(0.94, 0.99, 1.08), vec3(0.96, 1.0, 1.045), uDaylight);
+    vec3 sunlit = mix(vec3(0.99, 1.0, 1.03), vec3(1.04, 1.01, 0.96), uDaylight);
+    col *= mix(shade, sunlit, smoothstep(0.075, 0.65, l));
     vec2 v = fromC * vec2(uRes.x / uRes.y, 1.0);
     col *= 1.0 - uVignette * smoothstep(0.35, 1.05, length(v));
     col = toSRGB(clamp(col, 0.0, 1.0));
@@ -369,6 +395,8 @@ const COMPOSITE_FRAG = /* glsl */ `
   }`;
 
 export interface PostFrame {
+  daylight: number;
+  motionBlur: boolean;
   dt: number;
   exposure: number;
   /** Sun position on screen (0–1 uv) and how strongly it lights the haze (0 when hidden). */
@@ -416,6 +444,15 @@ export class PostFX {
   private size = new THREE.Vector2();
   private time = 0;
   private levels = 6;
+  private previousVP = new THREE.Matrix4();
+  private previousPosition = new THREE.Vector3();
+  private previousRotation = new THREE.Quaternion();
+  private previousProjection = new THREE.Matrix4();
+  private hasHistory = false;
+
+  resetMotion(): void {
+    this.hasHistory = false;
+  }
 
   constructor(private renderer: THREE.WebGLRenderer, opts: PostOptions) {
     const rt = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
@@ -424,7 +461,7 @@ export class PostFX {
       type: THREE.HalfFloatType,
       samples: opts.samples,
       depthBuffer: true,
-      depthTexture: aoOn ? new THREE.DepthTexture(1, 1, THREE.FloatType) : undefined,
+      depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
     });
     for (let i = 0; i < this.levels; i++) this.mips.push(new THREE.WebGLRenderTarget(1, 1, rt));
     this.shaftA = new THREE.WebGLRenderTarget(1, 1, rt);
@@ -438,8 +475,9 @@ export class PostFX {
     this.up = mat(UP_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 } }, THREE.AdditiveBlending);
     this.mask = mat(SHAFT_MASK_FRAG, { tSrc: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1 } });
     this.blur = mat(SHAFT_BLUR_FRAG, { tSrc: { value: null }, uSun: { value: new THREE.Vector2() } });
+    const reversed = renderer.capabilities.reversedDepthBuffer;
+    const depthToNdc = reversed ? new THREE.Vector2(1, 0) : new THREE.Vector2(2, -1);
     if (aoOn) {
-      const reversed = renderer.capabilities.reversedDepthBuffer;
       this.aoA = new THREE.WebGLRenderTarget(1, 1, rt);
       this.aoB = new THREE.WebGLRenderTarget(1, 1, rt);
       this.ao = mat(
@@ -448,7 +486,7 @@ export class PostFX {
           tDepth: { value: this.target.depthTexture },
           uProjInv: { value: new THREE.Matrix4() },
           // Reversed depth is written with a [0, 1] clip range; the classic one with [-1, 1].
-          uDepthToNdc: { value: reversed ? new THREE.Vector2(1, 0) : new THREE.Vector2(2, -1) },
+          uDepthToNdc: { value: depthToNdc },
           uSkyDepth: { value: reversed ? 0 : 1 },
           uTexel: { value: new THREE.Vector2() },
           uProjScale: { value: 1 },
@@ -492,7 +530,12 @@ export class PostFX {
       uSaturation: { value: POST.saturation },
       uContrast: { value: POST.contrast },
       uToe: { value: POST.toe },
-      uAberration: { value: POST.aberration },
+      tDepth: { value: this.target.depthTexture },
+      uReproject: { value: new THREE.Matrix4() },
+      uDepthToNdc: { value: depthToNdc },
+      uDaylight: { value: 1 },
+      uShutter: { value: 0 },
+      uMaxRadius: { value: POST.blurRadius },
       uTime: { value: 0 },
       uFlash: { value: 0 },
       uRes: { value: new THREE.Vector2(1, 1) },
@@ -513,12 +556,14 @@ export class PostFX {
   /** Snap the eye to the current light on the next frame (after a cut, not a gradual change). */
   resetAdaptation(): void {
     this.adaptReset = true;
+    this.resetMotion();
   }
 
   private resize(scale: number): void {
     this.renderer.getDrawingBufferSize(this.size).multiplyScalar(scale).floor();
     const w = Math.max(1, this.size.x), h = Math.max(1, this.size.y);
     if (this.target.width === w && this.target.height === h) return;
+    this.resetMotion();
     this.target.setSize(w, h);
     let mw = w, mh = h;
     for (const m of this.mips) {
@@ -619,6 +664,22 @@ export class PostFX {
     }
 
     const c = this.comp.uniforms;
+    c.uDaylight.value = f.daylight;
+    c.uShutter.value = 0;
+    if (f.motionBlur && f.dt > 0 && f.dt < 0.09) {
+      // Reject cuts, teleports, projection changes and floating-origin shifts.
+      if (this.hasHistory && this.previousProjection.equals(camera.projectionMatrix)
+        && camera.position.distanceToSquared(this.previousPosition) < 36 * 36
+        && Math.abs(camera.quaternion.dot(this.previousRotation)) > 0.995) {
+        c.uReproject.value.copy(this.previousVP).multiply(camera.matrixWorld).multiply(camera.projectionMatrixInverse);
+        c.uShutter.value = Math.min(0.4, 0.0035 / f.dt);
+      }
+      this.previousVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      this.previousProjection.copy(camera.projectionMatrix);
+      this.previousRotation.copy(camera.quaternion);
+      this.previousPosition.copy(camera.position);
+      this.hasHistory = true;
+    } else this.resetMotion();
     c.uShafts.value = shafts ? POST.shaftStrength * f.sunAmount : 0;
     c.uFlare.value = shafts ? POST.flare * f.sunAmount : 0;
     c.uSun.value.copy(f.sunUv);

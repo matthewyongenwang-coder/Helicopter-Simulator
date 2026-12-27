@@ -413,6 +413,11 @@ export class Menu {
       el('div', { class: 'panel' },
         el('div', { class: 'panel-title' }, 'Picture and sound'),
         row('Graphics', quality),
+        GRAPHICS[s.quality].postfx ? row('Motion blur', select('Motion blur',
+          [['on', 'On'], ['off', 'Off']], s.motionBlur ? 'on' : 'off', (v) => {
+            s.motionBlur = v === 'on';
+            host.saveSettings();
+          })) : null,
         volume.node,
       ),
       el('div', { class: 'panel' },

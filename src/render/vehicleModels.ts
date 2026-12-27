@@ -392,7 +392,7 @@ export function buildJetModel(d: JetData): VehicleModel {
   const kit = new Kit();
   const skin = skinTextures();
   const skinned = (p: THREE.MeshStandardMaterialParameters) =>
-    new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.22, map: skin.map, bumpMap: skin.bump, bumpScale: 1.1, roughnessMap: skin.rough, ...p });
+    new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.22, ...skin, ...p });
   const body = skinned({ vertexColors: true });
   const paint = skinned({ color: sh.paint });
   const accent = skinned({ color: sh.accent });
@@ -711,7 +711,7 @@ export function buildGunshipModel(d: JetData): VehicleModel {
   const kit = new Kit();
   const skin = skinTextures();
   const skinned = (p: THREE.MeshStandardMaterialParameters) =>
-    new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.18, map: skin.map, bumpMap: skin.bump, bumpScale: 1.1, roughnessMap: skin.rough, ...p });
+    new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.18, ...skin, ...p });
   const greyC = new THREE.Color(0x4b5258), darkC = new THREE.Color(0x3d4348);
   const body = skinned({ vertexColors: true });
   const paint = skinned({ color: greyC });

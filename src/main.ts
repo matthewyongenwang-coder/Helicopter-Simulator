@@ -85,6 +85,7 @@ const game = new Game({
   weather: settings.weather,
   hour: settings.hour,
 });
+game.engine.motionBlur = settings.motionBlur;
 // A match on the battlefield: its mode from the room code.
 if (match && game.world.arena) {
   game.startMatch(new Match(match.mode, game.world.arena));
@@ -345,7 +346,10 @@ menu = new Menu(menuRoot, {
     reload(seedText, true);
   },
   openControls: () => controls.open(),
-  saveSettings: () => saveSettings(settings),
+  saveSettings: () => {
+    game.engine.motionBlur = settings.motionBlur;
+    saveSettings(settings);
+  },
   setWeather: (id) => game.weather.setMode(id, true),
   setHour: (h) => game.weather.setHour(h < 0 ? DAY_CYCLE.defaultHour : h),
   setVolume: (v) => {

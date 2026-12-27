@@ -61,6 +61,23 @@ export interface CloudUniforms {
   uCloudHole: { value: THREE.Vector4 };
 }
 
+/** A repeating 32 KiB lattice. Hardware trilinear filtering gives continuous
+ * density through each cell without eight separate corner fetches per step. */
+function cloudNoise(): THREE.Data3DTexture {
+  const size = 32, data = new Uint8Array(size ** 3);
+  let state = 923;
+  for (let i = 0; i < data.length; i++) {
+    state = (state * 16807) % 2147483647;
+    data[i] = state >>> 23;
+  }
+  const t = new THREE.Data3DTexture(data, size, size, size);
+  t.format = THREE.RedFormat;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+
 /** The cloud layer: two big planes (base and top) that ray-march the slab between them. */
 export class Clouds {
   readonly uniforms: CloudUniforms = {
@@ -79,6 +96,7 @@ export class Clouds {
   constructor(private engine: Engine, sky: Sky) {
     this.enabled = engine.quality.clouds;
     this.extra = {
+      uVolume: { value: this.enabled ? cloudNoise() : null },
       uDaylight: { value: 1 },
       uFar: { value: engine.quality.viewDistance * 1.6 },
       uFogDensity: { value: 0.0001 },
@@ -90,6 +108,7 @@ export class Clouds {
       uniforms: { ...sky.uniforms, ...this.uniforms, ...this.extra, ...noiseUniforms() },
       defines: { STEPS: steps },
       transparent: true,
+      forceSinglePass: true,
       depthWrite: false,
       side: THREE.DoubleSide,
       vertexShader: /* glsl */ `
@@ -108,6 +127,19 @@ export class Clouds {
         uniform float uFogDensity;
         uniform float uStorm;
         uniform float uFlash;
+        uniform highp sampler3D uVolume;
+        // The large-scale envelope is shared with the ground shadows. Carve
+        // wisps and cavities in three dimensions, moving with the same wind.
+        float densityAt(vec3 p, float h, float top) {
+          if (top < h - 0.125) return 0.0;
+          vec3 q = vec3(p.xz + uCloudOrigin + uCloudWind, p.y);
+          float roll = textureLod(uVolume, q / 6200.0, 0.0).r;
+          float fine = textureLod(uVolume, q / 2160.0, 0.0).r;
+          float noise = 0.7 * roll + 0.3 * fine;
+          float edge = top - h + (noise - 0.60) * 0.31 * smoothstep(0.0, 0.16, top);
+          float base = smoothstep(0.0, 0.065, h - 0.069 * (1.0 - roll));
+          return base * smoothstep(0.0, 0.12, edge) * (0.42 + 0.8 * noise);
+        }
         varying vec3 vWorld;
         void main() {
           vec3 ro = cameraPosition;
@@ -116,12 +148,15 @@ export class Clouds {
           float ta = (uCloudBase - ro.y) / rd.y, tb = (uCloudTop - ro.y) / rd.y;
           float t0 = max(0.0, min(ta, tb)), t1 = max(ta, tb);
           if (t1 <= t0) discard;
+          if (t0 >= uFar) discard;
           t1 = min(t1, t0 + 2600.0);
           float depth = uCloudTop - uCloudBase;
           float dt = (t1 - t0) / float(STEPS);
           // White-noise jitter hides the banding of a short march without leaving a pattern
           // (a structured dither reads as ripples on the lit faces).
-          float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+          vec3 seed = fract(gl_FragCoord.xyx * vec3(0.1031, 0.1030, 0.0973));
+          seed += dot(seed, seed.yzx + 33.33);
+          float jitter = fract((seed.x + seed.y) * seed.z);
           bool entered = false;
           float tEnter = 0.0;
           float T = 1.0;
@@ -147,23 +182,19 @@ export class Clouds {
             vec3 p = ro + rd * t;
             float h = (p.y - uCloudBase) / depth;
             float top = cloudColumn(p.xz + uCloudOrigin);
-            float d = smoothstep(0.0, 0.12, top - h) * smoothstep(-0.02, 0.06, h);
+            float d = densityAt(p, h, top);
             if (!entered && d > 0.002) {
-              // Find the cloud's edge between the last clear sample and this one, so silhouettes are crisp.
               entered = true;
+              // Refine the first lit sample only. The far side of a dense
+              // cloud is rarely visible and needs no extra steps.
               float lo = max(t0, t - dt), hi = t;
-              for (int b = 0; b < 4; b++) {
-                float mid = 0.5 * (lo + hi);
+              for (int j = 0; j < 2; j++) {
+                float mid = (lo + hi) * 0.5;
                 vec3 q = ro + rd * mid;
-                float hq = (q.y - uCloudBase) / depth;
-                if (cloudColumn(q.xz + uCloudOrigin) - hq > 0.0 && hq > -0.02) hi = mid; else lo = mid;
+                float test = densityAt(q, (q.y - uCloudBase) / depth, cloudColumn(q.xz + uCloudOrigin));
+                if (test > 0.002) hi = mid; else lo = mid;
               }
               tEnter = hi;
-              t = hi + 0.5 * dt * 0.5;
-              p = ro + rd * t;
-              h = (p.y - uCloudBase) / depth;
-              top = cloudColumn(p.xz + uCloudOrigin);
-              d = smoothstep(0.0, 0.12, top - h) * smoothstep(-0.02, 0.06, h);
             }
             if (d > 0.002) {
               // Cloud between here and the sun: up through the column's top, and across to any
@@ -171,7 +202,11 @@ export class Clouds {
               float upPath = max(top - h, 0.0) * depth / sunUp;
               vec3 ps = p + uSunDir * 220.0;
               float side = max(cloudColumnLo(ps.xz + uCloudOrigin) - (ps.y - uCloudBase) / depth, 0.0) * depth;
-              float od = (upPath * 0.75 + side * 1.1) * sigma;
+              float od = (upPath * (0.45 + 0.35 * d) + side * 0.95) * sigma;
+              #if STEPS > 10
+                vec3 nearSun = p + uSunDir * 85.0;
+                od += 85.0 * sigma * densityAt(nearSun, (nearSun.y - uCloudBase) / depth, top);
+              #endif
               // Beer's law for the direct light, plus fading higher orders of scattering.
               float direct = exp(-od);
               float multi = 0.34 * exp(-od * 0.25) + 0.14 * exp(-od * 0.07);
@@ -179,7 +214,7 @@ export class Clouds {
               // so crevices facing away from the sun read darker (strongest with the sun behind you).
               float into = (t - tEnter) * d;
               float powder = mix(1.0, 1.0 - exp(-into * 0.03), 0.55 * (0.5 - 0.5 * mu));
-              float ao = clamp(h * 1.3, 0.0, 1.0);
+              float ao = clamp(h * 1.15 + 0.19 * (1.0 - d), 0.0, 1.0);
               vec3 amb = mix(groundAmb, skyAmb, ao) * mix(0.55, 1.0, ao) * (1.0 - 0.55 * uStorm);
               vec3 c = amb + sun * (direct * phase + multi * phaseMS) * powder;
               c += vec3(0.75, 0.8, 1.0) * uFlash * (0.6 + 0.4 * ao);
@@ -193,7 +228,7 @@ export class Clouds {
           if (alpha < 0.003) discard;
           vec3 col = acc / max(alpha, 1e-3);
           // Aerial perspective and a soft edge where the layer ends.
-          float dist = t0;
+          float dist = tEnter;
           float fogF = 1.0 - exp(-pow(dist * uFogDensity * 0.55, 2.0));
           col = mix(col, uHorizon, fogF);
           alpha *= 1.0 - smoothstep(uFar * 0.55, uFar, dist);
@@ -217,7 +252,10 @@ export class Clouds {
   inside(y: number): number {
     const u = this.uniforms;
     if (!this.enabled || y < u.uCloudBase.value || y > u.uCloudTop.value) return 0;
-    return u.uCover.value;
+    // Ease into the deck rather than switching the entire view to fog
+    // the instant the camera crosses a boundary.
+    const edge = Math.min(y - u.uCloudBase.value, u.uCloudTop.value - y);
+    return u.uCover.value * THREE.MathUtils.smoothstep(edge, 0, 60);
   }
 
   update(daylight: number, fogDensity: number, storm: number, flash: number): void {

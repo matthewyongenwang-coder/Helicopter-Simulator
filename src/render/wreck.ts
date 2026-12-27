@@ -93,7 +93,7 @@ const uGlowTime = { value: 0 };
 function wreckMaterial(): THREE.MeshStandardMaterial {
   if (shared) return shared;
   const skin = skinTextures();
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: skin.map, bumpMap: skin.bump, bumpScale: 2.2, roughness: 0.9, metalness: 0.2, side: THREE.DoubleSide });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, ...skin, roughness: 0.9, metalness: 0.2, side: THREE.DoubleSide });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uNow = uGlowTime;
     sh.vertexShader = sh.vertexShader

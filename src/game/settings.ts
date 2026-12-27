@@ -5,6 +5,7 @@ import { WEATHER } from '../data/weather';
 
 export interface Settings {
   quality: QualityName;
+  motionBlur: boolean;
   bindings: Record<Action, string[]>;
   /** Master volume 0–1. */
   volume: number;
@@ -32,6 +33,7 @@ const KEY = 'helisim.settings.v1';
 export function defaultSettings(): Settings {
   return {
     quality: 'medium',
+    motionBlur: typeof matchMedia !== 'function' || !matchMedia('(prefers-reduced-motion: reduce)').matches,
     bindings: structuredClone(DEFAULT_BINDINGS),
     volume: 0.7,
     aircraft: 'medium',
@@ -54,6 +56,7 @@ export function loadSettings(): Settings {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
     if (raw.quality === 'low' || raw.quality === 'medium' || raw.quality === 'high') s.quality = raw.quality;
+    if (typeof raw.motionBlur === 'boolean') s.motionBlur = raw.motionBlur;
     if (typeof raw.volume === 'number') s.volume = Math.min(1, Math.max(0, raw.volume));
     if (typeof raw.aircraft === 'string' && Object.hasOwn(VEHICLES, raw.aircraft) && !isAdminVehicle(raw.aircraft)) s.aircraft = raw.aircraft;
     if (typeof raw.fuel === 'number') s.fuel = Math.min(1, Math.max(0.1, raw.fuel));
