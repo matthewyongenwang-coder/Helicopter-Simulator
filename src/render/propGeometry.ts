@@ -66,6 +66,23 @@ export function houseGeometry(): THREE.BufferGeometry {
   // Roof slopes with a small overhang.
   quad([-e, 0.94, e + 0.04], [e, 0.94, e + 0.04], [e, 1 + roof, 0], [-e, 1 + roof, 0], 1);
   quad([e, 0.94, -e - 0.04], [-e, 0.94, -e - 0.04], [-e, 1 + roof, 0], [e, 1 + roof, 0], 1);
+  // Fascias beneath both eaves and along the rakes of the gables.
+  const edge = e + 0.04, ridge = 1 + roof;
+  for (const d of [-1, 1]) {
+    quad([-d * e, 0.899, d * edge], [d * e, 0.899, d * edge], [d * e, 0.94, d * edge], [-d * e, 0.94, d * edge], 2);
+    for (const side of [-1, 1]) {
+      const a = [d * e, 0.94, side * edge], b = [d * e, ridge, 0];
+      const lo = (v: number[]) => [v[0], v[1] - 0.041, v[2]];
+      if (side * d > 0) quad(lo(a), lo(b), b, a, 2);
+      else quad(lo(b), lo(a), a, b, 2);
+    }
+  }
+  // A narrow brick flue within the existing roof height. A separate part lets
+  // each instance put it on either end or omit it without another draw.
+  const flue = new THREE.BoxGeometry(0.065, 0.43, 0.074).translate(0.29, 1.40, 0.21);
+  const vertex = (i: number) => new THREE.Vector3().fromBufferAttribute(flue.attributes.position, flue.index!.getX(i)).toArray();
+  for (let i = 0; i < flue.index!.count; i += 3) tri(vertex(i), vertex(i + 1), vertex(i + 2), 3);
+  flue.dispose();
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
@@ -140,10 +157,10 @@ function bough(r0: number, r1: number, a: [number, number, number], b: [number, 
  * three lumpy clumps on a stub of trunk. The far version is a single clump.
  */
 export function broadleafGeometry(detailed: boolean): THREE.BufferGeometry {
-  if (!detailed) return merge([crown(0, 3.7, 4.3, 3.7, 0, 7.0, 0, [0.33, 0.39, 0.18], 1.3, 0.12)]);
+  if (!detailed) return merge([crown(0, 3.7, 4.3, 3.7, 0, 7.0, 0, [0.31, 0.39, 0.235], 1.3, 0.29)]);
   return merge([
-    crown(0, 3.3, 2.7, 3.3, 0.3, 7.7, 0.1, [0.35, 0.41, 0.19], 1.3, 0.2),
-    crown(0, 3.1, 2.0, 2.9, -0.5, 5.9, 0.2, [0.31, 0.37, 0.17], 4.1, 0.2),
+    crown(0, 3.25, 3.23, 3.0, 0.6, 7.6, 0.36, [0.34, 0.42, 0.25], 1.3, 0.28),
+    crown(0, 3.1, 2.65, 3.0, -0.94, 6.1, -0.34, [0.28, 0.36, 0.19], 4.1, 0.31),
     bough(0.4, 0.3, [0, -0.4, 0], [0, 5, 0], 3),
   ]);
 }

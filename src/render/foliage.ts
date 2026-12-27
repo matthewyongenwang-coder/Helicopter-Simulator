@@ -239,7 +239,7 @@ const LOBES: [V3, V3][][] = [
 
 const BARK = srgb(0.36, 0.3, 0.24);
 const BARK_PINE = srgb(0.38, 0.28, 0.2);
-const LEAF = [srgb(0.38, 0.44, 0.2), srgb(0.44, 0.49, 0.24)];
+const LEAF = [srgb(0.29, 0.385, 0.235), srgb(0.38, 0.445, 0.295)];
 const NEEDLE = [srgb(0.24, 0.33, 0.22), srgb(0.27, 0.36, 0.2)];
 
 /**
@@ -288,7 +288,7 @@ export function broadleafTree(variant: number, lod: 0 | 1): THREE.BufferGeometry
         // Leaves deep in the crown and low on it are in its shade.
         (p) => {
           const up = THREE.MathUtils.smoothstep(p.y, base, top), deep = THREE.MathUtils.smoothstep(p.clone().sub(lc).divide(new THREE.Vector3(...e)).length(), 0.25, 1.1);
-          return (0.5 + 0.5 * up) * (0.55 + 0.45 * deep);
+          return (0.37 + 0.63 * up) * (0.47 + 0.53 * deep);
         });
     }
   }

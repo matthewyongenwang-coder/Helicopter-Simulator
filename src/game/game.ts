@@ -391,7 +391,7 @@ export class Game {
       },
       onForestRemove: (cx, cz) => this.trees.removeCell(cx, cz),
       isFelled: (key) => this.trees.felled.has(key),
-    });
+    }, this.terrain.shade);
     this.cover = new GroundCover(this.engine, this.pool, this.props.eye);
     this.hangar = new Hangar(this.engine);
     this.rig = new CameraRig(this.engine, (x, z) => this.env.ground(x, z));

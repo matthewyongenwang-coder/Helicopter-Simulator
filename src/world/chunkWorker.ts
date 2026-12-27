@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { buildCoverCell } from './cover';
 import { buildForestCell, type ForestCell } from './forest';
-import { buildMapTile, buildTerrainMesh } from './meshgen';
+import { buildMapTile, buildTerrainMesh, type TerrainMeshData } from './meshgen';
 import { buildNavTile, NavSource, type NavTile } from './navTile';
 import { buildStructureCell, type StructureCell } from './structures';
 import { World, type MapKind } from './world';
@@ -15,15 +15,7 @@ export type WorkerRequest =
   | { type: 'cover'; id: number; cx: number; cz: number }
   | { type: 'map'; id: number; x0: number; z0: number; size: number; px: number };
 
-export type TerrainResponse = {
-  type: 'terrain';
-  id: number;
-  positions: Float32Array;
-  normals: Int8Array;
-  colors: Uint8Array;
-  minY: number;
-  maxY: number;
-};
+export type TerrainResponse = TerrainMeshData & { type: 'terrain'; id: number };
 export type StructureResponse = { type: 'structures'; id: number; cell: StructureCell };
 export type ForestResponse = { type: 'forest'; id: number; cell: ForestCell };
 /** Where soldiers can stand (see navTile.ts). */
@@ -56,7 +48,7 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
 function run(world: World, m: Exclude<WorkerRequest, { type: 'init' }>): void {
   if (m.type === 'terrain') {
     const d = buildTerrainMesh(world, m.x0, m.z0, m.size, m.cells, m.craters);
-    post({ type: 'terrain', id: m.id, ...d }, [d.positions.buffer, d.normals.buffer, d.colors.buffer]);
+    post({ type: 'terrain', id: m.id, ...d }, [d.positions.buffer, d.normals.buffer, d.colors.buffer, d.planting.buffer]);
   } else if (m.type === 'structures') {
     const cell = buildStructureCell(world, m.cx, m.cz);
     const buffers: Transferable[] = [];

@@ -127,6 +127,7 @@ describe('terrain chunks', () => {
       const ya = a.positions[(j * n + cells) * 3 + 1];
       const yb = b.positions[(j * n) * 3 + 1];
       expect(ya).toBe(yb);
+      expect(a.planting[j * n + cells]).toBe(b.planting[j * n]);
     }
   });
 
@@ -137,6 +138,7 @@ describe('terrain chunks', () => {
     expect(m.positions.length).toBe(count * 3);
     expect(m.normals.length).toBe(count * 3);
     expect(m.colors.length).toBe(count * 4);
+    expect(m.planting.length).toBe(count);
     for (let i = 0; i < count; i++) {
       const nx = m.normals[i * 3] / 127, ny = m.normals[i * 3 + 1] / 127, nz = m.normals[i * 3 + 2] / 127;
       expect(Math.hypot(nx, ny, nz)).toBeGreaterThan(0.97);

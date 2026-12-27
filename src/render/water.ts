@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { noiseUniforms, NOISE_GLSL } from './noise';
 import type { Engine } from './engine';
 import { SKY_GLSL, type Sky } from './sky';
 
@@ -17,6 +18,7 @@ export class Water {
     this.uniforms = {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       ...sky.uniforms,
+      ...noiseUniforms(),
       uTime: engine.timeUniform,
       uOffset: engine.originUniform,
       uDeep: { value: Water.DEEP },
@@ -50,6 +52,7 @@ export class Water {
         }`,
       fragmentShader: /* glsl */ `
         ${SKY_GLSL}
+        ${NOISE_GLSL}
         uniform float uTime;
         uniform vec3 uDeep;
         uniform vec3 uScatter;
@@ -88,10 +91,21 @@ export class Water {
           float dist = length(toCam);
           vec3 V = toCam / dist;
           float px = max(length(dFdx(vWave)), length(dFdy(vWave)));
+          // Mip-filtered capillary waves ride the slower swell. Two drifting scales
+          // keep reflected shorelines broken up even at low wind speeds.
+          vec2 wind = uWind * uTime;
+          vec4 swell = texture2D(uRelief, (vWave - wind * 1.25) / 128.0);
+          vec2 ripple = texture2D(uRelief, (vWave.yx + wind.yx * 0.55) / 16.0).gr;
           vec2 sl = waveSlope(vWave, px);
+          float breeze = clamp(0.3 + uChop * 0.72, 0.4, 1.8);
+          sl += clamp(0.022 * swell.rg + 0.029 * ripple, -0.28, 0.28) * breeze;
+          #if WAVES > 3
+            vec2 capillary = texture2D(uRelief, (vWave - wind * 0.27) / 4.0).rg;
+            sl += clamp(capillary * 0.019, -0.13, 0.13) * breeze;
+          #endif
           vec3 N = normalize(vec3(-sl.x, 1.0, -sl.y));
           float ndv = max(dot(N, V), 0.0);
-          float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+          float F = 0.035 + 0.965 * pow(1.0 - ndv, 4.2);
           vec3 R = reflect(-V, N);
           R.y = abs(R.y) + 0.02;
           vec3 refl = skyColor(normalize(R));
@@ -106,19 +120,19 @@ export class Water {
           }
           // Water body colour: darker looking straight down, lighter on wave faces toward the sun.
           float facing = max(dot(N, uSunDir), 0.0);
-          vec3 body = (uDeep + uScatter * 0.25 * facing) * (0.2 + 0.8 * uDaylight);
+          vec3 body = (uDeep + uScatter * (0.045 + 0.24 * swell.b) * facing) * (0.2 + 0.8 * uDaylight);
           vec3 col = mix(body, refl, F);
-          // Sun glint.
           // Sun glint: a hot core that blooms, over a broader sheen on the wave faces.
           float rs = max(dot(normalize(R), uSunDir), 0.0);
-          float spec = pow(rs, 1400.0) * 10.0 + pow(rs, 160.0) * 0.22;
+          float glint = smoothstep(0.12, 2.5, px);
+          float spec = pow(rs, mix(1700.0, 230.0, glint)) * mix(7.0, 0.96, glint) + pow(rs, 88.0) * 0.12;
           col += uSunColor * spec * (1.0 - uOvercast);
           // Whitecaps on steep crests when the sea is rough.
           float steep = length(sl);
-          float foam = smoothstep(0.32, 0.55, steep) * smoothstep(0.6, 1.4, uChop) * (1.0 - smoothstep(300.0, 2500.0, dist));
+          float foam = smoothstep(0.15, 0.34, steep) * smoothstep(0.39, 0.72, swell.b) * smoothstep(0.5, 1.8, uChop) * (1.0 - smoothstep(300.0, 2500.0, dist));
           col = mix(col, vec3(0.85, 0.9, 0.92) * (0.1 + 0.9 * uDaylight), foam * 0.6);
-          float alpha = mix(0.78, 1.0, F);
-          alpha = max(alpha, smoothstep(250.0, 2200.0, dist));
+          float alpha = mix(0.38, 1.0, clamp(F * 1.8 + foam + spec, 0.0, 1.0));
+          alpha = max(alpha, smoothstep(550.0, 2600.0, dist));
           gl_FragColor = vec4(col, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -233,7 +247,7 @@ export class Water {
     this.floor.visible = true;
   }
   /** Linear colour the sea bed fades to with depth. Shared with the terrain shader. */
-  static readonly DEEP = new THREE.Color(0.012, 0.075, 0.115);
+  static readonly DEEP = new THREE.Color(0.006, 0.067, 0.102);
 
   setWind(x: number, z: number, chop: number): void {
     const l = Math.hypot(x, z);

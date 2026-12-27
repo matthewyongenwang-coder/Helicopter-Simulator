@@ -100,7 +100,9 @@ export class Sky {
         void main() {
           vDir = position;
           vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
-          gl_Position = p;
+          // The unit sphere sits inside the 1.2 m near plane on classic-depth
+          // GPUs. Pin it inside clip space for both depth conventions.
+          gl_Position = vec4(p.xy, 0.5 * p.w, p.w);
         }`,
       fragmentShader: /* glsl */ `
         ${SKY_GLSL}

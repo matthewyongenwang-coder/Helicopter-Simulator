@@ -1,3 +1,4 @@
+import { Biome } from '../data/world';
 import { packedDelta } from './craters';
 import { blendCover, coverCode, newSample, newSurface } from './terrain';
 import type { World } from './world';
@@ -9,6 +10,8 @@ export interface TerrainMeshData {
   normals: Int8Array;
   /** Ground colour as RGB bytes; alpha carries the rock and snow cover (`coverCode`) for the shader. */
   colors: Uint8Array;
+  /** Positive for planted fields, negative for forest density. Normalized in the shader. */
+  planting: Int8Array;
   minY: number;
   maxY: number;
 }
@@ -95,6 +98,7 @@ export function buildTerrainMesh(world: World, x0: number, z0: number, size: num
   const positions = new Float32Array(count * 3);
   const normals = new Int8Array(count * 3);
   const colors = new Uint8Array(count * 4);
+  const planting = new Int8Array(count);
   const surf = newSurface();
   let minY = Infinity, maxY = -Infinity;
 
@@ -136,6 +140,7 @@ export function buildTerrainMesh(world: World, x0: number, z0: number, size: num
           surf.r *= k2; surf.g *= k2; surf.b *= k2;
         }
       }
+      planting[k] = surf.biome === Biome.Farmland ? 127 : -Math.round(127 * surf.trees);
       colors[k * 4] = Math.min(255, Math.max(0, Math.round(surf.r * 255)));
       colors[k * 4 + 1] = Math.min(255, Math.max(0, Math.round(surf.g * 255)));
       colors[k * 4 + 2] = Math.min(255, Math.max(0, Math.round(surf.b * 255)));
@@ -158,13 +163,14 @@ export function buildTerrainMesh(world: World, x0: number, z0: number, size: num
       normals[dst * 3] = normals[src * 3];
       normals[dst * 3 + 1] = normals[src * 3 + 1];
       normals[dst * 3 + 2] = normals[src * 3 + 2];
+      planting[dst] = planting[src];
       colors[dst * 4] = colors[src * 4];
       colors[dst * 4 + 1] = colors[src * 4 + 1];
       colors[dst * 4 + 2] = colors[src * 4 + 2];
       colors[dst * 4 + 3] = colors[src * 4 + 3];
     }
   }
-  return { positions, normals, colors, minY: minY - drop, maxY };
+  return { positions, normals, colors, planting, minY: minY - drop, maxY };
 }
 
 /**

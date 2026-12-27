@@ -1,3 +1,4 @@
+import type { GroundShade } from './groundShade';
 import * as THREE from 'three';
 import { PROPS } from '../data/world';
 import { TREE_STRIDE, type ForestCell } from '../world/forest';
@@ -114,8 +115,8 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }`;
 
-const WALLS = [0xd9d2c3, 0xf0ede6, 0xcbb89a, 0xb9c4cc, 0x9c5a48, 0xc9a877, 0xe6dba6].map((c) => new THREE.Color(c));
-const ROOFS = [0x8a4a36, 0x3c3f44, 0x5b4636, 0x46586a, 0x6e3028].map((c) => new THREE.Color(c));
+const WALLS = [0xb7ab96, 0xc4c1b5, 0x98887b, 0x879194, 0x885445, 0xac8e73, 0xbab59c].map((c) => new THREE.Color(c));
+const ROOFS = [0x814938, 0x484747, 0x594b42, 0x48515b, 0x624038].map((c) => new THREE.Color(c));
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0), _c = new THREE.Color();
@@ -178,6 +179,7 @@ export class PropSystem {
   private mProp = nukeProof(new THREE.MeshLambertMaterial({ vertexColors: true }), Warp.Topple);
   /** Shadows of what a nuclear burst has flattened lie as flat as it does. */
   private dBuilding = nukeDepth(Warp.Building);
+  private dHouse = new THREE.MeshDepthMaterial();
   private dProp = nukeDepth(Warp.Topple);
   private mRotor: THREE.MeshLambertMaterial;
   private mTree: THREE.MeshLambertMaterial;
@@ -186,7 +188,7 @@ export class PropSystem {
   private mGlow: THREE.ShaderMaterial;
   private padTex = helipadTexture();
 
-  constructor(private engine: Engine, private pool: WorkerPool, private callbacks: PropCallbacks) {
+  constructor(private engine: Engine, private pool: WorkerPool, private callbacks: PropCallbacks, private shade: GroundShade) {
     const night = this.night, time = engine.timeUniform;
     const q = engine.quality;
 
@@ -235,12 +237,37 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             vec2 id = vec2(0.0);
 
             if (top > 0.5) {
-              // Roof: gravel or membrane, with a parapet round the edge.
+              // Recessed flat roof, seams in the membrane and a raised coping.
               vec2 e = vSize.xz * 0.5 - abs(vLocal.xz);
-              float rim = 1.0 - smoothstep(0.45, 0.6, min(e.x, e.y));
-              float grit = hash12(floor(vLocal.xz * 1.5) + vStyle.y);
-              col = mix(vec3(0.3, 0.3, 0.31), vec3(0.46, 0.45, 0.43), hb) * (0.92 + 0.12 * grit);
-              col = mix(col, wall * 0.9, rim);
+              float edge = min(e.x, e.y), px = max(0.01, max(fwidth(vLocal.x), fwidth(vLocal.z)));
+              float rim = 1.0 - smoothstep(0.38 - px, 0.38 + px, edge);
+              vec2 roll = vLocal.xz / vec2(2.4, 5.5);
+              float membrane = hash12(floor(roll) + vStyle.y);
+              float seam = min(fract(roll.x), fract(roll.y));
+              col = mix(vec3(0.245, 0.25, 0.255), vec3(0.53, 0.505, 0.46), hb);
+              col *= (0.94 + 0.11 * membrane) * mix(0.83, 1.0, smoothstep(0.0, 0.04, seam));
+              col *= mix(0.45, 1.0, smoothstep(0.4, 1.8, edge));
+              col = mix(col, wall * 1.1, rim);
+              // Set the mechanical grilles into one side, leaving the centre for pads.
+              vec2 size = vSize.xz;
+              vec2 roof = vLocal.xz * vec2(hb < 0.5 ? -1.0 : 1.0, hb2 < 0.5 ? -1.0 : 1.0);
+              if (size.y > size.x) { size = size.yx; roof = roof.yx; }
+              vec2 local = roof + size * 0.5 - vec2(2.0 + hb * 2.0, 2.0);
+              float count = clamp(floor((size.x - 6.0) / 2.6), 1.0, 2.0 + floor(hb2 * 3.0));
+              vec2 span = vec2(count * 2.6, 2.2);
+              vec2 dist = abs(local - span * 0.5) - span * 0.5;
+              float box = max(dist.x, dist.y);
+              if (hb2 > 0.13 && size.y > 9.0 && box < 1.5) {
+                vec2 cell = vec2(mod(local.x, 2.6) - 1.3, local.y - 1.1);
+                float radius = length(cell);
+                float grille = 1.0 - smoothstep(0.72 - px, 0.72 + px, radius);
+                float hub = 1.0 - smoothstep(0.12, 0.24, radius);
+                float fin = (0.5 + 0.5 * cos(cell.y * 46.0)) * (1.0 - smoothstep(0.03, 0.12, px));
+                vec3 unit = mix(vec3(0.66, 0.67, 0.65), vec3(0.14 + 0.18 * fin + 0.29 * hub), grille);
+                unit *= 0.64 + 0.36 * smoothstep(0.01, 0.14, 1.3 - abs(cell.x));
+                col *= 0.46 + 0.54 * smoothstep(0.0, 1.35, box);
+                col = mix(col, unit, 1.0 - smoothstep(-px, px, box));
+              }
             } else {
               // Facades. Curtain wall: narrow panes, slim mullions, a spandrel band per floor.
               // Masonry: punched windows whose spacing and size vary building to building.
@@ -290,19 +317,41 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
               amt *= 1.0 - cap;
 
               ph = hash12(id + vStyle.y * 0.37);
-              // Curtain-wall tints: blue, sea green, bronze, silver.
-              vec3 tint = hb < 0.3 ? vec3(0.45, 0.48, 0.51) : hb < 0.55 ? vec3(0.46, 0.495, 0.48) : hb < 0.78 ? vec3(0.5, 0.46, 0.41) : vec3(0.52, 0.53, 0.54);
-              tint *= 0.86 + 0.24 * ph;
-              // Masonry panes are dark; a few have blinds drawn.
-              vec3 pane = mix(vec3(0.17, 0.19, 0.2), vec3(0.3, 0.32, 0.34), ph);
-              pane = mix(pane, vec3(0.55, 0.52, 0.46), step(0.86, ph) * (1.0 - ground));
+              // Glazing reflects the sky via the PBR environment. Vary transmission
+              // with view angle and a broken skyline to suggest the block opposite.
+              vec3 eye = normalize(vViewPosition);
+              vec3 refl = (vec4(reflect(-eye, normalize(vNormal)), 0.0) * viewMatrix).xyz;
+              float lateral = abs(vFaceN.x) > 0.5 ? refl.z : refl.x;
+              float az = lateral * 4.0 + uv.x * 0.032;
+              float skyline = hash12(vec2(floor(az), vStyle.y)) * 0.51 - 0.15;
+              float sky = smoothstep(skyline - 0.035, skyline + 0.035, refl.y + y * 0.004);
+              float resolved = 1.0 - smoothstep(0.06, 0.32, max(w.x, w.y));
+              vec3 tint = hb < 0.3 ? vec3(0.31, 0.412, 0.48) : hb < 0.55 ? vec3(0.268, 0.397, 0.408)
+                : hb < 0.78 ? vec3(0.44, 0.37, 0.31) : vec3(0.45, 0.49, 0.52);
+              tint *= mix(0.66, 1.18, sky) * (1.0 + (ph - 0.5) * 0.35 * resolved);
+              vec3 pane = mix(vec3(0.115, 0.15, 0.17), vec3(0.29, 0.36, 0.39), sky * 0.7 + ph * 0.3);
               vec3 glass = mix(pane, tint, glassy * (1.0 - ground * 0.5));
-
-              // Glass towers' opaque parts are spandrel glass and metal, not stone.
-              vec3 solid = mix(wall, mix(tint, vec3(0.5), 0.35) * 0.82, glassy);
-              solid = mix(solid, solid * 0.78, cap);
-              // Weathering: faint vertical streaks, and grime toward the street.
-              solid *= 0.93 + 0.07 * hash12(vec2(floor(uv.x * 1.2), vStyle.y)) * (1.0 - glassy);
+              float blind = step(0.74, ph) * smoothstep(0.14 + fract(ph * 13.0) * 0.5, 0.77, f.y) * resolved;
+              glass = mix(glass, vec3(0.51, 0.485, 0.44), blind * 0.76);
+              vec3 solid = mix(wall, mix(vec3(0.12, 0.15, 0.18), vec3(0.30, 0.34, 0.36), hb2), glassy);
+              solid *= 0.87 + 0.14 * hash12(vec2(floor(uv.x * 1.2), vStyle.y));
+              solid = mix(solid, wall * 0.66, cap);
+              // Recess the bays between vertical piers and the bands at the slab edges.
+              float slab = bBand(f.y, 0.825, 0.91, w.y);
+              float shadow = bBand(f.y, 0.69, 0.825, w.y);
+              float bay = abs(fract(g.x / 3.0 + 0.5) - 0.5) * 3.0;
+              float pier = 1.0 - smoothstep(0.085 - w.x, 0.12 + w.x, bay);
+              float structure = mix(0.25 + 0.7 * tower, 1.0, glassy) * (1.0 - ground) * resolved;
+              vec3 trim = mix(vec3(0.22, 0.235, 0.24), vec3(0.75, 0.74, 0.7), smoothstep(0.24, 0.63, hb2));
+              float frameMask = max(slab * (0.52 + 0.47 * hb), pier * (0.4 + 0.55 * hb2)) * structure;
+              // Brick courses read only within a few metres of the wall.
+              if (abs(style - 2.0) < 0.5 && w.y < 0.025) {
+                vec2 brick = uv / vec2(0.38, 0.135);
+                brick.x += 0.5 * mod(floor(brick.y), 2.0);
+                vec2 mortar = smoothstep(vec2(0.0), vec2(0.09, 0.16), fract(brick));
+                solid *= 0.88 + 0.22 * hash12(floor(brick));
+                solid = mix(solid, vec3(0.55, 0.5, 0.45), 0.65 * (1.0 - mortar.x * mortar.y) * (1.0 - smoothstep(0.006, 0.025, w.y)));
+              }
               // Close up, masonry windows get what makes them windows: a pale frame with a
               // glazing bar, a sill that catches the light, the shadow of the reveal.
               float fine = (1.0 - glassy) * (1.0 - ground) * (1.0 - cap) * (1.0 - smoothstep(0.02, 0.07, max(w.x, w.y)));
@@ -321,6 +370,9 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
                 solid *= 1.0 - 0.14 * fine * step(f.y, 0.035);
               }
               col = mix(solid, glass, amt);
+              col *= 1.0 - structure * (0.34 * shadow + 0.25 * bBand(bay, 0.12, 0.23, w.x));
+              col = mix(col, trim, frameMask);
+              amt *= (1.0 - frameMask) * (1.0 - blind * 0.57);
               // Shut: two leaves of dark metal with a pale frame.
               if (shut > 0.5) {
                 vec2 q = vec2((uv.x - ${num(FACADE.doorLo)}) / ${num(FACADE.doorHi - FACADE.doorLo)}, y / ${num(FACADE.doorTop)});
@@ -332,7 +384,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
               col *= mix(0.62, 1.0, smoothstep(0.0, 4.0, y));
 
               bRough = mix(mix(0.9, 0.3, glassy), mix(0.14, 0.04 + 0.1 * ph, glassy), amt);
-              bMetal = mix(glassy * 0.4, mix(0.45, 0.7, glassy), amt);
+              bMetal = mix(glassy * 0.28, mix(0.38, 0.75, glassy), amt);
               bLit = step(1.0 - mix(0.34, 0.6, ground) * uNight, hash12(id * 1.31 + vStyle.y)) * amt * uNight * (0.12 + 0.88 * fract(ph * 7.31) * fract(ph * 7.31));
               // Ceilings glow, desks do not; every tenant picks their own lamps.
               bLit *= mix(1.0, 0.55 + 0.7 * smoothstep(lo.y, hi.y, f.y), 1.0 - ground);
@@ -351,11 +403,33 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
 
     // Houses: walls and roof coloured per instance.
     this.mHouse = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    // Render the same chimney in the surface and shadow passes.
+    const houseVertex = (source: string) => source
+      .replace('#include <common>', `#include <common>
+        attribute vec3 aWall, aRoof;
+        attribute float part;
+        bool turnFlue() { return part > 2.5 && fract(aWall.g * 17.1 + aRoof.b * 31.0) > 0.64; }`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        if (turnFlue()) objectNormal.xz *= -1.0;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        if (turnFlue()) transformed.xz *= -1.0;
+        if (part > 2.5 && fract(aWall.g * 17.1 + aRoof.b * 31.0) < 0.28) transformed *= 0.0;`);
+    this.dHouse.onBeforeCompile = (sh) => { sh.vertexShader = houseVertex(sh.vertexShader); };
+    nukeProof(this.dHouse, Warp.Building);
     this.mHouse.onBeforeCompile = (sh) => {
       sh.uniforms.uNight = night;
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec3 aWall;\nattribute vec3 aRoof;\nattribute float part;\nattribute float aOpen;\nvarying float vOpen;\nvarying vec3 vHouse;\nvarying float vPart;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHouse = mix(aWall, aRoof, part);\nvPart = part;\nvOpen = aOpen;\nvSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));\nvLocal = position * vSize;\nvFaceN = normal;');
+      sh.vertexShader = houseVertex(sh.vertexShader)
+        .replace('#include <common>', `#include <common>
+          attribute float aOpen;
+          varying float vOpen, vPart;
+          varying vec3 vHouse, vLocal, vSize, vFaceN;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vHouse = mix(aWall, aRoof, min(1.0, part));
+          vPart = part;
+          vOpen = aOpen;
+          vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+          vLocal = position * vSize;
+          vFaceN = normal;`);
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vHouse;\nvarying float vPart;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\n${OPEN_GLSL}${HASH_GLSL}`)
         .replace('#include <color_fragment>', `#include <color_fragment>
@@ -366,7 +440,14 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             float u = front ? vLocal.x : vLocal.z, y = vLocal.y - 0.4, H = vSize.y - 0.4;
             float half_ = (front ? vSize.x : vSize.z) * 0.5;
             float px = max(fwidth(u), fwidth(y));
-            float near = 1.0 - smoothstep(0.15, 0.5, px);
+            float near = 1.0 - smoothstep(0.42, 1.25, px);
+            float eaves = H + (front ? 0.0 : 0.62 * vSize.y * (1.0 - abs(u) / half_));
+            diffuseColor.rgb *= mix(0.36, 1.0, smoothstep(0.0, 1.35, eaves - y));
+            // Shadow lines below clapboard, stone footings and corner trim.
+            float siding = fract(y * 4.2);
+            diffuseColor.rgb *= 1.0 + (siding - 0.5) * 0.42 * (1.0 - smoothstep(0.04, 0.17, px));
+            diffuseColor.rgb *= 1.0 - 0.39 * (1.0 - smoothstep(0.04, 0.32, y));
+            diffuseColor.rgb *= 1.0 - 0.3 * (1.0 - smoothstep(0.06, 0.17, half_ - abs(u)));
             float k = floor(abs(u) / ${num(HOUSE.pitch)}), c = (k + 0.5) * ${num(HOUSE.pitch)};
             float l = floor(y / ${num(HOUSE.storey)}), v = y - l * ${num(HOUSE.storey)};
             // One window to every bay on each storey, and a door in the middle of the front and the back.
@@ -386,7 +467,23 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
               diffuseColor.rgb = mix(vHouse * 0.85, rim ? vec3(0.6, 0.58, 0.53) : vec3(0.13, 0.07, 0.035) * (0.8 + 0.4 * step(0.05, abs(fract(u * 3.3) - 0.5))), near);
             }
             // Damp and dirt toward the ground.
-            diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(-0.1, 0.9, y));
+            diffuseColor.rgb *= mix(0.58, 1.0, smoothstep(-0.1, 0.9, y));
+          } else if (vPart < 1.5) {
+            // Offset tile courses and weathering down the slope, prefiltered from the air.
+            vec2 tile = vec2(vLocal.x * 2.6, length(vec2(vLocal.z, vSize.y * 1.62 - vLocal.y)) * 2.9);
+            vec2 fw = fwidth(tile);
+            tile.x += 0.5 * mod(floor(tile.y), 2.0);
+            float row = fract(tile.y);
+            float seam = smoothstep(0.02, 0.12, fract(tile.x));
+            float grain = hash12(floor(tile));
+            float shingle = (0.82 + 0.4 * grain) * (0.75 + 0.47 * row) * (0.73 + 0.27 * seam);
+            float streak = hash12(vec2(floor(tile.x * 0.28), floor(tile.y * 0.14)));
+            diffuseColor.rgb *= mix(shingle, 0.96, smoothstep(0.25, 1.15, max(fw.x, fw.y))) * (0.86 + 0.28 * streak);
+            diffuseColor.rgb *= 1.0 + 0.42 * (1.0 - smoothstep(0.05, 0.18, abs(vLocal.z)));
+          } else if (vPart < 2.5) {
+            diffuseColor.rgb = vec3(0.045, 0.039, 0.034);
+          } else {
+            diffuseColor.rgb = vLocal.y > vSize.y * 1.56 ? vec3(0.055) : vec3(0.205, 0.098, 0.06);
           }`)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.74, 0.42) * (0.03 * uNight * (1.0 - vPart) + 0.5 * hLit);');
     };
@@ -424,7 +521,11 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             float c = abs(across - 0.5);
             float white = 0.0, yellow = 0.0;
             if (kind < 0.5) {
-              white = step(c, lw) * dash * 0.5;
+              white = step(c, lw) * dash * 0.82;
+              float curb = smoothstep(0.365, 0.4, c);
+              float joints = smoothstep(0.0, 0.06, fract(along / 2.4));
+              col *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.035, abs(c - 0.365)));
+              col = mix(col, vec3(0.22, 0.21, 0.198) * (0.76 + 0.24 * joints), curb);
             } else if (kind < 1.5) {
               white = step(c, lw) * dash + step(abs(c - 0.46), lw);
             } else {
@@ -477,7 +578,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             vec3 tBase = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
             float tDist = distance(tBase.xz, uEye.xz);
             vLeaf = leaf;
-            vLeafP = position + vec3(tBase.x * 0.37, 0.0, tBase.z * 0.29);
+            // Use instance-local coordinates so a world rebase never moves the leaves.
+            vLeafP = position + vec3(instanceMatrix[3].x * 0.37, 0.0, instanceMatrix[3].z * 0.29);
             transformed *= (1.0 - smoothstep(uFade.x, uFade.y, tDist)) * ${solid ? 'step(uFade.z, distance(tBase, uEye))' : 'smoothstep(uFade.z, uFade.w, tDist)'};`,
           );
         sh.fragmentShader = sh.fragmentShader
@@ -488,6 +590,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             // Leaf clumps: brighter, yellower tips over dark gaps.
             vec4 lA = field4(vLeafP.xz * 1.5 + vLeafP.y * 0.8), lB = field4(vLeafP.zy * 2.6 + vLeafP.x * 0.9);
             float lN = lA.r * 0.55 + lB.r * 0.45;
+            float pockets = smoothstep(0.18, 0.7, lA.a * 0.7 + lB.g * 0.3);
+            diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.34, 0.44, 0.62), vec3(1.12, 1.08, 0.91), pockets), vLeaf);
             diffuseColor.rgb *= mix(1.0, mix(0.4, 1.5, smoothstep(0.22, 0.78, lN)), vLeaf);`,
           )
           .replace(
@@ -590,7 +694,24 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     if (this.frame % 8 === 0) this.refreshVisibility();
     this.updateFalling();
     this.near.update();
+    this.shade.update(x, z, this.engine.origin, this.drawGroundShade);
   }
+
+  private drawGroundShade = () => {
+    const shade = this.shade;
+    for (const rec of this.structures.values()) {
+      if (!rec.buildings || !shade.intersects(rec.x0, rec.z0, PROPS.structureCell)) continue;
+      for (const [key, pieces] of rec.buildings) {
+        if (!this.fallen.get(rec.key)?.has(key)) shade.building(rec.x0, rec.z0, pieces[0].m);
+      }
+    }
+    for (const rec of this.forests.values()) {
+      if (!rec.trees || !shade.intersects(rec.x0, rec.z0, PROPS.forestCell)) continue;
+      for (const t of rec.trees.values()) {
+        if (!t.mesh.userData.down?.has(t.i)) shade.tree(rec.x0 + t.x, rec.z0 + t.z, t.s);
+      }
+    }
+  };
 
   private stream(map: Map<string, CellRec>, size: number, radius: number, type: 'structures' | 'forest'): void {
     const cam = this.cam;
@@ -662,6 +783,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
   }
 
   private buildStructures(rec: CellRec, cell: StructureCell): void {
+    if (this.shade.intersects(rec.x0, rec.z0, PROPS.structureCell)) this.shade.dirty = true;
     this.callbacks.onStructures(rec.key, cell);
     const empty =
       cell.boxes.length + cell.houses.length + cell.slabs.length + cell.ribbonIndex.length + cell.pads.length + cell.pylons.length +
@@ -717,7 +839,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       geo.setAttribute('aWall', new THREE.InstancedBufferAttribute(wall, 3));
       geo.setAttribute('aRoof', new THREE.InstancedBufferAttribute(roof, 3));
       mesh.castShadow = mesh.receiveShadow = true;
-      mesh.customDepthMaterial = this.dBuilding;
+      mesh.customDepthMaterial = this.dHouse;
       this.addPart(rec, mesh, Math.min(q.buildingRadius, 4200));
       this.stats.buildings += n;
     }
@@ -838,6 +960,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     this.callbacks.onForest?.(cell);
     if (cell.trees.length === 0) return;
     this.newGroup(rec);
+    if (this.shade.intersects(rec.x0, rec.z0, PROPS.forestCell)) this.shade.dirty = true;
     rec.trees = new Map();
     this.addTrees(rec, cell.trees, this.gTree, this.mTree, Infinity, true);
     this.stats.trees += cell.trees.length / TREE_STRIDE;
@@ -859,6 +982,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     const down: Set<number> = t.mesh.userData.down ?? (t.mesh.userData.down = new Set<number>());
     if (down.has(t.i)) return;
     down.add(t.i);
+    this.shade.dirty = true;
     t.mesh.setMatrixAt(t.i, ZERO);
     t.mesh.instanceMatrix.needsUpdate = true;
     if (t.slot) this.near.remove(t.slot);
@@ -959,8 +1083,9 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
           const sy = s * (0.9 + 0.2 * Math.abs(Math.sin(r * 3)));
           const m = compose(trees[o], trees[o + 1], trees[o + 2], r, s, sy, s);
           // Each tree its own green; a few on the turn.
-          const v = 0.78 + 0.34 * Math.abs(Math.sin(r * 7.1)), dry = type === 0 && Math.sin(r * 31) > 0.985 ? 1 : 0;
-          _c.setRGB(v * (1 + 0.08 * Math.sin(r * 5) + 0.4 * dry), v * (1 + 0.05 * dry), v * (0.92 - 0.3 * dry));
+          const v = 0.66 + 0.46 * Math.abs(Math.sin(r * 7.1)), dry = type === 0 && Math.sin(r * 31) > 0.985 ? 1 : 0;
+          const cool = Math.sin(r * 5);
+          _c.setRGB(v * (0.97 - 0.17 * cool + 0.74 * dry), v * (0.92 - 0.08 * dry), v * (1.05 + 0.16 * cool - 0.65 * dry));
           mesh.setMatrixAt(k, m);
           mesh.setColorAt(k, _c);
           if (add) {
@@ -1029,6 +1154,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     let set = this.fallen.get(cell);
     if (!set) this.fallen.set(cell, (set = new Set()));
     set.add(spot(x, z));
+    this.shade.dirty = true;
     for (const t of this.standing(cell, x, z) ?? []) {
       t.mesh.setMatrixAt(t.i, ZERO);
       t.mesh.instanceMatrix.needsUpdate = true;
@@ -1095,6 +1221,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     this.structures.clear();
     this.forests.clear();
     this.near.dispose();
+    this.dHouse.dispose();
     this.engine.scene.remove(this.group);
   }
 }

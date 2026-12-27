@@ -146,6 +146,7 @@ export class DeformTiles {
         geo.setAttribute('position', new THREE.BufferAttribute(res.positions, 3));
         geo.setAttribute('normal', new THREE.BufferAttribute(res.normals, 3, true));
         geo.setAttribute('color', new THREE.BufferAttribute(res.colors, 4, true));
+        geo.setAttribute('planting', new THREE.BufferAttribute(res.planting, 1, true));
         geo.setIndex(this.index);
         geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(TILE / 2, (res.minY + res.maxY) / 2, TILE / 2), Math.hypot(TILE * 0.71, (res.maxY - res.minY) / 2));
         if (t.mesh) this.dispose(t.mesh);
