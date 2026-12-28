@@ -489,12 +489,16 @@ export function engine(sr: number, cylinders: number, litres: number, rpm: numbe
     swell(heat, sr, at, Math.min(0.0036 * k, gap * 0.34), g);
   }
   const boom = [[74, 1.1, 0.75], [135, 1.3, 0.9], [240, 1.5, 1], [410, 1.6, 0.85], [690, 1.6, 0.5]].map(([f, q, a]) => [pole(sr, f / k, q, 'band'), a] as const);
+  // At low firing rates the rush through the silencer should continue between
+  // cylinders. Deep modulation there turns each burst into a separate click.
+  const modulation = Math.min(1, (0.020 / gap) ** 2); // Full depth from 50 firings a second.
+  const background = 0.4 + 0.12 * (1 - modulation);
   const gas = noiseLoop(N, 'pink', r), works = noiseLoop(N, 'pink', r);
   const roar = pole(sr, 620 / k, 0.5, 'band'), hush = pole(sr, 1700, 0.6, 'low'), gears = pole(sr, 1350, 0.6, 'band');
   return settle(around(N, (i) => {
     let y = push[i] * 0.25;
     for (const [f, a] of boom) y += f(push[i]) * a;
-    return y + hush(roar(gas[i] * (0.4 + 0.62 * heat[i]))) * 1.9 + gears(works[i] * (0.8 + 0.2 * heat[i])) * 0.16;
+    return y + hush(roar(gas[i] * (background + 0.62 * modulation * heat[i]))) * 1.9 + gears(works[i] * (0.8 + 0.2 * heat[i])) * 0.16;
   }));
 }
 
