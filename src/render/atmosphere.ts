@@ -67,7 +67,6 @@ export function installAtmosphere(): void {
     if (lib.uniforms && 'fogColor' in lib.uniforms) Object.assign(lib.uniforms, extra);
   }
   const C = THREE.ShaderChunk as unknown as Record<string, string>;
-  installShadowFade(C);
   C.fog_pars_vertex = /* glsl */ `
 #ifdef USE_FOG
   varying float vFogDepth;
@@ -143,24 +142,6 @@ export function installAtmosphere(): void {
   #endif
 #endif
 `;
-}
-
-/**
- * Fade the sun's shadows out toward the edge of the shadow map, so the map's border
- * never shows as a line across the ground when it is fitted wide around the view.
- */
-function installShadowFade(C: Record<string, string>): void {
-  const src = C.shadowmap_pars_fragment;
-  const cut = src.indexOf('getPointShadow');
-  const head = cut < 0 ? src : src.slice(0, cut);
-  const tail = cut < 0 ? '' : src.slice(cut);
-  const plain = 'return mix( 1.0, shadow, shadowIntensity );';
-  if (!head.includes(plain)) return;
-  C.shadowmap_pars_fragment = head.split(plain).join(`{
-      vec2 shadowEdge = abs( shadowCoord.xy * 2.0 - 1.0 );
-      float shadowFade = 1.0 - smoothstep( 0.8, 0.97, max( shadowEdge.x, shadowEdge.y ) );
-      return mix( 1.0, shadow, shadowIntensity * shadowFade );
-    }`) + tail;
 }
 
 /** Set the sun used by the fog (world direction, and its in-scatter colour already scaled for cloud and dusk). */

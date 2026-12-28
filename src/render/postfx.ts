@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { volumeNoise } from './noise';
 
 /** Look of the post-processing. */
 export const POST = {
@@ -46,6 +47,7 @@ export interface PostOptions {
   samples: number;
   /** AO taps per pixel (0 turns it off). */
   aoSamples: number;
+  mistSteps: number;
 }
 
 const VERT = /* glsl */ `
@@ -258,9 +260,12 @@ const ADAPT_FRAG = /* glsl */ `
   }`;
 
 const COMPOSITE_FRAG = /* glsl */ `
-  uniform sampler2D tScene, tDepth;
-  uniform mat4 uReproject;
-  uniform vec2 uDepthToNdc;
+  ${DEPTH_GLSL}
+  uniform sampler2D tScene;
+  uniform mat4 uReproject, uViewToWorld;
+  uniform highp sampler3D tMist;
+  uniform vec3 uMistEye, uMistLight;
+  uniform float uMistDensity;
   uniform float uShutter, uMaxRadius, uDaylight;
   uniform sampler2D tBloom;
   uniform sampler2D tShafts;
@@ -273,6 +278,26 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform vec2 uRes;
   uniform vec2 uSun;
   varying vec2 vUv;
+
+  // Integrate local banks of mist up to the first opaque surface. The
+  // atmosphere shader already accounts for the uniform haze farther away.
+  vec3 groundFog(vec3 color) {
+    if (uMistDensity <= 0.0) return color;
+    vec3 ray = mat3(uViewToWorld) * viewPosAt(vUv);
+    float dist = length(ray);
+    float reach = min(dist, 480.0);
+    vec3 stepRay = ray * (reach / max(0.001, dist) / float(MIST_STEPS));
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 p = uMistEye + stepRay * jitter;
+    float density = 0.0;
+    for (int i = 0; i < MIST_STEPS; ++i) {
+      float n = textureLod(tMist, p / vec3(2048.0, 640.0, 2048.0), 0.0).r;
+      density += smoothstep(0.38, 0.83, n) * (1.0 - smoothstep(20.0, 220.0, p.y));
+      p += stepRay;
+    }
+    float tau = density * uMistDensity * reach / float(MIST_STEPS);
+    return mix(color, uMistLight, 1.0 - exp(-tau));
+  }
 
   // A soft disc with a brighter rim, like the image of an iris blade ring.
   float ghost(vec2 p, vec2 at, float r, float asp) {
@@ -355,6 +380,7 @@ const COMPOSITE_FRAG = /* glsl */ `
     }
     // Ambient occlusion darkens the creases (light from the sky cannot reach them).
     if (uAO > 0.0) col *= mix(1.0, texture2D(tAO, vUv).r, uAO);
+    col = groundFog(col);
     col += texture2D(tBloom, vUv).rgb * uBloom;
     col += texture2D(tShafts, vUv).rgb * uShaftColor * uShafts;
     if (uFlare > 0.0) {
@@ -395,6 +421,8 @@ const COMPOSITE_FRAG = /* glsl */ `
   }`;
 
 export interface PostFrame {
+  /** World offset plus wind drift, and local extinction per metre. Outdoor views only. */
+  mist?: { offset: THREE.Vector2; density: number };
   daylight: number;
   motionBlur: boolean;
   dt: number;
@@ -512,6 +540,12 @@ export class PostFX {
       uReset: { value: 1 },
     });
     this.comp = mat(COMPOSITE_FRAG, {
+      tMist: { value: volumeNoise() },
+      uProjInv: { value: new THREE.Matrix4() },
+      uViewToWorld: { value: new THREE.Matrix4() },
+      uMistEye: { value: new THREE.Vector3() },
+      uMistLight: { value: new THREE.Color() },
+      uMistDensity: { value: 0 },
       tScene: { value: this.target.texture },
       tBloom: { value: this.mips[0].texture },
       tShafts: { value: this.shaftB.texture },
@@ -539,7 +573,7 @@ export class PostFX {
       uTime: { value: 0 },
       uFlash: { value: 0 },
       uRes: { value: new THREE.Vector2(1, 1) },
-    });
+    }, THREE.NoBlending, { MIST_STEPS: opts.mistSteps });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.comp);
     this.quad.frustumCulled = false;
     this.scene.add(this.quad);
@@ -664,6 +698,16 @@ export class PostFX {
     }
 
     const c = this.comp.uniforms;
+    c.uMistDensity.value = 0;
+    if (f.mist && scene.fog && camera.position.y < 700) {
+      c.uMistDensity.value = f.mist.density;
+      c.uMistEye.value.copy(camera.position);
+      c.uMistEye.value.x += f.mist.offset.x;
+      c.uMistEye.value.z += f.mist.offset.y;
+      c.uMistLight.value.copy(scene.fog.color);
+      c.uViewToWorld.value.copy(camera.matrixWorld);
+      c.uProjInv.value.copy(camera.projectionMatrixInverse);
+    }
     c.uDaylight.value = f.daylight;
     c.uShutter.value = 0;
     if (f.motionBlur && f.dt > 0 && f.dt < 0.09) {

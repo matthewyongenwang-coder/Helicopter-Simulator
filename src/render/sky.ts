@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SunLight } from 'three/addons/lights/SunLight.js';
 import { SCATTER_GLSL, setFogLayers, setFogSun } from './atmosphere';
 import type { Engine } from './engine';
 
@@ -75,7 +76,7 @@ export class Sky {
     uStars: { value: 0 },
     uDisc: { value: 1 },
   };
-  readonly sun = new THREE.DirectionalLight(0xffffff, 3);
+  readonly sun = new SunLight(0xffffff, 3);
   readonly hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
   readonly fog = new THREE.FogExp2(0xffffff, 0.0001);
   private dome: THREE.Mesh;
@@ -138,7 +139,14 @@ export class Sky {
     this.dome.frustumCulled = false;
     this.dome.renderOrder = -1000;
     engine.scene.add(this.dome);
-    engine.scene.add(this.sun, this.sun.target, this.hemi);
+    const q = engine.quality;
+    this.sun.castShadow = q.shadows;
+    const shadow = this.sun.shadow;
+    shadow.mapSize.setScalar(q.shadowMapSize);
+    shadow.radius = q.shadowSoftness;
+    shadow.camera.far = q.shadowNear;
+    shadow.bias = -0.00012;
+    engine.scene.add(this.sun, this.hemi);
     engine.scene.fog = this.fog;
     this.setTime(this.timeOfDay);
   }
@@ -209,13 +217,20 @@ export class Sky {
     return m;
   }
 
-  /** Keep the dome and the sun light centred on the camera. */
-  update(focus: THREE.Vector3): void {
+  update(heightAboveGround: number): void {
     const cam = this.engine.camera;
     this.dome.position.copy(cam.position);
     this.dome.scale.setScalar(1000);
-    this.sun.target.position.copy(focus);
-    this.sun.position.copy(focus).addScaledVector(this.uniforms.uSunDir.value, 400);
+    this.sun.position.copy(this.uniforms.uSunDir.value);
+    // SunLight fits and texel-snaps two overlapping frustum slices to the active
+    // camera (including on foot and drones). Widen their reach in steps aloft.
+    if (this.sun.castShadow) {
+      const q = this.engine.quality;
+      const steps = Math.round(Math.log2(1 + Math.max(0, heightAboveGround) * 2 / q.shadowNear) * 4);
+      const range = Math.min(q.shadowFar, q.shadowNear * 2 ** (steps / 4));
+      this.sun.shadow.camera.far = range;
+      this.sun.shadow.normalBias = 0.018 + 0.45 * range / q.shadowMapSize;
+    }
     // Share the light with the haze and the particles.
     const u = this.uniforms;
     const e = this.engine;

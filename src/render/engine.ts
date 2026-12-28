@@ -35,6 +35,12 @@ export class Engine {
   readonly originUniform = { value: new THREE.Vector2() };
   /** The same, wrapped over a far longer period, for noise too broad to repeat within the short one. */
   readonly originFarUniform = { value: new THREE.Vector2() };
+  /** Liquid precipitation shared by terrain, roads and landing surfaces. */
+  readonly wetness = { value: 0 };
+  /** Scene to hull space, plus half-width, ride height and half-length. */
+  readonly hullInverse = { value: new THREE.Matrix4() };
+  readonly hullSize = { value: new THREE.Vector3() };
+  readonly mist = { offset: new THREE.Vector2(), density: 0 };
   readonly timeUniform = { value: 0 };
   readonly nightVision: NightVision;
   /** The gunship's sensor picture (drawn instead of the scene while its view is up). */
@@ -47,6 +53,7 @@ export class Engine {
   /** Share of the screen-space ambient occlusion to draw (less inside a closed compartment). */
   aoAmount = 1;
   motionBlur = true;
+  readonly daylight = { value: 1 };
   /** Sun direction (world) and its colour × strength, shared with particle lighting. Set by the sky. */
   readonly sunDir = { value: new THREE.Vector3(0.4, 0.7, 0.5).normalize() };
   readonly sunColor = { value: new THREE.Color(1, 1, 1) };
@@ -99,7 +106,7 @@ export class Engine {
   private setupPost(): void {
     const q = this.quality;
     const want = q.postfx;
-    const opts = { samples: q.antialias ? 4 : 0, aoSamples: q.aoSamples };
+    const opts = { samples: q.antialias ? 4 : 0, aoSamples: q.aoSamples, mistSteps: q.mistSteps };
     const key = want ? JSON.stringify(opts) : '';
     if (key !== this.postKey) {
       this.postfx?.dispose();
@@ -164,6 +171,7 @@ export class Engine {
 
   /** Draw a frame, through the night-vision goggles when they are on. */
   render(dt = 0, daylight = 1, allowBlur = false): void {
+    this.daylight.value = daylight;
     const flash = this.flash;
     // Real time between frames, not the game's clamped step.
     const now = performance.now();
@@ -197,7 +205,7 @@ export class Engine {
     const onScreen = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(this.tmp.x), Math.abs(this.tmp.y)), 1.0, 1.6);
     const amount = facing > 0 ? THREE.MathUtils.smoothstep(facing, 0.0, 0.5) * onScreen * Math.min(1, strength) * THREE.MathUtils.smoothstep(sun.y, -0.02, 0.08) * this.sunSeen : 0;
     this.postfx.render(this.scene, cam, {
-      dt, daylight, motionBlur: allowBlur && this.motionBlur,
+      dt, daylight, mist: this.mist, motionBlur: allowBlur && this.motionBlur,
       exposure: this.renderer.toneMappingExposure,
       sunUv: this.sunUv,
       sunAmount: amount,

@@ -16,6 +16,7 @@ export interface GraphicsPreset {
   renderScale: { start: number; min: number; max: number };
   antialias: boolean;
   shadows: boolean;
+  /** Pixels per side of each of the two sun cascades. */
   shadowMapSize: number;
   /** Prop view radii (milestone 3). Trees are not here: every setting gets the same ones (PROPS.treeRadius). */
   buildingRadius: number;
@@ -29,7 +30,9 @@ export interface GraphicsPreset {
   postfx: boolean;
   /** Ambient-occlusion taps per pixel (0 off; needs postfx). */
   aoSamples: number;
-  /** Radius of the sun's shadow map around the camera at low altitude, and its widest reach from high up, m. */
+  /** Samples along each view ray through local mist. */
+  mistSteps: number;
+  /** Sun shadow distance at ground level and maximum distance aloft, m. */
   shadowNear: number;
   shadowFar: number;
   /** Softening of shadow edges, in shadow-map texels. */
@@ -55,6 +58,7 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     clouds: false,
     postfx: false,
     aoSamples: 0,
+    mistSteps: 0,
     shadowNear: 60,
     shadowFar: 60,
     shadowSoftness: 1,
@@ -69,17 +73,18 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     renderScale: { start: 0.8, min: 0.55, max: 1 },
     antialias: true,
     shadows: true,
-    shadowMapSize: 2048,
+    shadowMapSize: 1536,
     buildingRadius: 7000,
     detailRadius: 900,
     waterDetail: 5,
-    reflectionScale: 0,
+    reflectionScale: 1 / 3,
     clouds: true,
     postfx: true,
     aoSamples: 8,
-    shadowNear: 70,
-    shadowFar: 420,
-    shadowSoftness: 2,
+    mistSteps: 8,
+    shadowNear: 170,
+    shadowFar: 840,
+    shadowSoftness: 1.35,
     workers: 4,
   },
   high: {
@@ -91,7 +96,7 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     renderScale: { start: 0.75, min: 0.5, max: 1 },
     antialias: true,
     shadows: true,
-    shadowMapSize: 4096,
+    shadowMapSize: 2560,
     buildingRadius: 9500,
     detailRadius: 1200,
     waterDetail: 6,
@@ -99,9 +104,10 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     clouds: true,
     postfx: true,
     aoSamples: 14,
-    shadowNear: 90,
-    shadowFar: 700,
-    shadowSoftness: 3,
+    mistSteps: 12,
+    shadowNear: 250,
+    shadowFar: 1400,
+    shadowSoftness: 1.75,
     workers: 6,
   },
 };

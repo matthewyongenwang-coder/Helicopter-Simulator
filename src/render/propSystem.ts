@@ -1,4 +1,5 @@
 import type { GroundShade } from './groundShade';
+import { mapSurface } from './surface';
 import * as THREE from 'three';
 import { PROPS } from '../data/world';
 import { TREE_STRIDE, type ForestCell } from '../world/forest';
@@ -174,8 +175,8 @@ export class PropSystem {
   private mBuilding: THREE.MeshStandardMaterial;
   private mHouse: THREE.MeshLambertMaterial;
   private mSlab = nukeProof(new THREE.MeshLambertMaterial({ color: 0x8d8f92 }), Warp.Flat);
-  private mRibbon: THREE.MeshLambertMaterial;
-  private mPad: THREE.MeshLambertMaterial;
+  private mRibbon: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
+  private mPad: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
   private mProp = nukeProof(new THREE.MeshLambertMaterial({ vertexColors: true }), Warp.Topple);
   /** Shadows of what a nuclear burst has flattened lie as flat as it does. */
   private dBuilding = nukeDepth(Warp.Building);
@@ -197,6 +198,7 @@ export class PropSystem {
     this.mBuilding = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
     this.mBuilding.onBeforeCompile = (sh) => {
       sh.uniforms.uNight = night;
+      sh.uniforms.uEmission = engine.hdrGain;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec2 aStyle;\nattribute float aOpen;\nvarying float vOpen;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;')
         .replace(
@@ -209,7 +211,7 @@ export class PropSystem {
           vOpen = aOpen;`,
         );
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;\n${OPEN_GLSL}${HASH_GLSL}
+        .replace('#include <common>', `#include <common>\nuniform float uNight, uEmission;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\nvarying vec2 vStyle;\n${OPEN_GLSL}${HASH_GLSL}
 // An anti-aliased 0..1 window between lo and hi along x, softened by w.
 float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo + w, x) - smoothstep(hi - w, hi + w, x); }`)
         .replace(
@@ -396,7 +398,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         )
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = bRough;')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = bMetal;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += bLamp * bLit * 0.95 + diffuseColor.rgb * vec3(1.0, 0.66, 0.36) * bStreet * uNight * 0.3;');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += bLamp * bLit * uEmission + diffuseColor.rgb * vec3(1.0, 0.66, 0.36) * bStreet * uNight * 0.3;');
     };
 
     nukeProof(this.mBuilding, Warp.Building);
@@ -418,6 +420,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     nukeProof(this.dHouse, Warp.Building);
     this.mHouse.onBeforeCompile = (sh) => {
       sh.uniforms.uNight = night;
+      sh.uniforms.uEmission = engine.hdrGain;
       sh.vertexShader = houseVertex(sh.vertexShader)
         .replace('#include <common>', `#include <common>
           attribute float aOpen;
@@ -431,7 +434,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
           vLocal = position * vSize;
           vFaceN = normal;`);
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vHouse;\nvarying float vPart;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\n${OPEN_GLSL}${HASH_GLSL}`)
+        .replace('#include <common>', `#include <common>\nuniform float uNight, uEmission;\nvarying vec3 vHouse;\nvarying float vPart;\nvarying vec3 vLocal;\nvarying vec3 vSize;\nvarying vec3 vFaceN;\n${OPEN_GLSL}${HASH_GLSL}`)
         .replace('#include <color_fragment>', `#include <color_fragment>
           float hLit = 0.0;
           diffuseColor.rgb = vHouse;
@@ -485,13 +488,14 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
           } else {
             diffuseColor.rgb = vLocal.y > vSize.y * 1.56 ? vec3(0.055) : vec3(0.205, 0.098, 0.06);
           }`)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.74, 0.42) * (0.03 * uNight * (1.0 - vPart) + 0.5 * hLit);');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.74, 0.42) * (0.03 * uNight * (1.0 - vPart) + 0.68 * hLit * uEmission);');
     };
 
     nukeProof(this.mHouse, Warp.Building);
 
     // Roads and streets: asphalt with painted lines.
-    this.mRibbon = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    const Paving = q.postfx ? THREE.MeshStandardMaterial : THREE.MeshLambertMaterial;
+    this.mRibbon = new Paving({ color: 0xffffff, side: THREE.DoubleSide });
     this.mRibbon.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec3 aRoad;\nvarying vec3 vRoad;')
@@ -508,6 +512,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+          float wheelTrack = 0.0;
           {
             float across = vRoad.x, along = vRoad.y, kind = vRoad.z;
             float width = kind < 0.5 ? 9.0 : kind < 1.5 ? 8.4 : 17.0;
@@ -515,7 +520,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             vec3 col = kind < 0.5 ? vec3(0.05, 0.05, 0.048) : kind < 1.5 ? vec3(0.056, 0.056, 0.054) : vec3(0.045, 0.045, 0.044);
             col *= 0.84 + 0.3 * hash12(vec2(floor(along / 9.0), kind + floor(across * 2.0)));
             float lane = kind < 1.5 ? abs(fract(across * 2.0) - 0.5) : abs(fract(across * 4.0) - 0.5);
-            col *= 1.0 - 0.12 * smoothstep(0.12, 0.0, abs(lane - 0.25));
+            wheelTrack = 1.0 - smoothstep(0.025, 0.13, abs(lane - 0.25));
+            col *= 1.0 - 0.14 * wheelTrack;
             float lw = 0.16 / width;
             float dash = step(0.5, fract(along / 12.0));
             float c = abs(across - 0.5);
@@ -537,12 +543,17 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             col = mix(col, vec3(0.6, 0.42, 0.04), yellow * fade);
             diffuseColor.rgb = col;
           }`,
-        );
+        )
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor = 0.96 - 0.13 * wheelTrack;`);
     };
 
+    mapSurface(engine, this.mRibbon);
     nukeProof(this.mRibbon, Warp.Flat);
 
-    this.mPad = nukeProof(new THREE.MeshLambertMaterial({ map: this.padTex }), Warp.Flat);
+    this.mPad = new Paving({ map: this.padTex });
+    mapSurface(engine, this.mPad);
+    nukeProof(this.mPad, Warp.Flat);
 
     // Turbine rotors spin in the vertex shader.
     this.mRotor = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -860,10 +871,9 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       geo.setAttribute('position', new THREE.BufferAttribute(cell.ribbonPos, 3));
       geo.setAttribute('aRoad', new THREE.BufferAttribute(cell.ribbonUv, 3));
       geo.setIndex(new THREE.BufferAttribute(cell.ribbonIndex, 1));
-      // Roads are close to flat: a constant up normal is enough and saves computing them.
-      const nrm = new Float32Array(cell.ribbonPos.length);
-      for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1;
-      geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+      // Rural strips and city streets have opposite winding. Use the actual
+      // grade and winding so DoubleSide always lights the top of the road.
+      geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, this.mRibbon);
       mesh.receiveShadow = true;
       rec.disposables.push(geo);

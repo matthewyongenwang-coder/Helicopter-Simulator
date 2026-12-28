@@ -69,13 +69,12 @@ export function foliageMaterial(engine: Engine, o: FoliageOptions): THREE.MeshLa
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
       uFade: { value: o.fade }, uEye: o.eye, uTime: engine.timeUniform, uLeaves: { value: foliageAtlas() },
-      uSunDir: engine.sunDir, uSunCol: engine.sunColor,
     });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>' + VERT_PARS)
       .replace('#include <begin_vertex>', '#include <begin_vertex>' + vertBody(o));
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uSunCol;' + FRAG_PARS)
+      .replace('#include <common>', '#include <common>' + FRAG_PARS)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -98,16 +97,26 @@ export function foliageMaterial(engine: Engine, o: FoliageOptions): THREE.MeshLa
         if (vLeaf > 0.5) normal = normalize(vNormal);`,
       )
       .replace(
-        '#include <opaque_fragment>',
-        `{
-          // Sunlight through the leaves: strongest looking toward the sun, on the side away from it.
-          vec3 lL = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
-          vec3 lV = normalize(vViewPosition);
-          float lBack = pow(max(dot(-lV, lL), 0.0), 3.0);
-          float lThin = 1.0 - max(dot(normal, lL), 0.0) * 0.7;
-          outgoingLight += diffuseColor.rgb * vec3(1.12, 1.06, 0.6) * uSunCol * (lBack * 0.7 + 0.1) * lThin * vLeaf * smoothstep(-0.02, 0.1, uSunDir.y);
+        '#include <lights_lambert_pars_fragment>',
+        `#include <lights_lambert_pars_fragment>
+        // Thin-sheet subsurface approximation. Use the incident light after
+        // shadow filtering, so leaves in a building's shadow cannot glow.
+        void leafDirect(IncidentLight light, vec3 P, vec3 N, vec3 V, vec3 coat,
+                        LambertMaterial surface, inout ReflectedLight result) {
+          RE_Direct_Lambert(light, P, N, V, coat, surface, result);
+          if (vLeaf < 0.5) return;
+          vec3 facing = dot(N, V) < 0.0 ? -N : N;
+          float back = clamp(0.35 - 0.65 * dot(facing, light.direction), 0.0, 1.0);
+          float forward = pow(max(dot(-V, light.direction), 0.0), 4.0);
+          float thickness = 1.0 - smoothstep(0.025, 0.25, surface.diffuseColor.g);
+          vec3 transmission = exp(-vec3(1.35, 0.8, 2.6) * (0.38 + thickness));
+          vec3 scatter = surface.diffuseColor * transmission * back * (0.38 + 1.85 * forward);
+          float rim = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 5.0);
+          vec3 sheen = vec3(0.035, 0.046, 0.018) * rim * (0.25 + forward);
+          result.directDiffuse += (scatter + sheen) * light.color * RECIPROCAL_PI;
         }
-        #include <opaque_fragment>`,
+        #undef RE_Direct
+        #define RE_Direct leafDirect`,
       );
   };
   return m;

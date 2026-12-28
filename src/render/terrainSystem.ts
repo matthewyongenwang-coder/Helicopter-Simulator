@@ -9,6 +9,7 @@ import { DEFORM_MASK, DeformTiles } from './deformTiles';
 import type { CraterField } from '../world/craters';
 import { NOISE_CELLS, NOISE_GLSL, noiseUniforms } from './noise';
 import { NUKE_GLSL, nukeUniforms } from './nukeWarp';
+import { mapSurface } from './surface';
 import { Water } from './water';
 
 // Sample as relative detail, so the biome, season and burn marks keep their colours.
@@ -46,7 +47,7 @@ interface Node {
  */
 export class TerrainSystem {
   readonly group = new THREE.Group();
-  readonly material: THREE.MeshLambertMaterial;
+  readonly material: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
   private roots = new Map<string, Node>();
   private index: THREE.BufferAttribute;
   private cells: number;
@@ -61,7 +62,7 @@ export class TerrainSystem {
    * The same ground with holes where patches are drawn. Only squares that have a patch use it: a
    * shader that can discard stops the GPU skipping ground hidden behind other ground.
    */
-  private holed!: THREE.MeshLambertMaterial;
+  private holed!: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
   private holesSeen = 0;
   /** Finely meshed patches of dug ground, drawn in place of the terrain there. */
   readonly deform: DeformTiles;
@@ -74,7 +75,8 @@ export class TerrainSystem {
     this.cells = engine.quality.terrainCells;
     this.rootSize = TERRAIN_LOD.leafSize * 2 ** TERRAIN_LOD.levels;
     this.index = new THREE.BufferAttribute(terrainIndices(this.cells), 1);
-    this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const Ground = engine.quality.postfx ? THREE.MeshStandardMaterial : THREE.MeshLambertMaterial;
+    this.material = new Ground({ vertexColors: true });
     const originUniform = engine.originUniform, farUniform = engine.originFarUniform;
     const maskUniforms = { uDeformMask: { value: null as THREE.Texture | null }, uDeformCorner: { value: new THREE.Vector2(1e9, 1e9) } };
     this.material.onBeforeCompile = (shader) => {
@@ -83,6 +85,7 @@ export class TerrainSystem {
       shader.uniforms.uFieldOrigin = { value: this.fieldOrigin };
       shader.uniforms.uMeadow = { value: this.meadow };
       shader.uniforms.uCrag = { value: this.crag };
+      shader.uniforms.uDaylight = engine.daylight;
       shader.uniforms.uSurfTime = engine.timeUniform;
       shader.uniforms.uOffset = originUniform;
       shader.uniforms.uOffsetFar = farUniform;
@@ -107,7 +110,7 @@ export class TerrainSystem {
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
-          '#include <common>\nuniform sampler2D uMeadow, uCrag;\nuniform float uSurfTime;\nuniform vec2 uFieldOrigin;\nvarying float vPlanting;\nuniform vec3 uDeep;\nuniform sampler2D uDeformMask;\nuniform vec2 uDeformCorner;\nvarying vec2 vDetail;\nvarying vec2 vFar;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\nvec3 nukeEmber = vec3(0.0);\n' + NUKE_GLSL + GROUND_SHADE_GLSL + NOISE_GLSL +
+          '#include <common>\nuniform sampler2D uMeadow, uCrag;\nuniform float uSurfTime, uDaylight;\nuniform vec2 uFieldOrigin;\nvarying float vPlanting;\nuniform vec3 uDeep;\nuniform sampler2D uDeformMask;\nuniform vec2 uDeformCorner;\nvarying vec2 vDetail;\nvarying vec2 vFar;\nvarying float vHeight;\nvarying vec2 vLocalXZ;\nvarying vec3 vWorldN;\nvec3 nukeEmber = vec3(0.0);\n' + NUKE_GLSL + GROUND_SHADE_GLSL + NOISE_GLSL +
             (shadows ? '#define CLOUD_SHADOWS 1\nuniform vec3 uSunDir;\nuniform float uCloudShadow;\n' + CLOUD_GLSL : ''),
         )
         .replace(
@@ -131,6 +134,7 @@ export class TerrainSystem {
           // edges are crisp and ragged at any distance instead of smeared between vertices.
           // Every scale below repeats a whole number of times over the origin's wrap, so
           // nothing jumps when the floating origin moves.
+          float turfMask = 0.0, shoreWet = 0.0, caustic = 0.0;
           float coverRock = 0.0, coverSnow = 0.0, strata = 0.5;
           vec4 gFine = vec4(0.0, 0.0, 0.5, 0.0), gMicro = gFine;
           float gDist = length(vViewPosition);
@@ -201,6 +205,7 @@ export class TerrainSystem {
             float paving = (1.0 - smoothstep(0.012, 0.03, spread)) * (1.0 - smoothstep(0.02, 0.2, code)) * step(0.3, vHeight);
             vec3 slabs = c * (0.8 + 0.3 * step(0.5, nNear.r) * step(0.42, nNear.b)) * (0.88 + 0.24 * nSpeck.g) * (1.0 - 0.3 * smoothstep(0.62, 0.8, nNear.a));
             soil = mix(soil, slabs, paving);
+            turfMask = grassy * (1.0 - coverRock);
             vec3 ground = mix(soil, turf, grassy);
             gFine = mix(gFine, vec4(gFine.rg * 0.08, 0.5, 0.0), paving);
             gMicro.rg *= 1.0 - 0.85 * paving;
@@ -319,6 +324,7 @@ export class TerrainSystem {
             gMicro.rg = gMicro.rg * closeUp * 0.055 + gMid.rg * 0.02 * (1.0 - smoothstep(600.0, 5000.0, gDist));
           }`,
         )
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 1.0 + caustic * uDaylight;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += nukeEmber;')
         .replace(
           '#include <normal_fragment_maps>',
@@ -341,14 +347,32 @@ export class TerrainSystem {
             // Under water the sea bed fades into the water colour with depth.
             float depth = max(0.0, -vHeight);
             // Sand darkens where the waves reach it. The actual shore contour drives the wash.
-            vec2 surfDx = dFdx(vDetail) * (0.625 / 64.0), surfDy = dFdy(vDetail) * (0.625 / 64.0);
+            vec2 bedDx = dFdx(vDetail), bedDy = dFdy(vDetail);
+            vec2 surfDx = bedDx * (0.625 / 64.0), surfDy = bedDy * (0.625 / 64.0);
             if (vHeight < -10.0) diffuseColor.rgb = uDeep * 0.5;
             else if (vHeight < 0.8) {
               vec4 surf = textureGrad(uNoise, (vDetail * 0.625 + uSurfTime * 0.24) / 64.0, surfDx, surfDy);
               float wet = 1.0 - smoothstep(0.03, 0.63, vHeight + (surf.g - 0.5) * 0.28);
+              shoreWet = wet * (1.0 - smoothstep(0.0, 0.45, depth));
               diffuseColor.rgb *= 1.0 - 0.38 * wet;
               vec3 lagoon = mix(vec3(0.045, 0.39, 0.29), uDeep * 0.5, smoothstep(0.0, 10.0, depth));
               diffuseColor.rgb = mix(diffuseColor.rgb, lagoon, smoothstep(0.0, 1.35, depth));
+              // Intersecting wave fronts focus sunlight into moving filaments
+              // on the bottom. Fade before their spacing falls below a pixel.
+              #ifdef CLOUD_SHADOWS
+              float sun = smoothstep(0.025, 0.32, uSunDir.y);
+              float visibility = smoothstep(0.08, 0.7, depth) * (1.0 - smoothstep(2.0, 9.0, depth))
+                * (1.0 - smoothstep(0.05, 0.32, max(length(bedDx), length(bedDy))));
+              if (visibility > 0.0) {
+                vec2 bed = vDetail + uSunDir.xz * depth * 0.62;
+                vec2 drift = vec2(0.21, -0.14) * uSurfTime;
+                vec2 a = textureGrad(uNoise, (bed + drift) / 64.0, bedDx / 64.0, bedDy / 64.0).rg;
+                vec2 b = textureGrad(uNoise, (bed.yx - drift * 0.7) / 32.0, bedDx.yx / 32.0, bedDy.yx / 32.0).ba;
+                vec2 fold = abs(a + b * 0.42 - 0.71);
+                float focus = 1.0 - smoothstep(0.005, 0.075, min(fold.x, fold.y));
+                caustic = visibility * sun * (focus * 1.65 - 0.21);
+              }
+              #endif
               float wave = depth + 0.19 * sin(uSurfTime * 1.45 + surf.r * 3.0) + 0.23 * (surf.b - 0.5);
               float wash = (1.0 - smoothstep(0.04, 0.42, abs(wave - 0.25))) * (0.46 + 0.54 * surf.a);
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.95, 0.89), wash * (1.0 - smoothstep(0.02, 0.16, vHeight)));
@@ -368,11 +392,12 @@ export class TerrainSystem {
     this.group.matrixAutoUpdate = false;
     engine.scene.add(this.group);
     engine.onRebase(() => this.reposition());
-    const tileMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const tileMaterial = new Ground({ vertexColors: true });
     tileMaterial.onBeforeCompile = this.material.onBeforeCompile;
-    this.holed = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.holed.defines = { DEFORM_HOLES: '' };
+    this.holed = new Ground({ vertexColors: true });
+    this.holed.defines = { ...this.holed.defines, DEFORM_HOLES: '' };
     this.holed.onBeforeCompile = this.material.onBeforeCompile;
+    for (const mat of [this.material, this.holed, tileMaterial]) mapSurface(engine, mat, true);
     this.deform = new DeformTiles(engine, pool, craters, tileMaterial, maskUniforms);
   }
 

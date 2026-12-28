@@ -80,6 +80,7 @@ export function weather(root: THREE.Object3D, materials: THREE.MeshStandardMater
   for (const mat of mats) {
     // Glass, chrome and see-through parts stay clean.
     if (mat.transparent || (mat.metalness > 0.8 && mat.roughness < 0.2)) continue;
+    if (kind === 'ground') mat.defines = { ...mat.defines, ARMOUR_RIM: 1 };
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, { uWxRoot: uRoot, uWxBox: uBox, uWxAmt: uAmt, uWxMore: uMore, uWxDust: uDust });
       sh.vertexShader = sh.vertexShader
@@ -131,7 +132,14 @@ export function weather(root: THREE.Object3D, materials: THREE.MeshStandardMater
             diffuseColor.rgb *= 1.0 - wxBelly * uWxAmt.w;
             roughnessFactor = mix(roughnessFactor, 0.55, wxBelly * uWxAmt.w);
           }`,
-        );
+        )
+        .replace('#include <opaque_fragment>', `#ifdef ARMOUR_RIM
+          // Sky reflected at grazing angles on weathered armour. Use the
+          // incident irradiance so the rim goes dim in shadow and at night.
+          float rim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 5.0);
+          outgoingLight += rim * (0.035 * irradiance + 0.07 * reflectedLight.directDiffuse);
+        #endif
+        #include <opaque_fragment>`);
     };
     mat.needsUpdate = true;
   }

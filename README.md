@@ -36,6 +36,8 @@ Other scripts:
 | `npm run build` | Typecheck and build to `dist/` |
 | `npm run preview` | Serve the production build |
 | `npm test` | Physics and world tests (Vitest, headless) |
+| `node tests/e2e/groundGraphics.mjs` | Drive the Humvee and Abrams, cycle through crew and sight views, and capture weather and lighting on all three presets |
+| `node tests/e2e/vehicles.mjs lav` | Drive the LAV and Abrams into the same water and check the result |
 | `npm run e2e` | Load the game in headless Chromium, fly it, check frame rate and errors, save screenshots to `tests/e2e/out/` |
 
 URL parameters: `?seed=K7M2-QX9` (any text works), `quality=low|medium|high`,
@@ -48,9 +50,20 @@ taken here: its password is asked for in the Hangar on every load.
 ## Picture settings
 
 Open **Settings → Picture and sound** to change graphics quality. Medium and High
-use volumetric clouds, automatic resolution scaling and daylight-aware colour grading.
-Low skips the cloud and post-processing passes. Every preset uses the same aircraft
-geometry, generated panel textures and GPU rain and snow.
+use two sun shadow cascades, screen-space ambient occlusion, volumetric clouds and
+low mist, HDR bloom, ACES filmic tone mapping and automatic resolution scaling.
+High increases shadow and reflection resolution and samples the mist more finely.
+
+On Medium and High, procedural normal, roughness and occlusion maps add grain to
+the ground, roads, runways and motor pools. Rain darkens the surface and brings
+out wheel tracks. Look across shallow water to see planar reflections of the
+shore, or down through it to see moving caustics in daylight. Leaves use a thin
+sheet approximation for subsurface scattering. Fresnel rim lighting picks out
+leaf edges and the outline of armour.
+
+Low keeps the basic terrain relief, contact shade under trees and buildings,
+sky reflections and ACES tone mapping. It skips the shadow, cloud, planar
+reflection and post-processing passes.
 
 On Medium and High, **Motion blur** softens fast motion near the edges of the outside
 flight view. The centre, cockpit, sights and HUD stay sharp. The switch takes effect

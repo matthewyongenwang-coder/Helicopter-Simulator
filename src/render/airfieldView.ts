@@ -1,3 +1,4 @@
+import { mapSurface } from './surface';
 import * as THREE from 'three';
 import { AIRFIELD } from '../data/weapons';
 import { runwayNumber, type Airfield } from '../world/bases';
@@ -86,7 +87,10 @@ export class AirfieldView {
   private refresh = 0;
   private near: Airfield[] = [];
 
-  constructor(private engine: Engine, private world: World) {}
+  constructor(private engine: Engine, private world: World) {
+    mapSurface(engine, this.bodyMat);
+    mapSurface(engine, this.apronMat);
+  }
 
   update(dt: number, camX: number, camZ: number): void {
     this.refresh -= dt;
@@ -127,6 +131,7 @@ export class AirfieldView {
     for (const k of [0, 1]) {
       const tex = endTexture(runwayNumber(a.heading + k * Math.PI));
       const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.4, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+      mapSurface(this.engine, mat);
       const geo = new THREE.PlaneGeometry(2 * W, 90).rotateX(-Math.PI / 2);
       if (k === 1) geo.rotateY(Math.PI);
       const m = new THREE.Mesh(geo, mat);

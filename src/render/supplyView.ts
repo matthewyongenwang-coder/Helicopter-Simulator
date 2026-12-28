@@ -1,3 +1,4 @@
+import { mapSurface } from './surface';
 import * as THREE from 'three';
 import { GARAGE, SUPPLY } from '../data/weapons';
 import type { Resupply } from '../game/resupply';
@@ -207,7 +208,9 @@ export class SupplyView {
   private beaconGeo = new THREE.SphereGeometry(0.45, 12, 8);
   private time = 0;
 
-  constructor(private engine: Engine, private supply: Resupply, private ground: (x: number, z: number) => number) {}
+  constructor(private engine: Engine, private supply: Resupply, private ground: (x: number, z: number) => number) {
+    for (const mat of Object.values(this.mats)) mapSurface(engine, mat);
+  }
 
   update(dt: number, camX: number, camZ: number): void {
     this.time += dt;

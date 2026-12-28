@@ -143,3 +143,57 @@ export function bakeRelief(size: number): Float32Array {
   }
   return out;
 }
+
+let aggregate: THREE.DataTexture | undefined;
+
+/** Four metres of granular soil. Pack the tangent normal, roughness and
+ * cavity occlusion into one linear RGBA8 map. Wrap the height stencil too. */
+export function groundDetail(): THREE.DataTexture {
+  if (aggregate) return aggregate;
+  const n = 256, h = new Float32Array(n * n), data = new Uint8ClampedArray(n * n * 4);
+  const rnd = random(3712);
+  addValue(h, n, 17, 0.42, 987);
+  addValue(h, n, 57, 0.34, 445);
+  for (let i = 0; i < h.length; i++) h[i] += rnd() * 0.24;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      const l = h[y * n + (x + n - 1) % n], r = h[y * n + (x + 1) % n];
+      const t = h[(y + n - 1) % n * n + x], b = h[(y + 1) % n * n + x];
+      const dx = (l - r) * 2, dy = (t - b) * 2, length = Math.hypot(dx, dy, 1);
+      data[i * 4] = 127.5 * (1 + dx / length);
+      data[i * 4 + 1] = 127.5 * (1 + dy / length);
+      data[i * 4 + 2] = 255 * (0.78 + (0.5 - h[i]) * 0.76);
+      data[i * 4 + 3] = 255 * (1 - Math.max(0, (l + r + t + b) * 0.25 - h[i]) * 1.85);
+    }
+  }
+  aggregate = new THREE.DataTexture(new Uint8Array(data.buffer), n, n);
+  aggregate.wrapS = aggregate.wrapT = THREE.RepeatWrapping;
+  aggregate.magFilter = THREE.LinearFilter;
+  aggregate.minFilter = THREE.LinearMipmapLinearFilter;
+  aggregate.generateMipmaps = true;
+  aggregate.anisotropy = 4;
+  aggregate.needsUpdate = true;
+  return aggregate;
+}
+
+let volume: THREE.Data3DTexture | undefined;
+
+/** A repeating 32 KiB lattice. Hardware trilinear filtering gives continuous
+ * density through each cell without eight separate corner fetches per step. */
+export function volumeNoise(): THREE.Data3DTexture {
+  if (volume) return volume;
+  const size = 32, data = new Uint8Array(size ** 3);
+  let state = 923;
+  for (let i = 0; i < data.length; i++) {
+    state = (state * 16807) % 2147483647;
+    data[i] = state >>> 23;
+  }
+  const t = new THREE.Data3DTexture(data, size, size, size);
+  t.format = THREE.RedFormat;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  volume = t;
+  return t;
+}

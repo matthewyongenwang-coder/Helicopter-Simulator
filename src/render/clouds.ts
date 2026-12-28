@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Engine } from './engine';
-import { NOISE_GLSL, noiseUniforms } from './noise';
+import { NOISE_GLSL, noiseUniforms, volumeNoise } from './noise';
 import { SKY_GLSL, type Sky } from './sky';
 
 /**
@@ -61,23 +61,6 @@ export interface CloudUniforms {
   uCloudHole: { value: THREE.Vector4 };
 }
 
-/** A repeating 32 KiB lattice. Hardware trilinear filtering gives continuous
- * density through each cell without eight separate corner fetches per step. */
-function cloudNoise(): THREE.Data3DTexture {
-  const size = 32, data = new Uint8Array(size ** 3);
-  let state = 923;
-  for (let i = 0; i < data.length; i++) {
-    state = (state * 16807) % 2147483647;
-    data[i] = state >>> 23;
-  }
-  const t = new THREE.Data3DTexture(data, size, size, size);
-  t.format = THREE.RedFormat;
-  t.minFilter = t.magFilter = THREE.LinearFilter;
-  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
-  t.needsUpdate = true;
-  return t;
-}
-
 /** The cloud layer: two big planes (base and top) that ray-march the slab between them. */
 export class Clouds {
   readonly uniforms: CloudUniforms = {
@@ -96,7 +79,7 @@ export class Clouds {
   constructor(private engine: Engine, sky: Sky) {
     this.enabled = engine.quality.clouds;
     this.extra = {
-      uVolume: { value: this.enabled ? cloudNoise() : null },
+      uVolume: { value: this.enabled ? volumeNoise() : null },
       uDaylight: { value: 1 },
       uFar: { value: engine.quality.viewDistance * 1.6 },
       uFogDensity: { value: 0.0001 },

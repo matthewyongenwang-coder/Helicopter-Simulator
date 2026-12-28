@@ -6,8 +6,8 @@ import { SKY_GLSL, type Sky } from './sky';
 /**
  * One large plane at sea level that follows the camera. Waves are analytic
  * (summed directional sines evaluated per pixel), with fresnel reflection and a
- * sun glint. On high quality the scene is drawn mirrored in the sea plane each
- * frame, so the water reflects the shore, the hills, the city and the clouds;
+ * sun glint. On Medium and High the scene is drawn mirrored in the sea
+ * plane every few frames, so the water reflects the shore, the hills, the city and the clouds;
  * otherwise (and past the reflection's edges) it reflects the sky function.
  */
 export class Water {
@@ -114,7 +114,7 @@ export class Water {
             // the waves are finer than a pixel and the image would only shimmer).
             vec4 rc = uReflectMatrix * vec4(vWorld, 1.0);
             vec2 ruv = rc.xy / rc.w + sl * (0.05 / (1.0 + dist * 0.0015));
-            vec2 edge = smoothstep(vec2(0.0), vec2(0.04), ruv) * smoothstep(vec2(1.0), vec2(0.96), ruv);
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.04), ruv) * (1.0 - smoothstep(vec2(0.96), vec2(1.0), ruv));
             vec3 mirror = texture2D(tReflect, clamp(ruv, 0.001, 0.999)).rgb;
             refl = mix(refl, mirror, edge.x * edge.y);
           }
@@ -152,6 +152,10 @@ export class Water {
     this.floor = new THREE.Mesh(geo, this.floorMat);
     this.floor.frustumCulled = false;
     engine.scene.add(this.floor);
+    engine.onRebase(() => {
+      // A cached projection refers to the old coordinate system.
+      this.viewCheck = this.reflectFrame = 0;
+    });
     engine.beforeRender(() => this.renderReflection());
   }
 
@@ -180,6 +184,7 @@ export class Water {
     const on = scale > 0 && this.mesh.visible && cam.position.y > 0.5;
     u.uReflectOn.value = on ? 1 : 0;
     if (!on) {
+      this.viewCheck = this.reflectFrame = 0;
       if (scale <= 0 && this.reflectTarget) {
         this.reflectTarget.dispose();
         this.reflectTarget = null;
@@ -203,12 +208,14 @@ export class Water {
       }
     }
     if (!this.waterInView) {
+      this.reflectFrame = 0;
       u.uReflectOn.value = 0;
       return;
     }
-    // Every other frame: the texture keeps the projection it was drawn with, so a
-    // frame-old reflection still lines up with the scene.
-    if ((this.reflectFrame++ & 1) === 1 && this.reflectTarget) return;
+    // Keep the projection with its texture between updates. Refresh immediately
+    // when water returns to view, even after a camera cut.
+    const interval = e.qualityName === 'high' ? 2 : 3;
+    if (this.reflectFrame++ % interval !== 0 && this.reflectTarget) return;
     const r = e.renderer;
     r.getDrawingBufferSize(this.tmp.size);
     const w = Math.max(1, Math.floor(this.tmp.size.x * scale)), h = Math.max(1, Math.floor(this.tmp.size.y * scale));

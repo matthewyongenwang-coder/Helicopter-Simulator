@@ -318,7 +318,6 @@ export class Game {
   private hud: HTMLElement;
   readonly renderPos = new Vec3();
   readonly renderQ = new Quat();
-  private readonly focus = new THREE.Vector3();
   private padTimer = 0;
   private readonly tmpV = new THREE.Vector3();
   private readonly tmpQ = new THREE.Quaternion();
@@ -345,8 +344,6 @@ export class Game {
   private envTimer = 0;
   /** The light the environment map was drawn in (hours and overcast, in steps worth a redraw). */
   private envKey = 0;
-  private shadowR = 0;
-  private readonly shadowTmp = { fwd: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), c: new THREE.Vector3() };
   private cloudDrift = new THREE.Vector2();
 
   constructor(opts: GameOptions) {
@@ -1085,6 +1082,11 @@ export class Game {
     m.root.quaternion.set(this.renderQ.x, this.renderQ.y, this.renderQ.z, this.renderQ.w);
     this.animateModel(dt);
     this.updateWreck(live ? dt : 0);
+    if (h instanceof GroundVehicle && !this.wreck && !h.afloat) {
+      m.root.updateMatrix();
+      e.hullInverse.value.copy(m.root.matrix).invert();
+      e.hullSize.value.set(h.data.body.width * 0.5, h.restHeight, h.data.body.length * 0.5);
+    } else e.hullSize.value.setScalar(0);
     // Multiplayer: other aircraft are posed once the origin for this frame is set.
     this.onNet?.(dt);
     const inside = this.rig.inside, sight = this.rig.mode === 'cockpit' && !inside && !this.rig.drone;
@@ -1151,17 +1153,16 @@ export class Game {
     this.terrain.update(w.x, w.y, w.z);
     const night = 1 - THREE.MathUtils.smoothstep(this.sky.daylight, 0.12, 0.5);
     this.props.update(w.x, w.y, w.z, night, this.sky.fog.density);
-    this.cover.update(w.x, w.z, w.y - this.env.ground(w.x, w.z));
+    const cameraHeight = w.y - this.env.ground(w.x, w.z);
+    this.cover.update(w.x, w.z, cameraHeight);
     if (!this.ready && this.terrain.settled && this.props.settled && this.terrain.stats.generated > 0) this.ready = true;
-    this.focus.copy(m.root.position);
-    this.sky.update(this.focus);
+    this.sky.update(cameraHeight);
     this.nukeView.calm = this.stillMotion.matches;
     this.nukeView.update(burning, this.nukeEvents, w);
     if (this.nukeView.kick > 0) {
       if (this.mode === 'fly') this.rig.kick(this.nukeView.kick);
       this.nukeView.kick = 0;
     }
-    this.fitShadows();
     this.water.update(this.sky.daylight);
     this.updateEnvironmentMap(dt);
     this.onFrame?.(dt);
@@ -1312,72 +1313,10 @@ export class Game {
   /** The body's speed when last looked at, m/s. */
   private pace = 0;
 
-  /** Sun shadows around the aircraft, and an environment map of the sky for reflections. */
+  /** Environment map of the sky for reflections. */
   private setupLighting(): void {
-    const q = this.engine.quality;
-    const sun = this.sky.sun;
-    sun.castShadow = q.shadows;
-    if (q.shadows) {
-      sun.shadow.mapSize.set(q.shadowMapSize, q.shadowMapSize);
-      // Extent and bias are fitted to the view each frame (fitShadows).
-      this.shadowR = 0;
-      sun.shadow.radius = q.shadowSoftness;
-    }
     this.envScene.add(this.sky.envDome());
     this.pmrem = new THREE.PMREMGenerator(this.engine.renderer);
-  }
-
-  /**
-   * Fit the sun's shadow map to the view: tight around the aircraft near the ground
-   * (crisp contact shadows), wider and pushed ahead of the camera higher up so whole
-   * streets and woods are shadowed from the air. The size moves in steps, and the
-   * centre snaps to whole shadow texels, so the edges never crawl.
-   */
-  private fitShadows(): void {
-    const q = this.engine.quality;
-    const sun = this.sky.sun;
-    if (!q.shadows || !sun.castShadow) return;
-    const cam = this.engine.camera;
-    const o = this.engine.origin;
-    const agl = Math.max(0, cam.position.y - this.env.ground(cam.position.x + o.x, cam.position.z + o.z));
-    const step = 1.3;
-    const want = THREE.MathUtils.clamp(q.shadowNear + agl * 1.8, q.shadowNear, q.shadowFar);
-    let r = q.shadowNear * step ** Math.round(Math.log(want / q.shadowNear) / Math.log(step));
-    r = Math.min(r, q.shadowFar);
-    const sc = sun.shadow.camera as THREE.OrthographicCamera;
-    const reach = 400 + r;
-    if (r !== this.shadowR) {
-      this.shadowR = r;
-      sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r;
-      sc.near = 1;
-      sc.far = reach * 2 + 200;
-      sc.updateProjectionMatrix();
-      const texel = (2 * r) / q.shadowMapSize;
-      sun.shadow.normalBias = 0.03 + texel * 0.9;
-      sun.shadow.bias = -0.0004 * (90 / Math.max(90, r)) ** 0.5;
-    }
-    // Centre: on the aircraft when tight, ahead along the view when wide.
-    const t = this.shadowTmp;
-    cam.getWorldDirection(t.fwd);
-    t.fwd.y = 0;
-    if (t.fwd.lengthSq() > 1e-6) t.fwd.normalize();
-    const ahead = ((r - q.shadowNear) / r) * r * 0.55;
-    t.c.copy(this.focus).addScaledVector(t.fwd, ahead);
-    // Snap the centre to the texel grid of the light's view.
-    const d = this.sky.uniforms.uSunDir.value;
-    t.right.set(0, 1, 0).cross(d);
-    if (t.right.lengthSq() < 1e-6) t.right.set(1, 0, 0);
-    t.right.normalize();
-    t.up.copy(d).cross(t.right).normalize();
-    const texel = (2 * r) / q.shadowMapSize;
-    const x = t.c.dot(t.right), y = t.c.dot(t.up), z = t.c.dot(d);
-    t.c.copy(t.right).multiplyScalar(Math.round(x / texel) * texel)
-      .addScaledVector(t.up, Math.round(y / texel) * texel)
-      .addScaledVector(d, z);
-    sun.target.position.copy(t.c);
-    sun.position.copy(t.c).addScaledVector(d, reach);
-    sun.target.updateMatrixWorld();
-    sun.updateMatrixWorld();
   }
 
   /** Re-render the sky into the environment map once the light has changed enough to show (it costs a hitch). */
@@ -1762,9 +1701,15 @@ export class Game {
     this.cloudDrift.x -= W.windX * 1.6 * dt;
     this.cloudDrift.y -= W.windZ * 1.6 * dt;
     cu.uCloudWind.value.copy(this.cloudDrift);
+    this.engine.wetness.value = cur.precip * (1 - cur.snow);
     sky.overcast = cur.overcast;
     sky.haze = cur.haze * (1 + 28 * this.clouds.inside(camY));
     sky.setTime(W.hour);
+    // Mist drifts more slowly than the cloud layer. Both offsets wrap at
+    // integer multiples of the noise period when the scene origin moves.
+    const mist = this.engine.mist;
+    mist.offset.copy(this.engine.originUniform.value).addScaledVector(this.cloudDrift, 0.22);
+    mist.density = 0.00012 + Math.max(0, cur.haze - 1) * 0.00031;
     sky.hemi.intensity += W.flash * 2.2;
     sky.sun.intensity *= 1 - 0.35 * cur.cover * (1 - cur.overcast);
     this.nukeView.shine(this.rig.world, dt);
