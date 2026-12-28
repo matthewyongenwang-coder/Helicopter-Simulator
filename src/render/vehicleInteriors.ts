@@ -1,3 +1,4 @@
+import { JetPanel } from './jetPanel';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GroundClass } from '../data/vehicles';
@@ -169,7 +170,17 @@ class Kit {
     return o;
   }
 
-  private quad(geo: THREE.BufferGeometry, mat: THREE.Material): void {
+  private deck?: JetPanel;
+
+  airplane(id: string) {
+    return this.deck = new JetPanel(this, id);
+  }
+
+  flightReadout(draw: Draw, width: number, height: number, at: THREE.Matrix4) {
+    this.quad(new THREE.PlaneGeometry(width, height).applyMatrix4(at), this.page(draw, false, 512, false, 80));
+  }
+
+  quad(geo: THREE.BufferGeometry, mat: THREE.Material): void {
     let list = this.quads.get(mat);
     if (!list) this.quads.set(mat, (list = []));
     list.push(geo);
@@ -218,9 +229,9 @@ class Kit {
   }
 
   /** A live page on a canvas: an emissive material for a display, or a transparent one for a HUD. */
-  private page(draw: Draw, live: boolean, px: number, hud: boolean): THREE.Material {
+  private page(draw: Draw, live: boolean, px: number, hud: boolean, height = px): THREE.Material {
     const c = document.createElement('canvas');
-    c.width = c.height = px;
+    c.width = px; c.height = height;
     const g = c.getContext('2d')!;
     const texture = this.keep(liveTexture(c));
     this.pages.push({ g, texture, draw, live });
@@ -238,6 +249,13 @@ class Kit {
     geo.applyMatrix4(m.clone().multiply(tr(0, 0, 0.0265)));
     this.quad(geo, this.page(draw, false, 256, false));
     if (!opt.keys) return;
+    if (this.deck) {
+      this.deck.plate('bezel', w + 2 * b, h + 2 * b, m.clone().multiply(tr(0, 0, 0.0262)));
+      for (const s of [-1, 1]) {
+        this.put(box(0.004, h + 0.004, 0.005), M.knob, m.clone().multiply(tr(s * (w / 2 + 0.002), 0, 0.028)));
+        this.put(box(w, 0.004, 0.005), M.knob, m.clone().multiply(tr(0, s * (h / 2 + 0.002), 0.028)));
+      }
+    }
     for (let i = 0; i < 5; i++) {
       const u = -w / 2 + ((i + 0.5) * w) / 5, v = -h / 2 + ((i + 0.5) * h) / 5;
       for (const s of [-1, 1]) {
@@ -267,6 +285,7 @@ class Kit {
   dial(k: DialKind, r: number, m: THREE.Matrix4): void {
     const M = this.M;
     this.dialKinds.add(k);
+    this.deck?.plate('dial', r * 2.38, r * 2.38, m.clone().multiply(tr(0, 0, 0.001)));
     this.put(cylZ(r + 0.009, r + 0.009, 0.022, 28), M.bezel, m.clone().multiply(tr(0, 0, 0.001)));
     this.put(new THREE.TorusGeometry(r + 0.004, 0.004, 6, 32), M.knob, m.clone().multiply(tr(0, 0, 0.014)));
     const geo = new THREE.CircleGeometry(r, 36);
@@ -323,7 +342,8 @@ class Kit {
     }
     const feed: InteriorFeed = { tel: f.tel, x: f.x, z: f.z, engine: f.engine, engines: this.engines, veh: f.veh ?? {}, trail: this.trail };
     const night = 1 - smooth(f.daylight, 0.12, 0.5);
-    this.faceMat.emissiveIntensity = Math.max(night * 0.9, this.cabin * 0.6);
+    this.deck?.light(night);
+    this.faceMat.emissiveIntensity = Math.max(night * 0.9, this.cabin * 0.6, this.deck ? 0.24 : 0);
     this.look.update(Math.max(night, this.cabin > 0.15 ? 0.5 : 0), f.engine === 'running' ? 1 : 0.7, this.cabin > 0.15 ? 0 : smooth(f.daylight, 0.05, 0.6));
     const bounce = this.cabin > 0.15 ? this.cabin : Math.max(this.cabin, 0.35 * smooth(f.daylight, 0.05, 0.6));
     for (const m of this.fill) m.emissiveIntensity = bounce;
@@ -867,6 +887,7 @@ export class JetCockpit {
     }));
     this.group = kit.group;
     const M = kit.M, put = kit.put.bind(kit), strut = kit.strut.bind(kit);
+    const deck = kit.airplane(s.id);
     const { eye, sillY, cz, canopy: cp } = s;
     const ey = eye.y, ez = eye.z;
     const hw = cp.w - 0.03;
@@ -894,11 +915,22 @@ export class JetCockpit {
     put(box(hw * 1.6, gy - 0.03 - (sillY - 0.08), zc - zFront), M.shield, tr(0, (gy - 0.03 + sillY - 0.08) / 2, (zFront + zc) / 2));
     put(box(hw * 2 - 0.06, 0.035, 0.16), M.shield, tr(0, gy - 0.005, pz + 0.05));
     put(cylX(0.019, 0.019, hw * 2 - 0.06, 10), M.shield, tr(0, gy - 0.022, pz + 0.13));
-    const lip = (x: number) => tr(x, gy - 0.03, pz + 0.152);
-    kit.lamp(0.055, 0.024, lip(-0.17), 0xffa600, (f) => !!f.tel.warnings || f.tel.fuelFraction < 0.15);
-    kit.lamp(0.055, 0.024, lip(-0.105), 0xff2a14, (f) => (f.engine === 'failed' || f.tel.health < 0.35 || !!f.veh.threat) && Math.floor(f.tel.time * 2.5) % 2 === 0);
-    kit.lamp(0.04, 0.024, lip(0.12), 0x40ff70, (f) => !!f.veh.lock);
-    kit.lamp(0.04, 0.024, lip(0.17), 0xffa600, (f) => !!f.veh.afterburner);
+    for (const sx of [-1, 1]) {
+      deck.coaming(sx * (hw - 0.108), gy + 0.013, pz + 0.052, 0.15, 0.145);
+      strut(V(sx * (hw - 0.026), sillY + 0.007, pz), V(sx * (hw - 0.026), sillY + 0.007, ez), 0.012, M.rubber);
+      for (let i = 0; i < 7; i++) put(cylY(0.005, 0.006, 0.006, 6), M.metal, tr(sx * hw, sillY - 0.001, pz + 0.086 * i));
+      if (s.id !== 'f35') {
+        strut(V(sx * 0.116, gy + 0.039, pz + 0.18), V(sx * 0.116, gy + 0.11, pz + 0.14), 0.009, M.steel);
+        put(cylX(0.013, 0.013, 0.019, 10), M.key, tr(sx * 0.11, gy + 0.07, pz + 0.16));
+      }
+    }
+    deck.strip(0, gy + (s.id === 'f35' ? -0.01 : 0.024), pz + (s.id === 'f35' ? 0.152 : 0.238), s.id === 'f35' ? 0.183 : 0.192);
+    const lip = (x: number) => tr(x, gy - 0.018, pz + 0.164);
+    deck.labels([-0.207, -0.146, 0.132, 0.18], gy - 0.018, pz + 0.1704, 0.055);
+    kit.lamp(0.055, 0.024, lip(-0.207), 0xffa600, (f) => !!f.tel.warnings || f.tel.fuelFraction < 0.15);
+    kit.lamp(0.055, 0.024, lip(-0.146), 0xff2a14, (f) => (f.engine === 'failed' || f.tel.health < 0.35 || !!f.veh.threat) && Math.floor(f.tel.time * 2.5) % 2 === 0);
+    kit.lamp(0.04, 0.024, lip(0.132), 0x40ff70, (f) => !!f.veh.lock);
+    if (s.id !== 'a10') kit.lamp(0.04, 0.024, lip(0.18), 0xffa600, (f) => !!f.veh.afterburner);
 
     // ─── Instrument panel ─────────────────────────────────────────────────────
     const tilt = 0.2, PH = 0.44, PW = hw * 2 - 0.03;
@@ -915,6 +947,14 @@ export class JetCockpit {
       [`FUEL ${Math.round(f.tel.fuel)}`, `${String(Math.floor(f.tel.time / 60) % 60).padStart(2, '0')}:${String(Math.floor(f.tel.time) % 60).padStart(2, '0')}`],
       [f.veh.afterburner ? 'A/B' : `THR ${Math.round((f.veh.throttle ?? 0) * 100)}`, `G ${f.tel.gLoad.toFixed(1)}`],
     ];
+    for (const side of [-1, 1]) {
+      const px = side * (PW / 2 - 0.055);
+      if (s.id === 'a10' || s.id === 'f35') deck.switches(on(px, -0.124), 0.093, 0.161);
+      else deck.plate('vent', 0.089, 0.078, on(px, -0.083, 0.002));
+      if (s.id === 'f35') deck.plate('vent', 0.09, 0.071, on(px, -0.25, 0.002));
+    }
+    deck.plate('type', 0.094, 0.051, pose(hw - 0.016, gy - 0.082, pz + 0.22, 0, -Math.PI / 2));
+    deck.plate('eject', 0.15, 0.044, pose(-hw + 0.016, gy - 0.082, pz + 0.23, 0, Math.PI / 2));
     if (s.id === 'f22') {
       kit.face('keys', 0.17, 0.075, on(0, -0.06, 0.002));
       kit.screen(textPage(dedLines, 2), 0.13, 0.065, on(-0.2, -0.065), { bezel: 0.014 });
@@ -1092,12 +1132,6 @@ export class JetCockpit {
     });
     this.glass = kit.keep(new CanopyGlass(eye.clone(), sillY + 0.02, 1.1));
     kit.group.add(this.glass.mesh);
-    // Standby compass on the frameless canopies, on the glareshield.
-    if (!cp.framed) {
-      put(box(0.06, 0.045, 0.05), M.knob, tr(0.15, gy + 0.025, pz - 0.02));
-      put(cylX(0.018, 0.018, 0.03, 14), M.cream, tr(0.15, gy + 0.025, pz + 0.008));
-    }
-
     kit.finish();
   }
 
@@ -1959,6 +1993,12 @@ export class GunshipDeck {
     wallPieces(kit, [0, zFoot], [W, zFoot], floor, wsB.y, M.wall, [0.192, 0.632, -0.35, 0.1]);
     for (const sx of [-1, 1]) put(box(0.03, wsB.y - floor, 0.45), M.wall, tr(sx * W, (wsB.y + floor) / 2, -11.37));
 
+    const deck = kit.airplane('ac130');
+    for (const side of [-1, 1]) {
+      deck.coaming(side * 0.62, 0.501, -11.23, 0.71, 0.255);
+      deck.labels([0.95, 0.85, 0.32, 0.22].map(x => side * x), 0.44, -11.0534, 0.07);
+    }
+    deck.strip(-0.62, 0.441, -11.04, 0.247);
     // ─── Glareshield and the main panel ─────────────────────────────────────
     put(box(W * 2 - 0.06, 0.06, 0.62), M.shield, tr(0, 0.47, -11.4));
     put(cylX(0.022, 0.022, W * 2 - 0.1, 10), M.shield, tr(0, 0.45, -11.08));
@@ -1966,6 +2006,11 @@ export class GunshipDeck {
     const PM = basis(V(0, 0.43, -11.08), V(1, 0, 0), V(0, Math.cos(tilt), -Math.sin(tilt)));
     const on = (x: number, y: number, z = 0) => PM.clone().multiply(tr(x, y, z));
     put(box(PW, PH, 0.05), M.panel, on(0, -PH / 2, -0.025));
+    for (const side of [-1, 1]) {
+      deck.switches(on(side * 1.045, -0.19), 0.141, 0.258);
+      deck.plate('type', 0.125, 0.073, on(side * 1.045, -0.37, 0.002));
+      deck.plate('vent', 0.115, 0.095, on(side * 0.216, -0.132, 0.002));
+    }
     // Displays: pilot's PFD and orbit, the engines in the middle, the map and the co-pilot's PFD; guns and defence below.
     kit.screen(drawPFD, 0.24, 0.24, on(-0.82, -0.19), { keys: true });
     kit.screen(orbitPage, 0.24, 0.24, on(-0.44, -0.19), { keys: true });

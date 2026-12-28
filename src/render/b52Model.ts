@@ -1,3 +1,6 @@
+import { JetPaint } from './jetPaint';
+import { airfoilGeo, airfoilHeight, mirrorX, type Section } from './jetWing';
+export { airfoilGeo, mirrorX, type Section } from './jetWing';
 import * as THREE from 'three';
 import type { Station } from '../data/aircraftVisual';
 import type { JetData } from '../data/vehicles';
@@ -70,7 +73,7 @@ const podAt = (x: number) => {
 /** Where the flight deck's windows are on the skin: windscreen panes, side windows, eyebrows. */
 export function isWindow(x: number, y: number, z: number): boolean {
   const ax = Math.abs(x);
-  if (z > -20.95 && z < -19.75 && y > 1.0 && y < 1.92 && ax < 1.3) {
+  if (z > -22.1 && z < -19.75 && y > 1.0 && y < 1.92 && ax < 1.3) {
     // Posts between the panes.
     return !(ax < 0.05 || Math.abs(ax - 0.62) < 0.05 || Math.abs(ax - 1.12) < 0.04);
   }
@@ -83,7 +86,7 @@ export function isWindow(x: number, y: number, z: number): boolean {
 const WINDOW_GLSL = `
 bool b52Window(vec3 p) {
   float ax = abs(p.x);
-  if (p.z > -20.95 && p.z < -19.75 && p.y > 1.0 && p.y < 1.92 && ax < 1.3)
+  if (p.z > -22.1 && p.z < -19.75 && p.y > 1.0 && p.y < 1.92 && ax < 1.3)
     return !(ax < 0.05 || abs(ax - 0.62) < 0.05 || abs(ax - 1.12) < 0.04);
   if (p.z > -19.65 && p.z < -17.55 && p.y > 0.85 && p.y < 1.62 && ax > 1.2) return abs(p.z + 18.62) > 0.05;
   if (p.z > -19.6 && p.z < -18.85 && p.y > 1.86 && ax > 0.35 && ax < 1.15) return true;
@@ -112,62 +115,6 @@ export function windowCut<T extends THREE.Material>(mat: T, keep: 'skin' | 'glas
   };
   mat.customProgramCacheKey = () => `${key}|b52win-${keep}-${k}-${c}`;
   return mat;
-}
-
-export type Section = { x: number; y: number; le: number; c: number; t: number };
-/** A tapered panel: an airfoil lofted through spanwise sections along +X, capped at both ends. */
-export function airfoilGeo(sections: Section[], n = 16): THREE.BufferGeometry {
-  const half = (u: number, t: number) => 5 * t * (0.2969 * Math.sqrt(u) - 0.126 * u - 0.3516 * u * u + 0.2843 * u ** 3 - 0.1036 * u ** 4);
-  const us: number[] = [];
-  for (let i = 0; i <= n; i++) us.push((1 - Math.cos((Math.PI * i) / n)) / 2);
-  // Around each section: the upper surface from the trailing edge forward, then the lower surface back.
-  const ring: [number, number][] = [];
-  for (let i = n; i >= 0; i--) ring.push([us[i], 1]);
-  for (let i = 1; i < n; i++) ring.push([us[i], -1]);
-  const m = ring.length;
-  const pos: number[] = [], idx: number[] = [];
-  for (const s of sections) {
-    for (const [u, side] of ring) {
-      const camber = 0.012 * s.c * 4 * u * (1 - u);
-      pos.push(s.x, s.y + camber + side * half(u, s.t) * s.c, s.le + u * s.c);
-    }
-  }
-  for (let j = 0; j < sections.length - 1; j++) {
-    for (let i = 0; i < m; i++) {
-      const a = j * m + i, b = j * m + ((i + 1) % m), c = a + m, d = b + m;
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  for (const [j, root] of [[0, true], [sections.length - 1, false]] as const) {
-    const s = sections[j], centre = pos.length / 3;
-    pos.push(s.x, s.y + 0.012 * s.c, s.le + s.c * 0.4);
-    for (let i = 0; i < m; i++) {
-      const a = j * m + i, b = j * m + ((i + 1) % m);
-      if (root) idx.push(centre, a, b);
-      else idx.push(centre, b, a);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
-/** Mirror a geometry across x = 0, keeping its faces outward. */
-export function mirrorX(g: THREE.BufferGeometry): THREE.BufferGeometry {
-  const out = g.clone();
-  out.scale(-1, 1, 1);
-  const idx = out.index;
-  if (idx) {
-    for (let i = 0; i < idx.count; i += 3) {
-      const b = idx.getX(i + 1);
-      idx.setX(i + 1, idx.getX(i + 2));
-      idx.setX(i + 2, b);
-    }
-  }
-  out.computeVertexNormals();
-  return out;
 }
 
 /** Split a skin into the triangles kept and those a predicate (on each triangle's centre) cuts out. */
@@ -262,10 +209,10 @@ export function buildB52Model(d: JetData): VehicleModel {
   const fwd = paintSkin(loft(fineStations(B52_FUSELAGE, -23.05, NOSE_END, 0.1), paintC, paintC, undefined, 96));
   const framed = windowCut(body.clone(), 'skin');
   mesh(fwd, framed, shell);
-  const glassMesh = new THREE.Mesh(fwd.clone(), windowCut(glass, 'glass'));
+  const glassMesh = new THREE.Mesh(fwd, windowCut(glass, 'glass'));
   glassMesh.renderOrder = 2;
   shell.add(glassMesh);
-  mesh(fwd.clone(), framed, cockpit);
+  mesh(fwd, framed, cockpit);
   // The rest, with the bomb bay cut out of its belly.
   const aftSt = [
     ...fineStations(B52_FUSELAGE, NOSE_END, NOSE_END, 1),
@@ -418,6 +365,7 @@ export function buildB52Model(d: JetData): VehicleModel {
       for (const nx of [-NAC, NAC]) {
         const x = cx + nx;
         kit.geo(exterior, paint, nacelle.clone(), x, P.y, P.z);
+        for (const dz of [0.6, 2.14]) kit.geo(exterior, dark, new THREE.TorusGeometry(0.717, 0.021, 4, 20), x, P.y, P.z + dz);
         // The fan, set back in the intake: dark face, spinner, a ring of blades, the lip.
         kit.geo(exterior, soot, new THREE.CircleGeometry(0.46, 24).rotateY(Math.PI), x, P.y, P.z + 0.46);
         kit.geo(exterior, metal, new THREE.ConeGeometry(0.14, 0.32, 14).rotateX(-Math.PI / 2), x, P.y, P.z + 0.3);
@@ -568,6 +516,13 @@ export function buildB52Model(d: JetData): VehicleModel {
   L2.landingLight.target.position.set(0, -8, gp[0][2] - 40);
   root.add(L2.landingLight, L2.landingLight.target);
 
+  const markings = new JetPaint(d.id, B52_FUSELAGE);
+  markings.wing(2.3, WING.tipX, wingAt);
+  markings.fin(new THREE.Vector3(0, FIN_Y, 0), 0, 4.48, 18.53, 2.64, (h, z) => {
+    const s = fin(h);
+    return airfoilHeight((z - s.le) / s.c, s.c, s.t) + 0.011;
+  });
+  markings.finish(exterior);
   const materials = finish(root, kit);
   // The eye: the aircraft commander's seat, on the left.
   const eye = new THREE.Vector3(-0.55, 1.36, -18.55);

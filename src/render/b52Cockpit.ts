@@ -158,7 +158,17 @@ export class B52Cockpit {
       return st.y + st.h * Math.pow(1 - Math.pow(ax, st.p), 1 / st.p);
     };
     for (const x of [0, -0.62, 0.62, -1.12, 1.12]) {
-      strut(V(x * 0.97, surfY(x, -20.9) * 0.97 - 0.03, -20.9), V(x * 0.97, surfY(x, -19.78) * 0.97 - 0.03, -19.78), 0.028, M.frame);
+      const point = (t: number) => {
+        const z = THREE.MathUtils.lerp(-21.82 + 0.97 * Math.abs(x) ** 2, -19.77, t);
+        return V(x * K, surfY(x, z) * K - 0.015, z);
+      };
+      for (let i = 0; i < 6; i++) {
+        const a = point(i / 6), b = point((i + 1) / 6);
+        strut(a, b, 0.032, M.frame);
+        const inset = V(0.03, -0.006, 0.01);
+        strut(a.clone().add(inset), b.clone().add(inset), 0.011, M.rubber);
+        put(cylZ(0.009, 0.009, 0.02, 6), M.steel, tr(a.x, a.y - 0.024, a.z + 0.023));
+      }
     }
     for (const sx of [-1, 1]) {
       const x = sx * 1.43;
@@ -200,24 +210,29 @@ export class B52Cockpit {
     put(cylY(0.05, 0.05, 0.36, 12), M.red, tr(0.35, floorY + 0.2, zBulk - 0.12));
     put(cylY(0.016, 0.016, 0.08, 8), M.knob, tr(0.35, floorY + 0.42, zBulk - 0.12));
 
+    const deck = kit.airplane('b52');
     // ─── Glareshield, its lamps, and the instrument panel ─────────────────────
     const gy = 1.02;
     put(box(2.55, 0.06, 0.75), M.shield, tr(0, gy - 0.03, zPanel - 0.36));
     put(cylX(0.03, 0.03, 2.5, 12), M.shield, tr(0, gy - 0.04, zPanel + 0.03));
     const lip = (x: number) => tr(x, gy - 0.06, zPanel + 0.065);
     for (const px of PX) {
+      deck.coaming(px, gy + 0.001, zPanel - 0.13, 0.8, 0.26);
+      deck.labels([-0.2, -0.11, 0.11, 0.2].map(x => px + x), gy - 0.06, zPanel + 0.0716, 0.07);
       kit.lamp(0.07, 0.03, lip(px - 0.2), 0xffa600, (f) => !!f.tel.warnings || f.tel.fuelFraction < 0.15);
       kit.lamp(0.07, 0.03, lip(px - 0.11), 0xff2a14, (f) => (f.engine === 'failed' || f.tel.health < 0.35 || !!f.veh.threat) && Math.floor(f.tel.time * 2.5) % 2 === 0);
       kit.lamp(0.07, 0.03, lip(px + 0.11), 0xffb020, (f) => !!f.veh.bayOpen);
       kit.lamp(0.07, 0.03, lip(px + 0.2), 0x40ff70, (f) => !!f.veh.bombRun);
     }
-    // The magnetic standby compass on the centre post.
-    put(box(0.08, 0.06, 0.06), M.knob, tr(0, gy + 0.08, zPanel - 0.25));
-    put(cylX(0.022, 0.022, 0.04, 14), M.cream, tr(0, gy + 0.08, zPanel - 0.21));
-
+    deck.strip(PX[0], gy - 0.012, zPanel + 0.074, 0.25);
+    deck.plate('type', 0.11, 0.05, tr(0, gy - 0.035, zPanel + 0.063));
     const tilt = 0.12, PH = 0.56, PW = 2.5;
     const PM = basis(V(0, gy - 0.07, zPanel), V(1, 0, 0), V(0, Math.cos(tilt), -Math.sin(tilt)));
     const on = (x: number, y: number, z = 0) => PM.clone().multiply(tr(x, y, z));
+    for (const side of [-1, 1]) {
+      deck.switches(on(side * 1.148, -0.163), 0.14, 0.237);
+      deck.plate('vent', 0.13, 0.088, on(side * 1.148, -0.342, 0.002));
+    }
     put(box(PW, PH, 0.05), M.panel, on(0, -PH / 2, -0.025));
     const bottom = V(0, -PH, 0).applyMatrix4(PM);
     put(box(PW, bottom.y - floorY, 0.03), M.wall, tr(0, (bottom.y + floorY) / 2, zPanel - 0.05));

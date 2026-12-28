@@ -1,3 +1,5 @@
+import { canopy as addCanopy } from './jetHardware';
+import { JetPaint } from './jetPaint';
 import * as THREE from 'three';
 import type { Station } from '../data/aircraftVisual';
 import type { JetData } from '../data/vehicles';
@@ -224,19 +226,7 @@ export function buildA10Model(d: JetData): VehicleModel {
   kit.box(exterior, dark, 0.3, 0.012, 1.4, 0, stationAt(FUSELAGE, -6.6).y - stationAt(FUSELAGE, -6.6).h - 0.004, -6.3, -0.09);
 
   // ─── Canopy and pilot ─────────────────────────────────────────────────────
-  const bubble = mesh(new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), glass, shell, 0, sillY - 0.05, cz);
-  bubble.scale.set(canopy.w, canopy.h, half);
-  bubble.renderOrder = 2;
-  kit.geo(shell, dark, new THREE.TorusGeometry(1, 0.035, 6, 40).rotateX(Math.PI / 2), 0, sillY - 0.04, cz, 0, 0, 0, [canopy.w, 1, half]);
-  for (const f of [-0.42, 0.5]) {
-    const k = Math.sqrt(1 - f * f);
-    kit.geo(shell, dark, new THREE.TorusGeometry(1, 0.045, 6, 24, Math.PI), 0, sillY - 0.05, cz + f * half, 0, 0, 0, [canopy.w * k, canopy.h * k, 1]);
-  }
-  kit.box(shell, dark, 0.5, 0.95, 0.18, 0, sillY + 0.04, cz + 0.52);
-  kit.box(shell, pilotMat, 0.42, 0.42, 0.3, 0, sillY - 0.06, cz + 0.28);
-  kit.sphere(shell, helmet, 0.15, 0, sillY + 0.22, cz + 0.22, 1, 1.05, 1.1);
-  kit.sphere(shell, visor, 0.13, 0, sillY + 0.2, cz + 0.12, 1, 0.75, 0.75);
-  kit.box(shell, dark, 0.62, 0.18, 0.5, 0, sillY - 0.02, cz - 0.62);
+  addCanopy(kit, shell, { glass, dark, paint, metal, pilotMat, helmet, visor }, canopy, sillY, cz);
   // The spine behind the canopy, and the steps' fold-out ladder door on the left.
   mesh(loft([[cz + 1.25, 0.3, 0.2, sillY - 0.08, 2.2], [-1.2, 0.36, 0.2, sillY - 0.08, 2.4], [2.6, 0.26, 0.12, 0.72, 2.2]], darkC, darkC, undefined, 18), body, exterior);
   for (const s of [-1, 1]) {
@@ -289,6 +279,8 @@ export function buildA10Model(d: JetData): VehicleModel {
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   for (const sx of [-1, 1]) {
     const x = sx * ENGINE.x, { y, z } = ENGINE;
+    for (const offset of [0.62, 1.86]) kit.geo(exterior, dark, new THREE.TorusGeometry(0.767, 0.018, 4, 24), x, y, z + offset);
+    kit.geo(exterior, accent, new THREE.TorusGeometry(0.75, 0.047, 5, 24), x, y, z + 1.68);
     kit.geo(exterior, accent, boxUV(nacelle.clone()), x, y, z);
     kit.box(exterior, accent, 0.8, 0.26, 2.1, sx * 0.62, 0.78, z + 1.15, 0, 0, sx * 0.55);
     // The fan, set back in the intake.
@@ -313,6 +305,8 @@ export function buildA10Model(d: JetData): VehicleModel {
   const rightTail = boxUV(airfoilGeo([0.1, 1.5, TAIL.half].map(slab), 12));
   kit.geo(exterior, accent, rightTail);
   kit.geo(exterior, accent, boxUV(mirrorX(rightTail)));
+  const markings = new JetPaint(d.id, FUSELAGE);
+  markings.wing(1.02, WING.tip, wingAt);
   const rudders: THREE.Object3D[] = [];
   for (const sx of [-1, 1]) {
     const el = new THREE.Group();
@@ -324,6 +318,7 @@ export function buildA10Model(d: JetData): VehicleModel {
     // The fin stands above and below the tailplane; its corners are cut round.
     const fin = new THREE.Group();
     fin.position.set(sx * TAIL.half, 0, TAIL.le - 0.32);
+    markings.fin(fin.position, 0, 1.55, 0.875, 0.87, 0.104);
     kit.geo(fin, accent, plateGeo([[-0.34, 0.5], [-0.15, 0.18], [0.3, 0.02], [1.9, 0.3], [2.35, 0.52], [2.45, 0.8], [2.45, 1.35], [-0.34, 1.35]], 0.11), 0, 0, 0, 0, 0, Math.PI / 2);
     const rud = new THREE.Group();
     rud.position.set(0, 0, 1.35);
@@ -380,6 +375,7 @@ export function buildA10Model(d: JetData): VehicleModel {
   L2.landingLight.position.set(0.34, -1.3, -5.1);
   L2.landingLight.target.position.set(0, -6, -40);
   root.add(L2.landingLight, L2.landingLight.target);
+  markings.finish(exterior);
   const materials = finish(root, kit);
   let interior: JetCockpit | null = null;
   return {

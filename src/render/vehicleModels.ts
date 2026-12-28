@@ -1,3 +1,6 @@
+import { canopy, inlet, propellerBlade } from './jetHardware';
+import { JetPaint } from './jetPaint';
+import { airfoilGeo, mirrorX } from './jetWing';
 import * as THREE from 'three';
 import type { Station } from '../data/aircraftVisual';
 import { OSPREY_HELI, OSPREY_ID } from '../data/osprey';
@@ -5,7 +8,7 @@ import { isFoot, isGround, isJet, kindOf, type FormKind, type GroundData, type J
 import { LOADOUTS } from '../data/weapons';
 import { OspreyJoints } from '../sim/ospreyJoints';
 import type { CockpitFrame } from './cockpit';
-import { bevelBox, PartBatch, skinTextures, stationAt } from './heliDetail';
+import { bevelBox, hullSide, PartBatch, skinTextures, stationAt } from './heliDetail';
 import { buildHeliModel, loft, type HeliModel } from './heliModel';
 import { bombGeometry, merge, paint as tint } from './ordnance';
 import { buildOspreyModel, restOsprey, type OspreyMotion, type OspreyParts } from './ospreyModel';
@@ -404,7 +407,7 @@ export function buildJetModel(d: JetData): VehicleModel {
   const soot = sootMaterial();
   const rubber = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.92, metalness: 0 });
   const white = new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.55, metalness: 0.1 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0xb8902c, roughness: 0.04, metalness: 0.65, transparent: true, opacity: 0.62, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.6 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: d.id === 'f22' ? 0x927242 : 0x294455, roughness: 0.12, metalness: 0.38, transparent: true, opacity: 0.52, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.6 });
   const pilotMat = new THREE.MeshStandardMaterial({ color: 0x5a5f4a, roughness: 0.8 });
   const helmet = new THREE.MeshStandardMaterial({ color: 0x6b6e66, roughness: 0.5, metalness: 0.1 });
   const visor = new THREE.MeshStandardMaterial({ color: 0x1a1a18, roughness: 0.05, metalness: 0.9 });
@@ -442,20 +445,7 @@ export function buildJetModel(d: JetData): VehicleModel {
   const cz = z0 + sh.canopy.t * L;
   const atC = st.find((s) => s[0] >= cz)!;
   const sillY = atC[3] + atC[2] * 0.72;
-  const canopy = mesh(new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), glass, shell, 0, sillY - 0.04, cz);
-  canopy.scale.set(sh.canopy.w, sh.canopy.h, sh.canopy.len / 2);
-  canopy.renderOrder = 2;
-  kit.geo(shell, dark, new THREE.TorusGeometry(1, 0.035, 6, 40).rotateX(Math.PI / 2), 0, sillY - 0.03, cz, 0, 0, 0, [sh.canopy.w, 1, sh.canopy.len / 2]);
-  for (const f of sh.canopy.framed ? [-0.32, 0.45] : [0.55]) {
-    const zz = cz + (f * sh.canopy.len) / 2, k = Math.sqrt(Math.max(0, 1 - f * f));
-    kit.geo(shell, dark, new THREE.TorusGeometry(1, 0.03, 6, 24, Math.PI), 0, sillY - 0.04, zz, 0, 0, 0, [sh.canopy.w * k, sh.canopy.h * k, 1]);
-  }
-  const ey = sillY + 0.18;
-  kit.box(shell, dark, 0.5, 0.9, 0.18, 0, sillY + 0.02, cz + 0.55);
-  kit.box(shell, pilotMat, 0.42, 0.42, 0.3, 0, sillY - 0.08, cz + 0.32);
-  kit.sphere(shell, helmet, 0.15, 0, ey, cz + 0.28, 1, 1.05, 1.1);
-  kit.sphere(shell, visor, 0.13, 0, ey - 0.02, cz + 0.18, 1, 0.75, 0.75);
-  kit.box(shell, dark, 0.6, 0.18, 0.5, 0, sillY - 0.02, cz - 0.55);
+  canopy(kit, shell, { glass, dark, paint, metal, pilotMat, helmet, visor }, sh.canopy, sillY, cz);
   // From the cockpit: the same skin, finely sliced round the cockpit and opened under the canopy.
   const eye = new THREE.Vector3(0, sillY + 0.29, cz + 0.12);
   {
@@ -495,24 +485,14 @@ export function buildJetModel(d: JetData): VehicleModel {
   // Intakes.
   const intakeZ = z0 + L * 0.3;
   const atI = st.find((q) => q[0] >= intakeZ)!;
+  const cowl = { soot, dark, paint, metal };
   if (sh.intake === 'chin') {
-    const iy = atI[3] - atI[2] - 0.2;
-    const duct: Station[] = [[intakeZ, 0.5, 0.38, iy, 2.2], [intakeZ + 1.2, 0.52, 0.4, iy + 0.02, 2.3], [z0 + L * 0.55, 0.45, 0.25, iy + 0.18, 2.5]];
-    mesh(loft(duct, paintC, paintC, undefined, 20), body, exterior);
-    kit.geo(exterior, soot, new THREE.CircleGeometry(1, 24).rotateY(Math.PI), 0, iy, intakeZ - 0.12, 0, 0, 0, [0.44, 0.33, 1]);
-    kit.geo(exterior, paint, new THREE.TorusGeometry(1, 0.05, 6, 28), 0, iy, intakeZ - 0.18, 0, 0, 0, [0.48, 0.37, 1]);
+    inlet(kit, exterior, cowl, 'chin', 0, atI[3] - atI[2] - 0.2, intakeZ);
   } else {
-    for (const sx of [-1, 1]) {
-      const x = sx * (atI[1] + 0.22), y = atI[3] - 0.05;
-      if (sh.intake === 'caret') {
-        kit.box(exterior, paint, 0.55, 0.95, 3.2, x, y, intakeZ + 1.6, 0, 0, -sx * 0.12);
-        kit.box(exterior, soot, 0.42, 0.8, 0.1, x, y, intakeZ + 0.02, 0, -sx * 0.35, -sx * 0.12);
-        kit.box(exterior, paint, 0.6, 0.05, 0.9, x, y + 0.5, intakeZ + 0.35, 0.25, 0, -sx * 0.12);
-      } else {
-        kit.sphere(exterior, paint, 1, sx * (atI[1] - 0.05), y + 0.05, intakeZ - 0.3, 0.3, 0.35, 1.2, 16);
-        kit.box(exterior, paint, 0.5, 0.85, 2.8, x, y, intakeZ + 1.4, 0, 0, -sx * 0.1);
-        kit.box(exterior, soot, 0.38, 0.7, 0.1, x + sx * 0.03, y, intakeZ + 0.02, 0, -sx * 0.3, -sx * 0.1);
-      }
+    for (const side of [-1, 1]) {
+      const x = side * (atI[1] + 0.149);
+      inlet(kit, exterior, cowl, sh.intake, x, atI[3] - 0.05, intakeZ);
+      if (sh.intake === 'dsi') kit.sphere(exterior, paint, 1, side * (atI[1] - 0.195), atI[3], intakeZ - 0.19, 0.32, 0.36, 1.08, 16);
     }
   }
 
@@ -522,9 +502,17 @@ export function buildJetModel(d: JetData): VehicleModel {
   const tipLE = semi * Math.tan((sweep * Math.PI) / 180);
   const elevons: THREE.Object3D[] = [];
   const flapC = ct * 0.55;
+  const markings = new JetPaint(d.id, st);
+  const wingAt = (x: number) => {
+    const f = (x - wx) / semi;
+    const le = wz + f * tipLE;
+    const te = wz + cr - flapC + Math.max(0, (f - 0.6) / 0.4) * (tipLE + ct - cr + flapC);
+    return { x, y: -0.08, le, c: te - le, t: 0.066 + f * 0.02 };
+  };
+  markings.wing(wx + 0.38, span / 2 - 0.08, wingAt);
   for (const sx of [-1, 1]) {
-    const outline: [number, number][] = [[0, 0], [sx * semi, tipLE], [sx * semi, tipLE + ct], [sx * semi * 0.6, cr - flapC], [0, cr - flapC]];
-    kit.geo(exterior, paint, plateGeo(outline, 0.1), sx * wx, -0.08, wz);
+    const wing = airfoilGeo([0, 0.25, 0.6, 0.8, 1].map(u => wingAt(wx + semi * u)));
+    kit.geo(exterior, paint, sx > 0 ? wing : mirrorX(wing));
     kit.geo(exterior, paint, plateGeo([[0, 0], [sx * 0.38, L * 0.14], [sx * 0.5, L * 0.2], [0, L * 0.21]], 0.06), sx * (wx - 0.15), -0.02, wz - L * 0.2);
     // Flaperon: hinged along the inboard trailing edge.
     const hinge = new THREE.Group();
@@ -563,6 +551,11 @@ export function buildJetModel(d: JetData): VehicleModel {
     const fin = new THREE.Group();
     fin.position.set(x, sillY - 0.2, finZ);
     fin.rotation.z = -sx * F.cant;
+    const finHeight = F.h * 0.56;
+    const finWidth = THREE.MathUtils.lerp(F.root * 0.73, F.tip * 0.7, 0.56);
+    markings.fin(fin.position, fin.rotation.z, finHeight, finTipLE * 0.56 + finWidth * 0.52, Math.min(1.16, finWidth * 0.58), 0.077);
+    // Fillet at the root of the vertical stabiliser.
+    kit.geo(fin, paint, plateGeo([[0, -0.82], [0.42, 0.36], [0.12, F.root * 0.66], [-0.34, F.root * 0.68], [-0.34, -0.2]], 0.16), 0, 0, 0, 0, 0, Math.PI / 2);
     kit.geo(fin, paint, plateGeo([[0, 0], [F.h, finTipLE], [F.h, finTipLE + F.tip * 0.7], [F.h * 0.12, F.root * 0.72], [0, F.root * 0.75]], 0.08), 0, 0, 0, 0, 0, Math.PI / 2);
     const rud = new THREE.Group();
     rud.position.set(0, F.h * 0.12, F.root * 0.72);
@@ -584,12 +577,14 @@ export function buildJetModel(d: JetData): VehicleModel {
       kit.box(exterior, soot, 0.9, 0.5, 0.05, x, 0.05, zEnd - 0.6);
     } else {
       const r = sh.nozzle === 'big' ? 0.62 : 0.5;
-      kit.cyl(exterior, heat, r * 0.95, r * 1.05, 1.0, x, 0.05, zEnd - 0.3, 'z', 24);
-      kit.geo(exterior, soot, new THREE.CircleGeometry(r * 0.9, 24).rotateY(Math.PI), x, 0.05, zEnd - 0.6);
+      kit.geo(exterior, heat, new THREE.CylinderGeometry(r * 0.945, r * 1.04, 0.98, 24, 1, true).rotateX(Math.PI / 2), x, 0.05, zEnd - 0.3);
+      // Recess the dark exhaust throat inside the overlapping nozzle petals.
+      kit.geo(exterior, soot, new THREE.CircleGeometry(r * 0.96, 24), x, 0.05, zEnd + 0.06);
+      kit.geo(exterior, metal, new THREE.TorusGeometry(r * 0.64, 0.016, 4, 20), x, 0.05, zEnd + 0.09);
       const n = sh.nozzle === 'big' ? 20 : 16;
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2;
-        kit.box(exterior, heat, r * 0.36, 0.03, 0.75, x + Math.cos(a) * r * 0.94, 0.05 + Math.sin(a) * r * 0.94, zEnd + 0.4, 0, 0, a + Math.PI / 2);
+        kit.geo(exterior, i % 2 ? heat : dark, new THREE.BoxGeometry(r * 5.96 / n, 0.036, 0.75), x + Math.cos(a) * r * 0.94, 0.05 + Math.sin(a) * r * 0.94, zEnd + 0.4, 0, 0, a + Math.PI / 2);
       }
       kit.geo(exterior, metal, new THREE.TorusGeometry(r * 1.02, 0.04, 6, 24), x, 0.05, zEnd - 0.2);
     }
@@ -625,8 +620,9 @@ export function buildJetModel(d: JetData): VehicleModel {
     kit.box(gear, metal, 0.05, len * 0.35, 0.05, p[0], wy + len * 0.35, p[2] + 0.12, 0.25);
     const off = nose ? 0 : Math.sign(p[0]) * 0.12;
     for (const s of nose ? [-0.13, 0.13] : [0]) {
-      kit.cyl(gear, rubber, r, r, 0.22, p[0] + off + s, wy, p[2], 'x', 18);
-      kit.cyl(gear, metal, r * 0.55, r * 0.55, 0.24, p[0] + off + s, wy, p[2], 'x', 12);
+      kit.geo(gear, rubber, new THREE.TorusGeometry(r * 0.72, r * 0.28, 8, 18).rotateY(Math.PI / 2), p[0] + off + s, wy, p[2]);
+      kit.cyl(gear, metal, r * 0.52, r * 0.52, 0.14, p[0] + off + s, wy, p[2], 'x', 16);
+      kit.cyl(gear, dark, r * 0.27, r * 0.27, 0.157, p[0] + off + s, wy, p[2], 'x', 10);
     }
     kit.cyl(gear, metal, 0.04, 0.04, nose ? 0.4 : 0.3, p[0] + off * 0.5, wy, p[2], 'x', 6);
     kit.box(gear, paint, 0.03, len * 0.8, nose ? 0.7 : 1.1, p[0] + (nose ? 0.3 : Math.sign(p[0]) * 0.32), top - len * 0.35, p[2] + (nose ? -0.2 : 0.1));
@@ -650,10 +646,14 @@ export function buildJetModel(d: JetData): VehicleModel {
   const missiles: THREE.Object3D[] = [];
   for (const rail of LOADOUTS[d.id]?.missile?.rails ?? []) {
     const m = new THREE.Mesh(mg, mmat);
-    m.position.set(rail[0], rail[1] - 0.1, rail[2] + 0.3);
+    // Mount the visual rail on the swept wing, retaining the loadout's lateral station.
+    const section = wingAt(Math.min(span / 2, Math.abs(rail[0])));
+    const mountZ = section.le + section.c * 0.42;
+    m.position.set(rail[0], rail[1] - 0.1, mountZ - 0.23);
     exterior.add(m);
     missiles.push(m);
-    kit.box(exterior, dark, 0.06, 0.1, 2.2, rail[0], rail[1] + 0.02, rail[2] + 0.4);
+    kit.box(exterior, dark, 0.06, 0.1, 2.2, rail[0], rail[1] + 0.02, mountZ);
+    kit.box(exterior, paint, 0.08, 0.145, 0.76, rail[0], -0.13, mountZ);
   }
   const bombs: THREE.Object3D[] = [];
   const bg = bombGeometry();
@@ -668,10 +668,11 @@ export function buildJetModel(d: JetData): VehicleModel {
     bombs.push(b);
   }
 
-  const L2 = lights(exterior, [[-span / 2, -0.06, wz + tipLE + ct * 0.5], [span / 2, -0.06, wz + tipLE + ct * 0.5], [0, sillY + F.h * 0.3, zEnd + 0.1]], [0, -0.8, z0 + L * 0.5], 0.07);
+  const L2 = lights(exterior, [[-span / 2, -0.06, wz + tipLE + ct * 0.5], [span / 2, -0.06, wz + tipLE + ct * 0.5], [F.x[0] + Math.sign(F.x[0]) * Math.sin(F.cant) * F.h, sillY - 0.2 + F.h * Math.cos(F.cant), finZ + finTipLE + F.tip * 0.4 + 0.25]], [0, -0.8, z0 + L * 0.5], 0.07);
   L2.landingLight.position.set(0, -0.8, z0 + 5);
   L2.landingLight.target.position.set(0, -6, z0 - 30);
   root.add(L2.landingLight, L2.landingLight.target);
+  markings.finish(exterior);
   const materials = finish(root, kit);
   // The cockpit interior is built the first time the cockpit camera is used.
   let interior: JetCockpit | null = null;
@@ -773,21 +774,50 @@ export function buildGunshipModel(d: JetData): VehicleModel {
     kit.cyl(exterior, metal, 0.012, 0.025, 0.5, sx * 1.6, -0.2, -12.35, 'z', 6);
   }
 
+  // Fit window gaskets to the curved fuselage rather than laying flat panes on it.
+  for (const side of [-1, 1]) {
+    for (const [z, width] of [[-10.73, 0.54], [-10.02, 0.51], [-9.08, 0.71]]) {
+      const outline: THREE.Vector3[] = [];
+      const height = z < -9.7 && side < 0 ? 0.89 : 0.63;
+      for (let i = 0; i < 24; i++) {
+        const a = i * Math.PI / 12;
+        const corner = (n: number) => Math.sign(n) * Math.abs(n) ** 0.31;
+        const py = 1.09 - height * 0.5 + height * 0.5 * corner(Math.sin(a));
+        const pz = z + width * 0.5 * corner(Math.cos(a));
+        outline.push(new THREE.Vector3(side * (hullSide(st, pz, py) + 0.012), py, pz));
+      }
+      kit.geo(shell, dark, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(outline, true), 24, 0.034, 5, true));
+    }
+    for (const z of [-7.92, -2.75, 2.3, 6.36]) {
+      const x = side * hullSide(st, z, -0.13);
+      kit.geo(exterior, dark, new THREE.TorusGeometry(0.203, 0.032, 5, 16).rotateY(Math.PI / 2), x, -0.13, z);
+      kit.sphere(exterior, lens, 1, x, -0.13, z, 0.045, 0.194, 0.194, 12);
+    }
+  }
+
   // Main gear sponsons along the belly, the APU and air-conditioning bulges on them.
   for (const sx of [-1, 1]) {
     const sp: Station[] = [[-2.8, 0.25, 0.3, -1.6, 2], [-1.6, 0.5, 0.72, -1.7, 2.4], [3.0, 0.52, 0.75, -1.7, 2.4], [4.6, 0.25, 0.35, -1.4, 2]];
     const g = loft(sp, greyC, greyC, undefined, 24).translate(sx * 2.0, 0, 0);
-    mesh(g, paint, exterior);
+    kit.geo(exterior, paint, g);
     kit.sphere(exterior, paint, 1, sx * 2.35, -1.25, -2.3, 0.25, 0.3, 0.7, 10);
     kit.box(exterior, soot, 0.03, 0.18, 0.25, sx * 2.52, -1.3, -1.9);
   }
 
   // Wing: thick, high, with the centre section faired over the fuselage; ailerons outboard, flaps inboard.
   const wy = 1.85, semi = 20.2;
+  const markings = new JetPaint(d.id, st);
+  const wingAt = (x: number) => {
+    const le = -2.2 + x / semi * 1.3;
+    const te = x < 13 ? 1.9 - 0.35 * x / 13 : 1.55 - 0.55 * (x - 13) / (semi - 13);
+    return { x, y: wy, le, c: te - le, t: 0.16 - 0.045 * (x / semi) };
+  };
+  markings.wing(2.4, semi - 0.18, wingAt);
   const elevons: THREE.Object3D[] = [];
   kit.box(exterior, paint, 3.0, 0.6, 5.2, 0, 1.6, 0.25);
   for (const sx of [-1, 1]) {
-    kit.geo(exterior, paint, plateGeo([[0, -2.2], [sx * semi, -0.9], [sx * semi, 1.0], [sx * 13, 1.55], [0, 1.9]], 0.5), 0, wy, 0);
+    const wing = airfoilGeo([0, 3.5, 7.6, 11, 13, 16, semi].map(wingAt));
+    kit.geo(exterior, paint, sx > 0 ? wing : mirrorX(wing));
     // Flaps (inboard), fixed; the trailing edge closed behind them.
     kit.geo(exterior, accent, plateGeo([[sx * 1.5, 1.9], [sx * 13, 1.55], [sx * 13, 2.35], [sx * 1.5, 2.7]], 0.12), 0, wy - 0.1, 0);
     const ail = new THREE.Group();
@@ -808,7 +838,9 @@ export function buildGunshipModel(d: JetData): VehicleModel {
   const nac: Station[] = [[-5.2, 0.5, 0.55, 1.5, 2], [-4.5, 0.62, 0.86, 1.3, 2.2], [-2.5, 0.66, 0.92, 1.25, 2.4], [0.5, 0.62, 0.8, 1.42, 2.4], [3.0, 0.4, 0.45, 1.62, 2.2], [4.2, 0.12, 0.12, 1.72, 2]];
   const blurMat = new THREE.MeshBasicMaterial({ color: 0x202224, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   for (const ex of [-10.1, -5.3, 5.3, 10.1]) {
-    mesh(loft(nac, greyC, greyC, undefined, 24).translate(ex, 0, 0), paint, exterior);
+    kit.geo(exterior, paint, loft(nac, greyC, greyC, undefined, 24), ex);
+    kit.cyl(exterior, metal, 0.41, 0.5, 0.29, ex, 1.45, -5.41, 'z', 20);
+    kit.geo(exterior, dark, new THREE.TorusGeometry(0.47, 0.04, 5, 20), ex, 1.45, -5.32);
     // Oil cooler scoop under the spinner, the exhaust stub on the outboard side.
     kit.box(exterior, paint, 0.5, 0.35, 1.4, ex, 0.55, -4.3);
     kit.box(exterior, soot, 0.4, 0.22, 0.05, ex, 0.55, -5.0);
@@ -823,13 +855,12 @@ export function buildGunshipModel(d: JetData): VehicleModel {
     const blades = new THREE.Group();
     hub.add(blades);
     for (let b = 0; b < P.blades; b++) {
-      const arm = new THREE.Group();
-      arm.rotation.z = (b / P.blades) * Math.PI * 2 + 0.4;
-      blades.add(arm);
-      // A paddle blade: broad, twisted at the root, with yellow tips.
-      kit.box(arm, prop, 0.3, R - 0.45, 0.05, 0, 0.42 + (R - 0.45) / 2, 0, 0, 0.32, 0);
-      kit.box(arm, tip, 0.29, 0.14, 0.052, 0, R - 0.06, 0, 0, 0.3, 0);
-      kit.cyl(arm, dark, 0.11, 0.13, 0.25, 0, 0.32, 0, 'y', 10);
+      // All four blades turn together. Merge their three finishes at the hub.
+      const angle = (b / P.blades) * Math.PI * 2 + 0.4;
+      const place = (g: THREE.BufferGeometry, mat: THREE.Material) => kit.geo(blades, mat, g.rotateZ(angle));
+      place(propellerBlade(R), prop);
+      place(new THREE.BoxGeometry(0.245, 0.14, 0.058).rotateY(0.14).translate(0, R - 0.06, 0), tip);
+      place(new THREE.CylinderGeometry(0.11, 0.13, 0.25, 10).translate(0, 0.32, 0), dark);
     }
     const blur = new THREE.Mesh(new THREE.CircleGeometry(R, 48), blurMat);
     blur.position.set(ex, 1.45, -5.62);
@@ -840,7 +871,7 @@ export function buildGunshipModel(d: JetData): VehicleModel {
   // External tanks between the engines, on pylons.
   for (const sx of [-1, 1]) {
     const tk: Station[] = [[-3.7, 0.15, 0.15, 0.95, 2], [-2.8, 0.46, 0.46, 0.92, 2], [1.6, 0.5, 0.5, 0.92, 2], [3.9, 0.18, 0.18, 1.0, 2]];
-    mesh(loft(tk, greyC, greyC, undefined, 20).translate(sx * 7.7, 0, 0), paint, exterior);
+    kit.geo(exterior, paint, loft(tk, greyC, greyC, undefined, 20), sx * 7.7);
     kit.box(exterior, paint, 0.14, 0.42, 2.6, sx * 7.7, 1.45, -0.2);
   }
 
@@ -848,6 +879,8 @@ export function buildGunshipModel(d: JetData): VehicleModel {
   const rudders: THREE.Object3D[] = [];
   const fin = new THREE.Group();
   fin.position.set(0, 1.35, 8.8);
+  markings.fin(fin.position, 0, 4.1, 3.34, 1.83, 0.276);
+  markings.finish(exterior);
   kit.geo(fin, paint, plateGeo([[0, 0], [7.0, 3.3], [7.0, 4.6], [0, 4.4]], 0.3), 0, 0, 0, 0, 0, Math.PI / 2);
   const rud = new THREE.Group();
   rud.position.set(0, 0.3, 4.4);
