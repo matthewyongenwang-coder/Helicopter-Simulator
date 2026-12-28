@@ -5,11 +5,14 @@ import {
   ATLAS_H, ATLAS_W, DIAL, DIAL_COLS, DIAL_ROWS, DialAtlas, displayCanvas, drawEngines, drawMap, drawPFD,
   FACE_PARTS, FACES, panelAtlas, type DialKind, type FaceKind, type InstrumentFeed,
 } from './cockpitDisplays';
+import { instrumentPaint, plate, standbyInstruments } from './heliInstruments';
 import { PartBatch } from './heliDetail';
 import { CanopyGlass, InteriorFinish, PilotBody, softBox, type Finish, type Grip } from './interiorFinish';
 
 /** What a cockpit is built from. */
 export interface CockpitSpec {
+  name?: string;
+  vne?: number;
   /** Pilot eye point in body axes. */
   eye: THREE.Vector3;
   c: AircraftVisual['cockpit'];
@@ -95,6 +98,7 @@ export interface CockpitFrame extends Omit<InstrumentFeed, 'engines'> {
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const ONE = V(1, 1, 1);
+const NIGHT_INK = new THREE.Color(0x8cebb1);
 const tr = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) =>
   new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), ONE);
 /** A frame with `right` as x and `up` as y (unit, at right angles), at `o`; its z faces the viewer. */
@@ -123,8 +127,8 @@ export class Cockpit {
   private fill: THREE.MeshStandardMaterial[] = [];
   private faceMat: THREE.MeshStandardMaterial;
   private dialMat: THREE.MeshStandardMaterial;
-  private caution: THREE.MeshBasicMaterial;
-  private warning: THREE.MeshBasicMaterial;
+  private standby = standbyInstruments();
+  private legends: THREE.MeshStandardMaterial;
   private sticks: THREE.Group[] = [];
   private levers: THREE.Group[] = [];
   private pedals: THREE.Group[] = [];
@@ -175,8 +179,11 @@ export class Cockpit {
       glove: std(mil ? 0x4d5138 : 0x24211d, 0.85, 0, 'fabric'),
       boot: std(0x1a1714, 0.6, 0, 'rubber'),
     };
-    this.caution = keep(new THREE.MeshBasicMaterial({ color: 0x2a1d02 }));
-    this.warning = keep(new THREE.MeshBasicMaterial({ color: 0x2a0806 }));
+    const ink = keep(instrumentPaint(spec.name ?? 'Osprey', spec.vne ?? 0, mil));
+    this.legends = keep(new THREE.MeshStandardMaterial({
+      map: ink, roughness: 0.67, metalness: 0.14, emissiveMap: ink, emissive: 0xfff5cd, emissiveIntensity: 0.5,
+    }));
+    const annunciators = keep(new THREE.MeshBasicMaterial({ map: keep(this.standby.texture) }));
     const atlas = panelAtlas();
     keep(atlas.map);
     keep(atlas.glow);
@@ -260,6 +267,50 @@ export class Cockpit {
     const onPanel = (x: number, y: number, z = 0) => PM.clone().multiply(tr(x, y, z));
     put(box(PW, PH, 0.05), M.panel, onPanel(0, -PH / 2, -0.025));
     const bottom = V(0, -PH, 0).applyMatrix4(PM);
+    const legend = (kind: Parameters<typeof plate>[0], w: number, h: number, at: THREE.Matrix4) =>
+      quad(plate(kind, w, h).applyMatrix4(at), this.legends);
+    // Raised coaming with ventilation slots, stitched edge, and a separate
+    // instrument rail. Keep the hardware below the existing sight line.
+    for (const s of [-1, 1]) {
+      const width = W / 2 - 0.09;
+      legend('strip', width, 0.058, tr(s * W * 0.25, top + 0.005, fz + 0.004, -Math.PI / 2 + 0.10));
+      put(box(width, 0.009, 0.008), M.trim, tr(s * W * 0.25, top - 0.016, fz + 0.133));
+      const x = s * (W * 0.5 - 0.07);
+      put(box(0.085, 0.047, 0.05), M.bezel, tr(x, top - 0.046, fz + 0.161));
+      for (const dx of [-0.02, 0.02]) {
+        put(cylZ(0.015, 0.016, 0.016), M.key, tr(x + dx, top - 0.046, fz + 0.192));
+        put(box(0.0025, 0.011, 0.003), M.cream, tr(x + dx, top - 0.041, fz + 0.201, 0, 0, s * 0.35));
+      }
+    }
+    const rail = tr(0, top - 0.019, fz + 0.153, 0.18);
+    put(box(0.322, 0.058, 0.042), M.bezel, rail);
+    quad(this.standby.readout().applyMatrix4(rail.clone().multiply(tr(0, 0, 0.0215))), annunciators);
+    // The outboard bays carry the electrical panel, a rotary vent and the type plate.
+    for (const s of [-1, 1]) {
+      const inside = tandem ? 0.32 : Math.abs(ex) + (spec.analog ? 0.16 : 0.185);
+      const width = Math.min(0.206, PW / 2 - inside - 0.021);
+      if (width < 0.1) continue;
+      const x = s * (PW / 2 - 0.016 - width / 2);
+      put(box(width, 0.38, 0.026), M.bezel, onPanel(x, -0.237, 0.013));
+      legend('switches', width - 0.01, 0.208, onPanel(x, -0.267, 0.0265));
+      legend('data', width - 0.01, 0.044, onPanel(x, -0.397, 0.0265));
+      legend('vent', width - 0.01, 0.102, onPanel(x, -0.105, 0.0265));
+      const vent = onPanel(x, -0.099, 0.034);
+      put(cylZ(0.034, 0.037, 0.014), M.knob, vent);
+      put(new THREE.TorusGeometry(0.034, 0.004, 5, 18), M.key, onPanel(x, -0.099, 0.041));
+      for (let j = -2; j <= 2; j++) {
+        put(box(0.058 - 0.004 * j * j, 0.004, 0.008), M.trim, onPanel(x, -0.099 + j * 0.011, 0.045));
+      }
+      for (const k of [-1, 1]) for (let row = 0; row < 3; row++) {
+        const dx = x + k * (width - 0.01) * 0.25, y = -0.217 - row * 0.0475;
+        put(cylZ(0.009, 0.01, 0.009, 8), M.metal, onPanel(dx, y, 0.031));
+        put(cylZ(0.0035, 0.005, 0.027, 6), M.cream, onPanel(dx, y + 0.004, 0.044).multiply(tr(0, 0, 0, -0.46)));
+        if (row === 0) {
+          for (const side of [-1, 1]) put(box(0.004, 0.033, 0.021), M.red, onPanel(dx + side * 0.016, y, 0.037));
+          put(box(0.036, 0.006, 0.022), M.red, onPanel(dx, y + 0.015, 0.037));
+        }
+      }
+    }
 
     // Glass display: bezel with line keys and knobs, and a live page behind glass.
     const pages: Partial<Record<'pfd' | 'map' | 'eng', THREE.Material>> = {};
@@ -277,8 +328,13 @@ export class Cockpit {
     const display = (k: 'pfd' | 'map' | 'eng', x: number, yTop: number, w: number, h: number) => {
       const y = yTop - 0.0225 - h / 2;
       put(box(w + 0.05, h + 0.045, 0.03), M.bezel, onPanel(x, y, 0.015));
+      legend('bezel', w + 0.05, h + 0.045, onPanel(x, y, 0.0305));
+      for (const side of [-1, 1]) {
+        put(box(0.005, h + 0.006, 0.009), M.knob, onPanel(x + side * (w * 0.5 + 0.002), y, 0.034));
+        put(box(w, 0.004, 0.009), M.knob, onPanel(x, y + side * (h * 0.5 + 0.002), 0.034));
+      }
       const geo = new THREE.PlaneGeometry(w, h);
-      geo.applyMatrix4(onPanel(x, y, 0.0305));
+      geo.applyMatrix4(onPanel(x, y, 0.031));
       quad(geo, page(k));
       for (let i = 0; i < 5; i++) put(box(0.022, 0.009, 0.008), M.key, onPanel(x - w / 2 + ((i + 0.5) * w) / 5, y - h / 2 - 0.012, 0.033));
       for (const s of [-1, 1]) {
@@ -292,6 +348,7 @@ export class Cockpit {
     const dialGeos: THREE.BufferGeometry[] = [];
     const dial = (k: DialKind, x: number, y: number, r: number) => {
       dialKinds.add(k);
+      legend('dial', r * 2.31, r * 2.31, onPanel(x, y, 0.0015));
       put(cylZ(r + 0.009, r + 0.009, 0.022, 28), M.bezel, onPanel(x, y, 0.001));
       put(new THREE.TorusGeometry(r + 0.004, 0.004, 6, 32), M.knob, onPanel(x, y, 0.014));
       const geo = new THREE.CircleGeometry(r, 36);
@@ -304,20 +361,21 @@ export class Cockpit {
     };
     // Master warning and caution lamps on the glareshield lip, in front of each pilot.
     const lamps = (x: number) => {
-      const lip = basis(V(x, top - 0.045, fz + 0.165), V(1, 0, 0), V(0, 1, 0));
-      put(box(0.05, 0.026, 0.012), this.warning, lip.clone().multiply(tr(-0.03, 0, 0)));
-      put(box(0.05, 0.026, 0.012), this.caution, lip.clone().multiply(tr(0.03, 0, 0)));
+      const lip = tr(x, top - 0.019, fz + 0.153, 0.18);
+      put(box(0.124, 0.051, 0.036), M.bezel, lip);
+      quad(this.standby.lamps().applyMatrix4(lip.clone().multiply(tr(0, 0, 0.0185))), annunciators);
     };
 
-    const yTop = -0.07;
+    const yTop = -0.08;
     if (tandem) {
       display('pfd', -0.2, yTop, 0.17, 0.2);
       display('map', 0.2, yTop, 0.17, 0.2);
-      dial('att', 0, -0.115, 0.03);
-      dial('alt', 0, -0.205, 0.03);
+      dial('att', 0, -0.145, 0.03);
+      dial('alt', 0, -0.235, 0.03);
       face('annun', 0.42, 0.045, onPanel(0, -0.35, 0.002));
       face('keys', 0.2, 0.06, onPanel(0, -0.41, 0.002));
-      lamps(0);
+      lamps(-0.242);
+      lamps(0.242);
     } else if (spec.analog) {
       // Six-pack in front of the pilot, engine dials in the middle, avionics in front of the other seat.
       const r = 0.044, dy = 0.104, y1 = yTop - r - 0.012;
@@ -331,6 +389,15 @@ export class Cockpit {
       if (Math.abs(ex) >= 0.45) {
         // Room for a second set of flight dials in front of the other seat, avionics below them.
         (['asi', 'att', 'alt'] as DialKind[]).forEach((k, i) => dial(k, -ex + (i - 1) * 0.104, y1, r));
+        // The utility panel also has room for an avionics stack by each seat.
+        const gap = Math.abs(ex) - 0.28;
+        if (gap >= 0.18) {
+          const x = (gap / 2 + 0.115) * Math.sign(ex);
+          face('lights', gap - 0.02, 0.09, onPanel(x, y1, 0.002));
+          face('autopilot', gap - 0.02, 0.09, onPanel(x, y1 - dy, 0.002));
+          face('keys', gap - 0.02, 0.09, onPanel(-x, y1, 0.002));
+          face('placard', gap - 0.02, 0.09, onPanel(-x, y1 - dy, 0.002));
+        }
         face('radio', 0.24, 0.09, onPanel(-ex, y1 - dy, 0.002));
         face('xpdr', 0.24, 0.09, onPanel(-ex, y1 - 2 * dy, 0.002));
       } else {
@@ -430,9 +497,10 @@ export class Cockpit {
       const kinds: FaceKind[] = ['engine', 'breakers'];
       const fl = (oz1 - oz0) / 2;
       kinds.forEach((k, i) => face(k, ow - 0.02, fl - 0.012, basis(V(0, roofY - 0.0905, oz0 + fl * (i + 0.5)), V(-1, 0, 0), V(0, 0, -1))));
-      // Standby compass on the glareshield.
-      put(box(0.075, 0.06, 0.06), M.knob, tr(0, top + 0.035, fz - 0.03));
-      put(new THREE.CylinderGeometry(0.022, 0.022, 0.03, 16).rotateZ(Math.PI / 2), M.cream, tr(0, top + 0.035, fz + 0.002));
+      // Shrouded standby compass with a moving card.
+      put(box(0.109, 0.062, 0.086), M.knob, tr(0, top + 0.034, fz - 0.025));
+      put(box(0.118, 0.009, 0.107), M.trim, tr(0, top + 0.064, fz - 0.017));
+      quad(this.standby.compass().applyMatrix4(tr(0, top + 0.036, fz + 0.019)), annunciators);
     } else {
       const bowZ = -0.08, bowY = 0.36;
       for (const s of [-1, 1]) {
@@ -445,6 +513,25 @@ export class Cockpit {
       // Canopy jettison handle and a grab bar on the bow.
       put(box(0.018, 0.018, 0.07), M.red, tr(hw * 0.78, sill - 0.03, -0.25));
       strut(V(-0.12, bowY - 0.04, bowZ), V(0.12, bowY - 0.04, bowZ), 0.008, M.metal, 6);
+    }
+
+    // Twin seals, pillar hardware and low grab handles follow each windshield rake.
+    for (const side of [-1, 1]) {
+      const foot = V(side * hw, top - 0.01, fz - (tandem ? 0.06 : 0.08));
+      const head = tandem ? V(side * hw * 0.88, 0.28, fz + 0.3) : V(side * hw * 0.96, roofY, fz + 0.38);
+      const post = (t: number, dx: number, dz: number) => foot.clone().lerp(head, t).add(V(side * dx, 0, dz));
+      for (const dx of [-0.029, 0.029]) strut(post(0, dx, 0.014), post(1, dx, 0.014), 0.008, M.rubber);
+      for (const at of [0.12, 0.31, 0.57, 0.82]) {
+        const p = post(at, -0.01, 0.031);
+        put(cylZ(0.006, 0.007, 0.009, 6), M.metal, tr(p.x, p.y, p.z, 0.38));
+      }
+      const a = post(0.13, 0.007, 0.09), b = post(0.44, 0.007, 0.09);
+      strut(a, b, 0.014, M.knob);
+      strut(post(0.13, 0, 0), a, 0.012, M.trim);
+      strut(post(0.44, 0, 0), b, 0.012, M.trim);
+      const p = post(0.69, -0.009, 0.036);
+      const up = head.clone().sub(foot).normalize();
+      legend('grab', 0.183, 0.031, basis(p, up, V(-1, 0, 0)));
     }
 
     // ─── Floor, footwell, seats and flight controls ─────────────────────────
@@ -560,13 +647,6 @@ export class Cockpit {
     this.pilot?.update();
     this.glass.update(dt, f.sun, f.rain, t.airspeed, f.daylight);
 
-    // Master caution for any warning, master warning (flashing) for a failed engine or heavy damage.
-    const caution = t.warnings !== 0 || t.fuelFraction < 0.15;
-    const warn = f.engine === 'failed' || t.health < 0.35;
-    const blink = Math.floor(t.time * 2.5) % 2 === 0;
-    this.caution.color.setHex(caution ? 0xffa600 : 0x2a1d02);
-    this.warning.color.setHex(warn && blink ? 0xff2a14 : 0x2a0806);
-
     // The map's track: a point every two seconds, the last fifteen minutes.
     this.trailT -= dt;
     if (this.trailT <= 0) {
@@ -577,7 +657,9 @@ export class Cockpit {
 
     const night = 1 - THREE.MathUtils.smoothstep(f.daylight, 0.12, 0.5);
     this.look.update(night, f.engine === 'running' ? 1 : 0.7, THREE.MathUtils.smoothstep(f.daylight, 0.05, 0.6));
-    this.faceMat.emissiveIntensity = night * 0.9;
+    this.faceMat.emissiveIntensity = 0.19 + night * 0.68;
+    this.legends.emissiveIntensity = 0.52 + 0.16 * night;
+    this.legends.emissive.setHex(0xfff5dc).lerp(NIGHT_INK, night);
     const bounce = 0.35 * THREE.MathUtils.smoothstep(f.daylight, 0.05, 0.6);
     for (const m of this.fill) m.emissiveIntensity = bounce;
     this.dialMat.emissiveIntensity = 0.08 + night * 0.45;
@@ -591,6 +673,8 @@ export class Cockpit {
       p.draw(p.g, feed);
       p.texture.needsUpdate = true;
     }
+    this.standby.draw(feed);
+    this.standby.texture.needsUpdate = true;
     this.dials?.draw(feed);
   }
 

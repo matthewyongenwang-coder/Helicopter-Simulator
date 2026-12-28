@@ -4,6 +4,7 @@ import { AIRCRAFT_VISUAL, type Station } from '../data/aircraftVisual';
 import { LOADOUTS } from '../data/weapons';
 import { bevelBox, bladeGeometry, boxUV, cabinPane, hullSide, PartBatch, skinTextures, stationAt, SKIN_TILE, tailSurface } from './heliDetail';
 import { Cockpit, type CockpitFrame } from './cockpit';
+import { addFlightDeck, addTransmission, aircraftMarkings, engineCowl, link } from './heliAirframe';
 import { missileGeometry } from './ordnance';
 
 /** A built aircraft model with its moving parts exposed for animation. */
@@ -181,7 +182,7 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   const paint = keep(skinned({ color: v.paint }));
   const accent = keep(skinned({ color: v.accent }));
   const dark = keep(new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.6, metalness: 0.35, ...skin }));
-  const glass = keep(new THREE.MeshPhysicalMaterial({ color: v.glass, roughness: 0.04, metalness: 0.55, transparent: true, opacity: 0.86, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.5 }));
+  const glass = keep(new THREE.MeshPhysicalMaterial({ color: new THREE.Color(v.glass).multiplyScalar(1.55), roughness: 0.115, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.45 }));
   const metal = keep(new THREE.MeshStandardMaterial({ color: 0x8b9095, roughness: 0.36, metalness: 0.85 }));
   const heat = keep(new THREE.MeshStandardMaterial({ color: 0x3b3834, roughness: 0.55, metalness: 0.75, side: THREE.DoubleSide }));
   const soot = keep(new THREE.MeshStandardMaterial({ color: 0x060606, roughness: 1, metalness: 0 }));
@@ -197,21 +198,55 @@ export function buildHeliModel(d: AircraftData): HeliModel {
     parent.add(m);
     return m;
   };
-  // Each blob gets its own scaled sphere, so the skin's panels stay life-size on it.
-  const blob = (b: number[], mat: THREE.Material, parent: THREE.Object3D) =>
-    add(new THREE.SphereGeometry(1, 28, 18).scale(b[3], b[4], b[5]), mat, parent, b[0], b[1], b[2]);
-  const slab = (s: (number | undefined)[], mat: THREE.Material, parent: THREE.Object3D) => {
-    const m = add(bevelBox(s[3]!, s[4]!, s[5]!), mat, parent, s[0], s[1], s[2]);
-    if (s[6]) m.rotation.x = s[6];
-    return m;
-  };
+  const batch = new PartBatch();
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const E = (x = 0, y = 0, z = 0, order: THREE.EulerOrder = 'XYZ') => new THREE.Euler(x, y, z, order);
+  const slab = ([x, y, z, w, h, depth, pitch]: (typeof v.slabs)[number], mat: THREE.Material) =>
+    batch.add(bevelBox(w, h, depth), mat, shell, V(x, y, z), E(pitch));
 
-  // Fuselage, canopy glass, engine pods and fairings.
   add(loft(v.fuselage, paintCol, accentCol, v.band), body, shell);
-  for (const g of v.glassParts) blob(g, glass, shell);
-  for (const p of v.pods) blob(p, paint, shell);
-  for (const s of v.slabs) slab(s, paint, shell);
-  for (const s of v.darkSlabs) slab(s, dark, shell);
+  const finishes = { paint, glass, metal, rubber, dark, soot };
+  addFlightDeck(d.id, v, batch, shell, finishes);
+  const decals = aircraftMarkings(d.id, v);
+  add(decals.geometry, keep(decals.material), shell).castShadow = false;
+  for (const [x, y, z, rx, ry, rz] of v.pods) {
+    const engine = v.intakes?.find(([ix, iy]) => Math.abs(ix - x) < rx && Math.abs(iy - y) < ry);
+    // Stop the cowl just behind the intake grille, even on a shared housing.
+    const front = engine ? engine[2] - z : -rz;
+    const geo = engine ? engineCowl(rx, ry, (rz - front) / 2).translate(0, 0, (rz + front) / 2)
+      : new THREE.SphereGeometry(1, 18, 12).scale(rx, ry, rz);
+    batch.add(geo, paint, shell, V(x, y, z));
+  }
+  for (const s of v.slabs) {
+    if (d.id !== 'heavy' && d.id !== 'rescue') {
+      slab(s, paint);
+      continue;
+    }
+    // Wheel sponsons have a rounded leading edge and a longer tapered tail.
+    const [x, y, z, w, h, length] = s;
+    const fairing = loft([
+      [-0.49, 0.09, 0.12, 0, 2], [-0.45, 0.34, 0.36, 0, 2.4],
+      [-0.35, 0.48, 0.46, 0, 3], [-0.22, 0.5, 0.5, 0, 3.4],
+      [0.22, 0.5, 0.5, 0, 3.4], [0.38, 0.43, 0.39, 0.06, 3],
+      [0.49, 0.08, 0.08, 0.18, 2],
+    ], paintCol, accentCol, undefined, 16).scale(w, h, length);
+    batch.add(fairing, paint, shell, V(x, y, z));
+    const rail = (t: number) => V(x + Math.sign(x) * w * 0.49, y, z + t * length);
+    batch.add(link(rail(-0.32), rail(0.3), 0.025), rubber, shell);
+  }
+  for (const s of v.darkSlabs) {
+    const [x, y, z, w, h, length] = s;
+    if (x === 0 && length > 0.9 && w < 0.19) {
+      // Chin mount, shroud and muzzle collar.
+      const barrel = (a: number, b: number, radius: number, mat: THREE.Material) =>
+        batch.add(link(V(x, y, z + length * a), V(x, y, z + length * b), radius, radius, 10), mat, shell);
+      barrel(-0.51, 0.15, w * 0.36, dark);
+      barrel(-0.52, -0.44, w * 0.48, metal);
+      barrel(-0.53, -0.52, w * 0.29, soot);
+      barrel(-0.14, 0.47, w * 0.75, dark);
+      batch.add(new THREE.SphereGeometry(1, 14, 10), paint, shell, V(x, y + 0.06, z + 0.31 * length), E(), V(w * 1.6, h * 1.55, w * 1.7));
+    } else slab(s, dark);
+  }
 
   // Tail boom, fin and stabiliser.
   const [bz0, by0, br0, bz1, by1, br1] = v.boom;
@@ -228,6 +263,7 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   const rotor = new THREE.Group();
   rotor.position.set(0, hub, 0);
   exterior.add(rotor);
+  addTransmission(batch, rotor, R, hub - v.mastBase, finishes);
   const blades = new THREE.Group();
   rotor.add(blades);
   add(new THREE.CylinderGeometry(Math.max(0.22, R * 0.045), Math.max(0.22, R * 0.045), 0.2, 12), dark, rotor);
@@ -292,14 +328,15 @@ export function buildHeliModel(d: AircraftData): HeliModel {
     const z0 = Math.min(...zs) - 0.55, z1 = Math.max(...zs) + 0.45;
     const x = Math.max(...d.gear.points.map((p) => Math.abs(p[0])));
     for (const side of [-1, 1]) {
-      const skid = add(new THREE.CylinderGeometry(0.045, 0.045, z1 - z0, 8), dark, exterior, side * x, gearY + 0.045, (z0 + z1) / 2);
-      skid.rotation.x = Math.PI / 2;
-      const toe = add(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 8), dark, exterior, side * x, gearY + 0.15, z0 - 0.18);
-      toe.rotation.x = Math.PI / 2 - 0.5;
-      for (const z of [zs[0] + 0.1, zs[zs.length - 1] - 0.1]) {
-        const len = Math.hypot(bellyY + 0.25 - gearY, x * 0.45);
-        const strut = add(new THREE.CylinderGeometry(0.035, 0.035, len, 6), dark, exterior, side * x * 0.78, (bellyY + 0.25 + gearY) / 2, z);
-        strut.rotation.z = side * Math.atan2(x * 0.45, bellyY + 0.25 - gearY);
+      const foot = (z: number, up = 0) => V(side * x, gearY + 0.045 + up, z);
+      const runner = new THREE.CatmullRomCurve3([foot(z0 - 0.38, 0.24), foot(z0 - 0.21, 0.07), foot(z0), foot(z0 + 0.35), foot(z1)]);
+      batch.add(new THREE.TubeGeometry(runner, 18, 0.045, 8), dark, exterior);
+      for (const z of [Math.min(...zs) + 0.1, Math.max(...zs) - 0.1]) {
+        const skin = stationAt(v.fuselage, z);
+        const mount = V(side * skin.w * 0.48, skin.y - skin.h * 0.68, z);
+        const brace = new THREE.CatmullRomCurve3([foot(z), foot(z, 0.16), V(side * x * 0.75, mount.y - 0.24, z), mount]);
+        batch.add(new THREE.TubeGeometry(brace, 9, 0.04, 7), dark, exterior);
+        batch.add(link(foot(z - 0.075), foot(z + 0.075), 0.052), metal, exterior);
       }
     }
   } else {
@@ -308,12 +345,15 @@ export function buildHeliModel(d: AircraftData): HeliModel {
       const small = Math.abs(p[0]) < 0.01 && d.gear.points.length === 3;
       const r = small ? wr * 0.75 : wr;
       // Tyre, hub and brake disc.
-      const tyre = add(new THREE.TorusGeometry(r * 0.68, r * 0.32, 12, 28), rubber, exterior, p[0], p[1] + r, p[2]);
-      tyre.rotation.y = Math.PI / 2;
-      const hubM = add(new THREE.CylinderGeometry(r * 0.5, r * 0.5, r * 0.58, 18), metal, exterior, p[0], p[1] + r, p[2]);
-      hubM.rotation.z = Math.PI / 2;
-      const cap = add(new THREE.CylinderGeometry(r * 0.18, r * 0.24, r * 0.66, 10), dark, exterior, p[0], p[1] + r, p[2]);
-      cap.rotation.z = Math.PI / 2;
+      const axis = V(p[0], p[1] + r, p[2]);
+      batch.add(new THREE.TorusGeometry(r * 0.685, r * 0.315, 10, 24), rubber, exterior, axis, E(0, Math.PI / 2));
+      batch.add(new THREE.CylinderGeometry(r * 0.5, r * 0.5, r * 0.58, 18), metal, exterior, axis, E(0, 0, Math.PI / 2));
+      batch.add(new THREE.CylinderGeometry(r * 0.23, r * 0.23, r * 0.73, 10), dark, exterior, axis, E(0, 0, Math.PI / 2));
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4;
+        batch.add(new THREE.CylinderGeometry(0.07 * r, 0.07 * r, r * 0.615, 6), dark, exterior,
+          V(p[0], axis.y + Math.cos(a) * r * 0.35, p[2] + Math.sin(a) * r * 0.35), E(0, 0, Math.PI / 2));
+      }
       // Strut up into the nearest part of the airframe.
       let topY = Math.max(bellyY + 0.3, p[1] + r + 0.3);
       if (p[2] > bz0 && p[2] < bz1) {
@@ -322,12 +362,12 @@ export function buildHeliModel(d: AircraftData): HeliModel {
         topY = Math.max(topY, by0 + (by1 - by0) * f - (br0 + (br1 - br0) * f) + 0.05);
       }
       const inX = p[0] * 0.7;
-      const len = Math.hypot(topY - (p[1] + r), p[0] - inX);
-      const strut = add(new THREE.CylinderGeometry(0.07, 0.07, len * 0.55, 8), dark, exterior, (p[0] * 0.25 + inX * 0.75), topY - len * 0.27, p[2]);
-      strut.rotation.z = Math.atan2(p[0] - inX, topY - (p[1] + r));
-      // The polished oleo piston below the cylinder, down to the axle.
-      const piston = add(new THREE.CylinderGeometry(0.045, 0.045, len * 0.55, 8), chrome, exterior, (p[0] * 0.75 + inX * 0.25), p[1] + r + len * 0.25, p[2]);
-      piston.rotation.z = strut.rotation.z;
+      const mount = V(inX, topY, p[2]);
+      const joint = axis.clone().lerp(mount, 0.42);
+      batch.add(link(axis, joint, 0.052), chrome, exterior);
+      batch.add(link(joint, mount, 0.082, 0.097), dark, exterior);
+      batch.add(link(joint, joint.clone().lerp(mount, 0.13), 0.094), metal, exterior);
+      batch.add(link(axis, V(inX * 0.7, topY + 0.09, p[2] + (p[2] > bz0 ? -0.44 : 0.44)), 0.034), dark, exterior);
     }
   }
 
@@ -354,21 +394,19 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   root.add(landingLight, landingLight.target);
 
   // ---- Detail: merged per material, so it costs a handful of draws -----------------
-  const batch = new PartBatch();
   const st = v.fuselage;
-  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const E = (x = 0, y = 0, z = 0, order: THREE.EulerOrder = 'XYZ') => new THREE.Euler(x, y, z, order);
   const military = gloss <= 0;
 
   // Seat the light on the swept fin and tie the rotor mast into the roof.
   batch.add(new THREE.CylinderGeometry(0.065, 0.08, 0.11, 10), dark, exterior, V(0, fy + fh + 0.04, fz + fs));
   const roof = stationAt(st, 0);
   const base = roof.y + roof.h - 0.05;
-  const collar = Math.min(v.mastBase + 0.08, hub - 0.28);
+  const collar = Math.min(v.mastBase + 0.02, hub - 0.28);
+  const bearing = Math.max(0.22, R * 0.045) * 1.41;
   if (collar > base) {
-    batch.add(new THREE.CylinderGeometry(0.24, 0.44, collar - base, 14), paint, shell, V(0, (collar + base) / 2, 0));
-    batch.add(new THREE.CylinderGeometry(0.26, 0.27, 0.055, 14), metal, shell, V(0, collar, 0));
+    batch.add(new THREE.CylinderGeometry(bearing, bearing + 0.09, collar - base, 18), paint, shell, V(0, (collar + base) / 2, 0));
   }
+  batch.add(new THREE.CylinderGeometry(bearing, bearing + 0.015, 0.062, 18), metal, shell, V(0, collar, 0));
 
   // Engine intakes: a dark mouth, a rounded lip and a guard screen.
   for (const [x, y, z, rx, ry] of v.intakes ?? []) {
@@ -379,6 +417,19 @@ export function buildHeliModel(d: AircraftData): HeliModel {
       const f = k / 3.6;
       batch.add(new THREE.BoxGeometry(0.012, 2 * ry * Math.sqrt(1 - f * f), 0.012), metal, shell, V(x + f * rx, y, z - 0.04));
       batch.add(new THREE.BoxGeometry(2 * rx * Math.sqrt(1 - f * f), 0.012, 0.012), metal, shell, V(x, y + f * ry, z - 0.04));
+    }
+  }
+
+  // Recessed service grilles on the outer cowls.
+  for (const [x, y, z, rx, ry, rz] of v.pods) {
+    if (rz < 0.6 || !v.intakes?.find(([ix, iy]) => Math.abs(ix - x) < rx && Math.abs(iy - y) < ry)) continue;
+    for (const side of [-1, 1]) {
+      if (x * side < 0) continue;
+      const p = V(x + side * rx * 0.993, y, z - rz * 0.12);
+      batch.add(new THREE.BoxGeometry(0.033, ry * 0.73, rz * 0.45), soot, shell, p);
+      for (let i = -4; i <= 4; i++) {
+        batch.add(new THREE.BoxGeometry(0.025, 0.69 * ry, 0.017), accent, shell, V(p.x + 0.025 * side, p.y, p.z + i * rz * 0.046), E(0.19));
+      }
     }
   }
 
@@ -408,41 +459,36 @@ export function buildHeliModel(d: AircraftData): HeliModel {
       batch.add(cabinPane(st, side, z, y, len, h, 0.028), glass, shell);
     }
     if (v.door) {
-      const [z0, z1, y0, y1] = v.door;
-      const ym = (y0 + y1) / 2, zm = (z0 + z1) / 2;
-      const strip = (gz: number, gy: number, sy: number, sz: number) => {
-        const x = hullSide(st, gz, gy);
-        batch.add(new THREE.BoxGeometry(0.02, sy, sz), soot, shell, V(side * (x + 0.002), gy, gz));
+      const [z0, rear, y0, y1] = v.door;
+      // Leave space for the rear window seal and handle on narrow doors.
+      const z1 = Math.max(rear, ...(v.windows ?? []).filter(([z]) => z < rear).map(([z, , w]) => z + w / 2 + 0.12));
+      const ym = (y0 + y1) / 2;
+      const edge = (az: number, ay: number, bz: number, by: number, r: number, mat: THREE.Material) => {
+        const pts = Array.from({ length: 13 }, (_, i) => {
+          const z = THREE.MathUtils.lerp(az, bz, i / 12), y = THREE.MathUtils.lerp(ay, by, i / 12);
+          return V(side * (hullSide(st, z, y) + 0.008), y, z);
+        });
+        batch.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, r, 5), mat, shell);
       };
-      strip(z0, ym, y1 - y0, 0.022);
-      strip(z1, ym, y1 - y0, 0.022);
-      strip(zm, y0, 0.022, z1 - z0);
-      strip(zm, y1, 0.022, z1 - z0);
+      edge(z0, y0, z0, y1, 0.013, soot);
+      edge(z1, y0, z1, y1, 0.013, soot);
+      edge(z0, y0, z1, y0, 0.013, soot);
+      edge(z0, y1, z1, y1, 0.013, soot);
       // Handle, and the rail the door slides back along.
       const hx = hullSide(st, z0 + 0.2, ym);
       batch.add(new THREE.BoxGeometry(0.04, 0.05, 0.2), metal, shell, V(side * (hx + 0.02), ym, z0 + 0.2));
-      const railZ = (z0 + z1 + 0.9 * (z1 - z0)) / 2;
-      const rx = hullSide(st, railZ, y1 + 0.08);
-      batch.add(new THREE.BoxGeometry(0.05, 0.04, (z1 - z0) * 1.9), metal, shell, V(side * (rx + 0.02), y1 + 0.08, railZ));
+      const railEnd = Math.min(z1 + 0.67 * (z1 - z0), st[st.length - 2][0]);
+      edge(z0, y1, railEnd, y1, 0.026, metal);
+      edge(z0, y0 + 0.1, railEnd, y0 + 0.1, 0.023, dark);
+      for (const y of [y0 + 0.23, y1 - 0.13]) {
+        batch.add(new THREE.BoxGeometry(0.057, 0.067, 0.15), metal, shell, V(side * hullSide(st, z1, y), y, z1));
+      }
     }
     // A boarding step under the cockpit door.
     const sz = st[2][0] + 0.5, s2 = stationAt(st, sz);
     const sy = s2.y - s2.h * 0.8;
     batch.add(new THREE.BoxGeometry(0.28, 0.03, 0.14), metal, shell, V(side * (hullSide(st, sz, sy) + 0.1), sy, sz));
     batch.add(new THREE.BoxGeometry(0.2, 0.025, 0.025), metal, shell, V(side * (hullSide(st, sz, sy) + 0.02), sy + 0.01, sz));
-  }
-
-  // Canopy frames: bows across the glass and a spine along the top.
-  for (const [gx, gy, gz, rx, ry, rz] of v.glassParts) {
-    if (ry < 0.4) continue;
-    const thick = 0.035;
-    for (const t of [-0.5, 0.05, 0.55]) {
-      const k = Math.sqrt(1 - t * t);
-      const tube = thick / (Math.max(rx, ry) * k);
-      batch.add(new THREE.TorusGeometry(1, tube, 6, 48), paint, shell, V(gx, gy, gz + t * rz), E(), V(rx * k * 1.004, ry * k * 1.004, thick / tube));
-    }
-    const tube = thick / Math.max(ry, rz);
-    batch.add(new THREE.TorusGeometry(1, tube, 6, 48), paint, shell, V(gx, gy, gz), E(0, Math.PI / 2, 0), V(rz * 1.004, ry * 1.004, thick / tube));
   }
 
   // Pitot tubes either side of the nose.
@@ -466,8 +512,6 @@ export function buildHeliModel(d: AircraftData): HeliModel {
 
   // Wire-strike cutters on military machines: above the windscreen and under the nose.
   if (military && v.glassParts.length) {
-    const [gx, gy, gz, , ry, rz] = v.glassParts[0];
-    batch.add(new THREE.BoxGeometry(0.03, 0.42, 0.1), dark, shell, V(gx, gy + ry * 0.72 + 0.12, gz - rz * 0.62), E(-0.55));
     const n2 = stationAt(st, st[1][0] + 0.4);
     batch.add(new THREE.BoxGeometry(0.03, 0.36, 0.1), dark, shell, V(0, n2.y - n2.h - 0.12, st[1][0] + 0.4), E(0.55));
   }
@@ -544,7 +588,7 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   let interior: Cockpit | null = null;
   const updateCockpit = (f: CockpitFrame) => {
     if (!interior) {
-      interior = new Cockpit({ eye, c: v.cockpit, analog: d.id === 'scout' || d.id === 'utility', military, engines: (v.exhausts?.length ?? 1) > 1 ? 2 : 1 });
+      interior = new Cockpit({ eye, name: d.name, vne: d.perf.vneKts, c: v.cockpit, analog: d.id === 'scout' || d.id === 'utility', military, engines: (v.exhausts?.length ?? 1) > 1 ? 2 : 1 });
       cockpit.add(interior.group);
     }
     interior.update(f);
@@ -569,7 +613,7 @@ export function buildHeliModel(d: AircraftData): HeliModel {
     }
     materials0.push(mMat);
   }
-  const materials = [body, paint, accent, dark, glass, bladeMat, metal, heat, chrome, ...materials0];
+  const materials = [body, decals.material, paint, accent, dark, glass, bladeMat, metal, heat, chrome, ...materials0];
   return {
     root, exterior, shell, cockpit, rotor, blades, rotorBlur, tailRotor, tailBlades, tailBlur, eye, beacon, navLights, landingLight,
     bladeTilts, droop: v.droop, exhaust, materials, missiles, updateCockpit,
