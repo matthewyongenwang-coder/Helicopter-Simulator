@@ -29,6 +29,7 @@ export class DynamicResolution {
   private drops = 0;
   private hold = 0;
   private lateFor = 0;
+  private hitches = 0;
 
   constructor(readonly start: number, readonly min: number, readonly max: number) {
     this.scale = start;
@@ -37,7 +38,16 @@ export class DynamicResolution {
   /** A frame took `dt` seconds. Returns true if the scale changed. */
   frame(dt: number): boolean {
     // A pause (tab hidden, a loading hitch) says nothing about the graphics.
-    if (!this.enabled || dt <= 0 || dt > 0.12) return false;
+    if (!this.enabled || dt <= 0 || dt >= 0.5) {
+      this.hitches = 0;
+      return false;
+    }
+    // Below 8 fps every frame used to look like a pause, so overloaded
+    // devices could never step down. Ignore isolated hitches only.
+    if (dt > 0.12) {
+      if (++this.hitches < 3) return false;
+      dt = 0.12;
+    } else this.hitches = 0;
     const R = RESOLUTION;
     this.ms += (dt * 1000 - this.ms) * Math.min(1, dt * 5);
     this.since += dt;

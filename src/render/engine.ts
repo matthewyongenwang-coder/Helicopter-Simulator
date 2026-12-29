@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GRAPHICS, TERRAIN_LOD, type GraphicsPreset, type QualityName } from '../data/graphics';
+import { drawingRatio, GRAPHICS, TERRAIN_LOD, type GraphicsPreset, type QualityName } from '../data/graphics';
 import { installAtmosphere } from './atmosphere';
 import { installNukeWarp } from './nukeWarp';
 import { DynamicResolution } from './dynamicResolution';
@@ -77,6 +77,8 @@ export class Engine {
       powerPreference: 'high-performance',
       reversedDepthBuffer: true,
     });
+    // Accumulate scene, reflections and post passes for the in-game frame counter.
+    this.renderer.info.autoReset = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.82;
@@ -106,7 +108,7 @@ export class Engine {
   private setupPost(): void {
     const q = this.quality;
     const want = q.postfx;
-    const opts = { samples: q.antialias ? 4 : 0, aoSamples: q.aoSamples, mistSteps: q.mistSteps };
+    const opts = { shaftSamples: q.shaftSamples, samples: q.antialias ? 4 : 0, aoSamples: q.aoSamples, mistSteps: q.mistSteps };
     const key = want ? JSON.stringify(opts) : '';
     if (key !== this.postKey) {
       this.postfx?.dispose();
@@ -121,8 +123,8 @@ export class Engine {
   resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality.pixelRatio));
-    this.renderer.setSize(w, h, false);
+    const ratio = drawingRatio(this.quality, w, h, window.devicePixelRatio || 1, this.resolution.scale);
+    this.renderer.setDrawingBufferSize(w, h, ratio);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -171,13 +173,14 @@ export class Engine {
 
   /** Draw a frame, through the night-vision goggles when they are on. */
   render(dt = 0, daylight = 1, allowBlur = false): void {
+    this.renderer.info.reset();
     this.daylight.value = daylight;
     const flash = this.flash;
     // Real time between frames, not the game's clamped step.
     const now = performance.now();
-    this.resolution.frame((now - this.lastRender) / 1000);
+    if (this.resolution.frame((now - this.lastRender) / 1000) && !this.postfx) this.resize();
     this.lastRender = now;
-    const scale = this.resolution.scale;
+    const scale = this.postfx ? this.resolution.scale : 1;
     this.flash *= Math.exp(-dt * 4);
     for (const fn of this.preRender) fn();
     if (this.sensor.on || this.nightVision.enabled) this.postfx?.resetMotion();

@@ -94,7 +94,7 @@ export class Precipitation {
     obj.position.copy(this.engine.camera.position);
     obj.geometry.setDrawRange(0, Math.floor(this.count * f.precip) * (f.snow ? 1 : 2));
     if (f.snow) {
-      this.size.value = 0.05 * this.engine.canvas.height * this.engine.resolution.scale;
+      this.size.value = 0.05 * this.engine.canvas.height * (this.engine.postfx ? this.engine.resolution.scale : 1);
       this.opacity.value = 0.85;
       this.light.setScalar(0.3 + 0.7 * f.daylight);
     } else {

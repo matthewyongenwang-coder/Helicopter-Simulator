@@ -21,6 +21,8 @@ const FADE = 22;
 
 /** Grass, bushes and stones underfoot, streamed in small cells round a camera near the ground. */
 export class GroundCover {
+  /** Hub x/z in scene space, rotor radius, surface airflow. */
+  readonly wash = { value: new THREE.Vector4(0, 0, 1, 0) };
   private cells = new Map<string, Cell>();
   private meshes: THREE.InstancedMesh[];
   private frustum = new THREE.Frustum();
@@ -32,9 +34,9 @@ export class GroundCover {
   private bare: number[] = [];
 
   constructor(private engine: Engine, private pool: WorkerPool, eye: { value: THREE.Vector3 }) {
-    const R = COVER.radius;
+    const R = this.radius;
     const fade = new THREE.Vector4(-2, -1, R - FADE, R);
-    const leafy = nukeProof(foliageMaterial(engine, { fade, eye, sway: 0.09, grass: true }), Warp.Grass);
+    const leafy = nukeProof(foliageMaterial(engine, { fade, eye, sway: 0.09, grass: true, wash: this.wash }), Warp.Grass);
     const rock = new THREE.MeshLambertMaterial({ color: 0xffffff });
     rock.onBeforeCompile = (sh) => {
       sh.uniforms.uEye = eye;
@@ -59,6 +61,10 @@ export class GroundCover {
     engine.onRebase(() => (this.dirty = true));
   }
 
+  private get radius(): number {
+    return this.engine.qualityName === 'low' ? 68 : COVER.radius;
+  }
+
   /** Nothing grows where the ground has just been blown away. */
   clear(x: number, z: number, r: number): void {
     this.bare.push(x, z, r);
@@ -77,7 +83,7 @@ export class GroundCover {
 
   /** `agl`: the camera's height over the ground. */
   update(x: number, z: number, agl: number): void {
-    const C = COVER.cell, R = COVER.radius;
+    const C = COVER.cell, R = this.radius;
     const on = agl < COVER.maxHeight;
     if (!on) {
       if (this.meshes[0].visible || this.cells.size) this.reset();

@@ -9,7 +9,7 @@ export const POST = {
   bloomStrength: 0.4,
   /** Spread of each upsample, in source texels. */
   bloomRadius: 1.0,
-  shaftStrength: 0.42,
+  shaftStrength: 0.52,
   vignette: 0.21,
   saturation: 1.06,
   contrast: 1.02,
@@ -45,6 +45,7 @@ export const POST = {
 export interface PostOptions {
   /** MSAA samples of the HDR target. */
   samples: number;
+  shaftSamples: number;
   /** AO taps per pixel (0 turns it off). */
   aoSamples: number;
   mistSteps: number;
@@ -112,13 +113,18 @@ const SHAFT_MASK_FRAG = /* glsl */ `
   uniform sampler2D tSrc;
   uniform vec2 uSun;
   uniform float uAspect;
+  uniform sampler2D tDepth;
+  uniform float uSkyDepth;
   varying vec2 vUv;
   void main() {
     vec3 c = texture2D(tSrc, vUv).rgb;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     vec2 d = (vUv - uSun) * vec2(uAspect, 1.0);
     float near = 1.0 - smoothstep(0.0, 0.42, length(d));
-    float bright = smoothstep(0.85, 2.2, l);
+    // Only uncovered sky emits rays. This also excludes glints on the fuselage,
+    // runway lights and cockpit instruments, with either depth convention.
+    float sky = 1.0 - step(1e-7, abs(texture2D(tDepth, vUv).r - uSkyDepth));
+    float bright = sky * smoothstep(0.66, 1.95, l);
     gl_FragColor = vec4(c / max(l, 1e-3) * bright * near, 1.0);
   }`;
 
@@ -128,17 +134,19 @@ const SHAFT_BLUR_FRAG = /* glsl */ `
   varying vec2 vUv;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   void main() {
-    const int N = 48;
+    const int N = SHAFT_SAMPLES;
     vec2 delta = (vUv - uSun) * (0.92 / float(N));
     vec2 uv = vUv - delta * hash(gl_FragCoord.xy);
+    // Keep the integrated brightness constant as sample counts change.
+    const float falloff = exp(-2.2 / float(N));
     float decay = 1.0;
     vec3 acc = vec3(0.0);
     for (int i = 0; i < N; i++) {
       acc += texture2D(tSrc, uv).rgb * decay;
-      decay *= 0.955;
+      decay *= falloff;
       uv -= delta;
     }
-    gl_FragColor = vec4(acc / float(N) * 3.0, 1.0);
+    gl_FragColor = vec4(acc * (1.0 - falloff) * 1.55, 1.0);
   }`;
 
 // Reconstruct view-space positions from the scene depth (reversed or not).
@@ -168,7 +176,8 @@ const AO_FRAG = /* glsl */ `
   float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
   void main() {
     float d0 = texture2D(tDepth, vUv).r;
-    if (isSky(d0)) { gl_FragColor = vec4(1.0, 1e6, 0.0, 1.0); return; }
+    // Stay finite in the half-float target. Infinity minus infinity breaks the bilateral blur.
+    if (isSky(d0)) { gl_FragColor = vec4(1.0, 64000.0, 0.0, 1.0); return; }
     vec3 P = viewPos(vUv, d0);
     float dist = -P.z;
     // Normal from the depth, taking the nearer neighbour on each axis so edges stay clean.
@@ -382,7 +391,13 @@ const COMPOSITE_FRAG = /* glsl */ `
     if (uAO > 0.0) col *= mix(1.0, texture2D(tAO, vUv).r, uAO);
     col = groundFog(col);
     col += texture2D(tBloom, vUv).rgb * uBloom;
-    col += texture2D(tShafts, vUv).rgb * uShaftColor * uShafts;
+    if (uShafts > 0.0) {
+      // A short air column in front of a windscreen cannot scatter as much
+      // light as the open valley. Use the existing resolved scene depth.
+      float path = -viewPosAt(vUv).z;
+      float scatter = smoothstep(1.0, 65.0, path);
+      col += texture2D(tShafts, vUv).rgb * uShaftColor * uShafts * scatter;
+    }
     if (uFlare > 0.0) {
       // How much of the sun is actually visible (not behind a hill or the airframe).
       float vis = 0.0;
@@ -501,8 +516,12 @@ export class PostFX {
       new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, defines, depthTest: false, depthWrite: false, blending, toneMapped: false });
     this.down = mat(DOWN_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 }, uThreshold: { value: new THREE.Vector2() } });
     this.up = mat(UP_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 } }, THREE.AdditiveBlending);
-    this.mask = mat(SHAFT_MASK_FRAG, { tSrc: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1 } });
-    this.blur = mat(SHAFT_BLUR_FRAG, { tSrc: { value: null }, uSun: { value: new THREE.Vector2() } });
+    this.mask = mat(SHAFT_MASK_FRAG, {
+      tDepth: { value: this.target.depthTexture },
+      uSkyDepth: { value: renderer.capabilities.reversedDepthBuffer ? 0 : 1 },
+      tSrc: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1 } });
+    this.blur = mat(SHAFT_BLUR_FRAG, { tSrc: { value: null }, uSun: { value: new THREE.Vector2() } },
+      THREE.NoBlending, { SHAFT_SAMPLES: opts.shaftSamples });
     const reversed = renderer.capabilities.reversedDepthBuffer;
     const depthToNdc = reversed ? new THREE.Vector2(1, 0) : new THREE.Vector2(2, -1);
     if (aoOn) {
@@ -699,6 +718,7 @@ export class PostFX {
 
     const c = this.comp.uniforms;
     c.uMistDensity.value = 0;
+    c.uProjInv.value.copy(camera.projectionMatrixInverse);
     if (f.mist && scene.fog && camera.position.y < 700) {
       c.uMistDensity.value = f.mist.density;
       c.uMistEye.value.copy(camera.position);
@@ -706,7 +726,6 @@ export class PostFX {
       c.uMistEye.value.z += f.mist.offset.y;
       c.uMistLight.value.copy(scene.fog.color);
       c.uViewToWorld.value.copy(camera.matrixWorld);
-      c.uProjInv.value.copy(camera.projectionMatrixInverse);
     }
     c.uDaylight.value = f.daylight;
     c.uShutter.value = 0;

@@ -18,6 +18,8 @@ export interface AudioFrame {
   airspeed: number;
   /** Descending through the rotor's own wake: blade slap. */
   slapBoost: number;
+  /** Surface airflow under the rotor disc, shared with the vegetation. */
+  groundWash?: number;
   vibration: number;
   warnings: number;
   cockpit: boolean;
@@ -628,8 +630,11 @@ export class FlightAudio {
     set(p.rumbleGain.gain, 0.07 * n * (0.5 + 0.5 * f.torque) * (f.cockpit ? 1.6 : 1) * (1 + f.vibration) * quiet);
 
     const w = Math.min(1, f.airspeed / 75);
-    set(p.windGain.gain, (0.02 + 0.25 * w * w) * quiet * (f.cockpit ? 0.45 : 1));
-    set(p.windFilter.frequency, 250 + 2200 * w);
+    // Reuse the filtered noise source. Ground return strengthens the low
+    // broadband rush in a hover, falling away in forward flight.
+    const returnFlow = Math.min(1, f.groundWash ?? 0) * (1 - w) ** 2;
+    set(p.windGain.gain, (0.02 + 0.25 * w * w + 0.15 * returnFlow) * quiet * (f.cockpit ? 0.45 : 1));
+    set(p.windFilter.frequency, 250 + 2200 * w + 440 * returnFlow);
     set(p.rainGain.gain, f.precip * (f.snow ? 0.02 : f.cockpit ? 0.22 : 0.1) * quiet);
     set(p.rainFilter.frequency, f.cockpit ? 900 : 2000);
 

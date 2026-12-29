@@ -243,6 +243,7 @@ export class Hangar {
     this.sky.color.setRGB(0.05 + 0.85 * day, 0.07 + 0.86 * day, 0.13 + 0.87 * day);
     this.doorLight.intensity = (0.12 + 0.95 * day) * (0.06 + 0.94 * this.door);
     this.doorLight.color.setRGB(0.55 + 0.4 * day, 0.62 + 0.36 * day, 0.85 + 0.15 * day);
+    r.info.reset();
     r.render(this.scene, cam);
   }
 

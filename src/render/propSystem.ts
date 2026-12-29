@@ -1,3 +1,4 @@
+import { DistantForest } from './distantForest';
 import type { GroundShade } from './groundShade';
 import { mapSurface } from './surface';
 import * as THREE from 'three';
@@ -166,8 +167,8 @@ export class PropSystem {
   private gRotor = turbineRotorGeometry();
   private gBoat = boatGeometry();
   /** Simple crowns, for the woods beyond the detailed trees and for their shadows. */
-  private gTree = [broadleafGeometry(true), coniferGeometry(true)];
-  private gFarTree = [broadleafGeometry(false), coniferGeometry(false)];
+  private gTree: THREE.BufferGeometry[];
+  readonly far: DistantForest;
   /** Where the levels of detail are measured from (scene coordinates). */
   readonly eye = { value: new THREE.Vector3() };
   private near: TreeLod;
@@ -184,12 +185,11 @@ export class PropSystem {
   private dProp = nukeDepth(Warp.Topple);
   private mRotor: THREE.MeshLambertMaterial;
   private mTree: THREE.MeshLambertMaterial;
-  private mFarTree: THREE.MeshLambertMaterial;
   private mWire = nukeProof(new THREE.LineBasicMaterial({ color: 0x1c1e20, transparent: true, opacity: 0.85 }), Warp.Wire);
   private mGlow: THREE.ShaderMaterial;
   private padTex = helipadTexture();
 
-  constructor(private engine: Engine, private pool: WorkerPool, private callbacks: PropCallbacks, private shade: GroundShade) {
+  constructor(private engine: Engine, private pool: WorkerPool, private callbacks: PropCallbacks, private shade: GroundShade, hides: (bounds: THREE.Box3) => boolean) {
     const night = this.night, time = engine.timeUniform;
     const q = engine.quality;
 
@@ -576,11 +576,14 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     // texture. They come in under the detailed ones as those dither out, and shrink away near
     // the edge of the view radius, so nothing pops.
     const sunDir = engine.sunDir, sunCol = engine.sunColor, eye = this.eye;
-    const treeMat = (near: number, far: number, inStart: number, inEnd: number, solid: boolean) => {
+    const simple = engine.qualityName === 'low';
+    this.gTree = [broadleafGeometry(simple), coniferGeometry(simple)];
+    const lod = TREE_LOD[engine.qualityName];
+    const treeMat = (near: number, far: number) => {
       const m = new THREE.MeshLambertMaterial({ vertexColors: true });
-      m.customProgramCacheKey = () => `crowns ${solid}`;
+      m.customProgramCacheKey = () => 'crowns';
       m.onBeforeCompile = (sh) => {
-        Object.assign(sh.uniforms, noiseUniforms(), { uFade: { value: new THREE.Vector4(near, far, inStart, inEnd) }, uSunDir: sunDir, uSunCol: sunCol, uEye: eye });
+        Object.assign(sh.uniforms, noiseUniforms(), { uFade: { value: new THREE.Vector4(near, far, lod.mid, 0) }, uSunDir: sunDir, uSunCol: sunCol, uEye: eye });
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nuniform vec4 uFade;\nuniform vec3 uEye;\nattribute float leaf;\nvarying float vLeaf;\nvarying vec3 vLeafP;')
           .replace(
@@ -591,7 +594,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
             vLeaf = leaf;
             // Use instance-local coordinates so a world rebase never moves the leaves.
             vLeafP = position + vec3(instanceMatrix[3].x * 0.37, 0.0, instanceMatrix[3].z * 0.29);
-            transformed *= (1.0 - smoothstep(uFade.x, uFade.y, tDist)) * ${solid ? 'step(uFade.z, distance(tBase, uEye))' : 'smoothstep(uFade.z, uFade.w, tDist)'};`,
+            transformed *= (1.0 - smoothstep(uFade.x, uFade.y, tDist)) * step(uFade.z, distance(tBase, uEye));`,
           );
         sh.fragmentShader = sh.fragmentShader
           .replace('#include <common>', `#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uSunCol;\nvarying float vLeaf;\nvarying vec3 vLeafP;\n${NOISE_GLSL}`)
@@ -626,8 +629,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       return nukeProof(m, Warp.Topple);
     };
     const tr = PROPS.treeRadius;
-    this.mTree = treeMat(tr * 0.8, tr, TREE_LOD.mid, 0, true);
-    this.mFarTree = treeMat(PROPS.farTreeRadius * 0.8, PROPS.farTreeRadius, tr * 0.8, tr, false);
+    this.mTree = treeMat(tr * 0.8, tr);
+    this.far = new DistantForest(engine, eye, hides);
     // In the shadow map the simple crowns stand in for every tree but the closest, a little
     // small so a crown does not lie in its own shadow.
     this.mTreeDepth = new THREE.MeshDepthMaterial();
@@ -636,7 +639,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nuniform vec3 uEye;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-          transformed *= vec3(0.86, 0.95, 0.86) * step(${(TREE_LOD.near + TREE_LOD.blend / 2).toFixed(1)}, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, uEye));`);
+          transformed *= vec3(0.86, 0.95, 0.86) * step(${(lod.near + lod.blend / 2).toFixed(1)}, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, uEye));`);
     };
     nukeProof(this.mTreeDepth, Warp.Topple);
     this.near = new TreeLod(engine, this.eye);
@@ -705,6 +708,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     if (this.frame % 8 === 0) this.refreshVisibility();
     this.updateFalling();
     this.near.update();
+    this.far.update();
     this.shade.update(x, z, this.engine.origin, this.drawGroundShade);
   }
 
@@ -796,9 +800,10 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
   private buildStructures(rec: CellRec, cell: StructureCell): void {
     if (this.shade.intersects(rec.x0, rec.z0, PROPS.structureCell)) this.shade.dirty = true;
     this.callbacks.onStructures(rec.key, cell);
+    if (cell.farTrees.length) rec.disposables.push({ dispose: this.far.add(rec.x0, rec.z0, cell.farTrees) });
     const empty =
       cell.boxes.length + cell.houses.length + cell.slabs.length + cell.ribbonIndex.length + cell.pads.length + cell.pylons.length +
-      cell.turbines.length + cell.boats.length + cell.farTrees.length === 0;
+      cell.turbines.length + cell.boats.length === 0;
     if (empty) return;
     this.newGroup(rec);
     const q = this.engine.quality;
@@ -962,7 +967,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
       this.addPart(rec, mesh, 6000);
     }
 
-    this.addTrees(rec, cell.farTrees, this.gFarTree, this.mFarTree, PROPS.farTreeRadius + PROPS.structureCell);
+
     for (const p of rec.parts) p.obj.updateMatrix();
   }
 
@@ -972,7 +977,7 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     this.newGroup(rec);
     if (this.shade.intersects(rec.x0, rec.z0, PROPS.forestCell)) this.shade.dirty = true;
     rec.trees = new Map();
-    this.addTrees(rec, cell.trees, this.gTree, this.mTree, Infinity, true);
+    this.addTrees(rec, cell.trees);
     this.stats.trees += cell.trees.length / TREE_STRIDE;
     // Trees felled before this cell came in: stumps from the start.
     for (const [key, t] of rec.trees) if (this.callbacks.isFelled?.(key)) this.toStump(rec, t);
@@ -1075,15 +1080,14 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     for (const m of this.fallMeshes) m.instanceMatrix.needsUpdate = true;
   }
 
-  private addTrees(rec: CellRec, trees: Float32Array, geos: THREE.BufferGeometry[], mat: THREE.Material, maxDist: number, track = false): void {
+  private addTrees(rec: CellRec, trees: Float32Array): void {
     const total = trees.length / TREE_STRIDE;
-    if (total === 0) return;
-    const place = (add?: (x: number, y: number, z: number, m: THREE.Matrix4, c: THREE.Color, species: number) => BlockSlot) => {
+    rec.blocks = this.near.addCell(rec.x0, rec.z0, total, add => {
       for (let type = 0; type < 2; type++) {
         let count = 0;
         for (let i = 0; i < total; i++) if (trees[i * TREE_STRIDE + 4] === type) count++;
         if (count === 0) continue;
-        const mesh = this.instanced(rec, geos[type], mat, count, false);
+        const mesh = this.instanced(rec, this.gTree[type], this.mTree, count, false);
         let k = 0;
         for (let i = 0; i < total; i++) {
           const o = i * TREE_STRIDE;
@@ -1098,20 +1102,16 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
           _c.setRGB(v * (0.97 - 0.17 * cool + 0.74 * dry), v * (0.92 - 0.08 * dry), v * (1.05 + 0.16 * cool - 0.65 * dry));
           mesh.setMatrixAt(k, m);
           mesh.setColorAt(k, _c);
-          if (add) {
-            const species = TreeLod.species(type === 1, trees[o + 5], trees[o + 6]);
-            const slot = add(trees[o], trees[o + 1], trees[o + 2], m, _c, species);
-            rec.trees!.set(`${trees[o + 5]},${trees[o + 6]}`, { mesh, i: k, x: trees[o], y: trees[o + 1], z: trees[o + 2], yaw: r, s, sy, type, species, slot });
-          }
+          const species = TreeLod.species(type === 1, trees[o + 5], trees[o + 6]);
+          const slot = add(trees[o], trees[o + 1], trees[o + 2], m, _c, species);
+          rec.trees!.set(`${trees[o + 5]},${trees[o + 6]}`, { mesh, i: k, x: trees[o], y: trees[o + 1], z: trees[o + 2], yaw: r, s, sy, type, species, slot });
           k++;
         }
-        mesh.castShadow = !!add;
-        if (add) mesh.customDepthMaterial = this.mTreeDepth;
-        this.addPart(rec, mesh, maxDist);
+        mesh.castShadow = true;
+        mesh.customDepthMaterial = this.mTreeDepth;
+        this.addPart(rec, mesh, Infinity);
       }
-    };
-    if (track) rec.blocks = this.near.addCell(rec.x0, rec.z0, total, place);
-    else place();
+    });
   }
 
   private refreshVisibility(): void {
@@ -1231,6 +1231,8 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     this.structures.clear();
     this.forests.clear();
     this.near.dispose();
+    this.far.dispose();
+    for (const g of this.gTree) g.dispose();
     this.dHouse.dispose();
     this.engine.scene.remove(this.group);
   }

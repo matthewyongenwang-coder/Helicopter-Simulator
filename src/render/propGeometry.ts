@@ -154,10 +154,14 @@ function bough(r0: number, r1: number, a: [number, number, number], b: [number, 
 
 /**
  * Broadleaf tree about 11 m tall at scale 1, for woods past the detailed trees: two or
- * three lumpy clumps on a stub of trunk. The far version is a single clump.
+ * three lumpy clumps on a stub of trunk.
  */
-export function broadleafGeometry(detailed: boolean): THREE.BufferGeometry {
-  if (!detailed) return merge([crown(0, 3.7, 4.3, 3.7, 0, 7.0, 0, [0.31, 0.39, 0.235], 1.3, 0.29)]);
+export function broadleafGeometry(simple: boolean): THREE.BufferGeometry {
+  // Low keeps the trunk and full crown envelope, with just one lobe.
+  if (simple) return merge([
+    crown(0, 3.9, 4.1, 3.6, 0, 6.8, 0, [0.31, 0.39, 0.235], 1.3, 0.25),
+    bough(0.4, 0.3, [0, -0.4, 0], [0, 5, 0], 3),
+  ]);
   return merge([
     crown(0, 3.25, 3.23, 3.0, 0.6, 7.6, 0.36, [0.34, 0.42, 0.25], 1.3, 0.28),
     crown(0, 3.1, 2.65, 3.0, -0.94, 6.1, -0.34, [0.28, 0.36, 0.19], 4.1, 0.31),
@@ -217,15 +221,15 @@ function tier(r: number, h: number, y: number, n: number, rgb: [number, number, 
 }
 
 /** Conifer about 14 m tall at scale 1, for the same distances: stacked, drooping tiers of boughs. */
-export function coniferGeometry(detailed: boolean): THREE.BufferGeometry {
+export function coniferGeometry(simple: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const dark: [number, number, number] = [0.2, 0.28, 0.17];
-  const tiers = detailed ? 3 : 2;
+  const tiers = simple ? 2 : 3;
   for (let k = 0; k < tiers; k++) {
     const f = k / tiers;
     parts.push(tier(2.9 * (1 - f * 0.75), 14.2 / tiers + 1.6 - f, 1.8 + k * (11.4 / tiers), 5, [dark[0] + 0.03 * f, dark[1] + 0.04 * f, dark[2] + 0.02 * f], k * 1.9, false));
   }
-  if (detailed) parts.push(bough(0.3, 0.2, [0, -0.4, 0], [0, 3, 0], 3));
+  parts.push(bough(0.3, 0.2, [0, -0.4, 0], [0, 3, 0], 3));
   return merge(parts);
 }
 

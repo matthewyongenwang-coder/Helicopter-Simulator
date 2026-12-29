@@ -1,3 +1,4 @@
+import { exhaustTrim, Trim, trimUV } from './exhaustTrim';
 import * as THREE from 'three';
 import type { AircraftData } from '../data/aircraft';
 import { AIRCRAFT_VISUAL, type Station } from '../data/aircraftVisual';
@@ -184,7 +185,7 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   const dark = keep(new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.6, metalness: 0.35, ...skin }));
   const glass = keep(new THREE.MeshPhysicalMaterial({ color: new THREE.Color(v.glass).multiplyScalar(1.55), roughness: 0.115, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.45 }));
   const metal = keep(new THREE.MeshStandardMaterial({ color: 0x8b9095, roughness: 0.36, metalness: 0.85 }));
-  const heat = keep(new THREE.MeshStandardMaterial({ color: 0x3b3834, roughness: 0.55, metalness: 0.75, side: THREE.DoubleSide }));
+  const heat = keep(new THREE.MeshStandardMaterial({ ...exhaustTrim(), roughness: 1, metalness: 1, side: THREE.DoubleSide }));
   const soot = keep(new THREE.MeshStandardMaterial({ color: 0x060606, roughness: 1, metalness: 0 }));
   const rubber = keep(new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.92, metalness: 0 }));
   const chrome = keep(new THREE.MeshStandardMaterial({ color: 0xd2d6da, roughness: 0.14, metalness: 1 }));
@@ -437,17 +438,17 @@ export function buildHeliModel(d: AircraftData): HeliModel {
   for (const [x, y, z, r, len] of v.exhausts ?? []) {
     const rot = E(-0.28, x === 0 ? 0 : Math.sign(x) * 0.24, 0, 'YXZ');
     const pos = V(x, y, z);
-    batch.add(new THREE.CylinderGeometry(r, r * 1.1, len, 22, 1, true).rotateX(Math.PI / 2).translate(0, 0, len / 2), heat, shell, pos, rot);
-    batch.add(new THREE.TorusGeometry(r, r * 0.07, 6, 22).translate(0, 0, len), heat, shell, pos, rot);
+    batch.add(trimUV(new THREE.CylinderGeometry(r, r * 1.1, len, 22, 1, true).rotateX(Math.PI / 2).translate(0, 0, len / 2), Trim.Nozzle), heat, shell, pos, rot);
+    batch.add(trimUV(new THREE.TorusGeometry(r, r * 0.07, 6, 22).translate(0, 0, len), Trim.Lip), heat, shell, pos, rot);
     // Retaining band and radial vanes, merged into the existing metal batches.
     batch.add(new THREE.CylinderGeometry(r * 1.08, r * 1.09, len * 0.1, 22, 1, true)
       .rotateX(Math.PI / 2).translate(0, 0, len * 0.64), metal, shell, pos, rot);
     for (let i = 0; i < 8; i++) {
-      batch.add(new THREE.BoxGeometry(0.012, r * 0.76, len * 0.17).rotateY(0.4)
-        .translate(0, r * 0.64, len * 0.46).rotateZ(i * Math.PI / 4), heat, shell, pos, rot);
+      batch.add(trimUV(new THREE.BoxGeometry(0.012, r * 0.76, len * 0.17).rotateY(0.4)
+        .translate(0, r * 0.64, len * 0.46).rotateZ(i * Math.PI / 4), Trim.Vane), heat, shell, pos, rot);
     }
     batch.add(new THREE.CircleGeometry(r * 1.02, 22).translate(0, 0, len * 0.25), soot, shell, pos, rot);
-    batch.add(new THREE.ConeGeometry(r * 0.42, len * 0.5, 14).rotateX(Math.PI / 2).translate(0, 0, len * 0.5), heat, shell, pos, rot);
+    batch.add(trimUV(new THREE.ConeGeometry(r * 0.42, len * 0.5, 14).rotateX(Math.PI / 2).translate(0, 0, len * 0.5), Trim.Cone), heat, shell, pos, rot);
   }
 
   // Cabin windows and the sliding door, set into the skin on both sides.

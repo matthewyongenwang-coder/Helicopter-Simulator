@@ -964,6 +964,7 @@ game.onFrame = (dt) => {
   audio.update({
     dt,
     rotorN: h.rotorN,
+    groundWash: game.cover.wash.value.w,
     engineOn: h.engine === 'running' || h.engine === 'starting',
     load: t.mass > 0 ? t.thrust / (t.mass * 9.81) : 0,
     torque: t.torque,

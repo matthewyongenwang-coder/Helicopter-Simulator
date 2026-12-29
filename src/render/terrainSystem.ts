@@ -441,6 +441,30 @@ export class TerrainSystem {
     this.stats.triangles = this.stats.shown * this.cells * this.cells * 2;
   }
 
+  /** Conservative CPU occlusion for decorative groves. At any intermediate
+   * distance, the entire cone of sight must fit under one drawn tile's
+   * lowest vertex (including its skirt). Never infer cover from an unloaded
+   * tile, a parent being replaced, a crater cutout or a single centre ray. */
+  hides(bounds: THREE.Box3): boolean {
+    const c = this.cam, rs = this.rootSize;
+    for (let step = 1; step <= 4; step++) {
+      const t = step / 5;
+      const x = c.x + (bounds.min.x - c.x) * t, z = c.z + (bounds.min.z - c.z) * t;
+      const right = c.x + (bounds.max.x - c.x) * t, back = c.z + (bounds.max.z - c.z) * t;
+      const top = c.y + (bounds.max.y - c.y) * t;
+      let n = this.roots.get(Math.floor(x / rs) + ',' + Math.floor(z / rs));
+      while (n && right < n.x0 + n.size && back < n.z0 + n.size) {
+        if (n.shown) {
+          if (n.mesh?.material === this.material && top + 2 < n.minY) return true;
+          break;
+        }
+        if (!n.children) break;
+        n = n.children[(x >= n.x0 + n.size / 2 ? 1 : 0) + (z >= n.z0 + n.size / 2 ? 2 : 0)];
+      }
+    }
+    return false;
+  }
+
   private makeNode(level: number, x0: number, z0: number, size: number): Node {
     return { level, x0, z0, size, children: null, mesh: null, state: State.None, job: null, minY: -60, maxY: 400, shown: false };
   }

@@ -1,6 +1,6 @@
 import { DEFAULT_BINDINGS, type Action } from '../data/controls';
 import { isAdminVehicle, VEHICLES } from '../data/vehicles';
-import type { QualityName } from '../data/graphics';
+import { initialQuality, type QualityName } from '../data/graphics';
 import { WEATHER } from '../data/weather';
 
 export interface Settings {
@@ -32,7 +32,7 @@ const KEY = 'helisim.settings.v1';
 
 export function defaultSettings(): Settings {
   return {
-    quality: 'medium',
+    quality: initialQuality(globalThis.navigator?.hardwareConcurrency, (globalThis.navigator as { deviceMemory?: number })?.deviceMemory),
     motionBlur: typeof matchMedia !== 'function' || !matchMedia('(prefers-reduced-motion: reduce)').matches,
     bindings: structuredClone(DEFAULT_BINDINGS),
     volume: 0.7,

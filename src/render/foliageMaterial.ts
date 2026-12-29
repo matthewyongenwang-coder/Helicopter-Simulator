@@ -11,12 +11,14 @@ export interface FoliageOptions {
   /** How far the wind moves it, and whether it is a tree (stiff trunk) or grass (moves from the root). */
   sway: number;
   grass?: boolean;
+  wash?: THREE.IUniform<THREE.Vector4>;
 }
 
 const VERT_PARS = /* glsl */ `
 uniform vec4 uFade;
 uniform vec3 uEye;
 uniform float uTime;
+uniform vec4 uWash;
 attribute float leaf;
 varying float vLeaf;
 varying vec2 vLeafUv;
@@ -29,7 +31,21 @@ float tPh = tBase.x * 0.071 + tBase.z * 0.053;
 ${o.grass
     ? `float tBend = position.y * position.y * ${o.sway.toFixed(3)};
        transformed.x += tBend * (sin(uTime * 1.9 + tPh * 9.0) + 0.6 * sin(uTime * 3.7 + tPh * 23.0));
-       transformed.z += tBend * 0.7 * sin(uTime * 2.3 + tPh * 13.0);`
+       transformed.z += tBend * 0.7 * sin(uTime * 2.3 + tPh * 13.0);
+       // The downwash spreads into an annular wall jet. Bend in world space,
+       // then undo each tuft's random yaw before Three applies its transform.
+       if (uWash.w > 0.001) {
+         vec2 radial = (tBase.xz - uWash.xy) / uWash.z;
+         float radius = length(radial);
+         float push = uWash.w * (1.0 - smoothstep(0.75, 2.9, radius))
+                    * (0.88 + 0.12 * sin(13.0 * radius - 9.0 * uTime));
+         vec2 flow = radial / max(radius, 0.42);
+         vec2 axis = instanceMatrix[0].xz;
+         vec2 local = vec2(dot(axis, flow), dot(vec2(-axis.y, axis.x), flow)) / max(0.01, length(axis));
+         float bend = push * clamp(position.y, 0.0, 1.0);
+         transformed.xz += local * bend * 0.66;
+         transformed.y -= bend * 0.36;
+       }`
     : `float tBend = max(position.y - 2.0, 0.0);
        tBend *= tBend * ${(0.0032 * o.sway).toFixed(5)};
        transformed.x += tBend * (sin(uTime * 1.05 + tPh) * 0.8 + sin(uTime * 2.3 + tPh * 1.7) * 0.25);
@@ -68,7 +84,7 @@ export function foliageMaterial(engine: Engine, o: FoliageOptions): THREE.MeshLa
   m.customProgramCacheKey = () => `foliage ${o.sway} ${!!o.grass}`;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
-      uFade: { value: o.fade }, uEye: o.eye, uTime: engine.timeUniform, uLeaves: { value: foliageAtlas() },
+      uFade: { value: o.fade }, uEye: o.eye, uTime: engine.timeUniform, uWash: o.wash ?? { value: new THREE.Vector4() }, uLeaves: { value: foliageAtlas() },
     });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>' + VERT_PARS)
@@ -127,7 +143,7 @@ export function foliageDepthMaterial(engine: Engine, o: FoliageOptions): THREE.M
   const m = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
   m.customProgramCacheKey = () => `foliage depth ${o.sway} ${!!o.grass}`;
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uFade: { value: o.fade }, uEye: o.eye, uTime: engine.timeUniform, uLeaves: { value: foliageAtlas() } });
+    Object.assign(sh.uniforms, { uFade: { value: o.fade }, uEye: o.eye, uTime: engine.timeUniform, uWash: o.wash ?? { value: new THREE.Vector4() }, uLeaves: { value: foliageAtlas() } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>' + VERT_PARS)
       .replace('#include <begin_vertex>', '#include <beginnormal_vertex>\n#include <begin_vertex>' + vertBody(o).replace('* normal;', '* objectNormal;'));

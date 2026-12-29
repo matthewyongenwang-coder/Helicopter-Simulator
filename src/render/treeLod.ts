@@ -5,7 +5,11 @@ import { foliageDepthMaterial, foliageMaterial } from './foliageMaterial';
 import { nukeProof, Warp } from './nukeWarp';
 
 /** Ranges of the two detailed levels, m, and the width of the cross-fade between levels. */
-export const TREE_LOD = { near: 110, mid: 400, blend: 24 };
+export const TREE_LOD = {
+  low: { near: 58, mid: 225, blend: 18 },
+  medium: { near: 90, mid: 330, blend: 24 },
+  high: { near: 110, mid: 400, blend: 24 },
+};
 /** Trees are gathered in squares this size, and drawn or skipped square by square. */
 const BLOCK = 64;
 /** Two shapes of broadleaf and two of conifer. */
@@ -52,7 +56,7 @@ export class TreeLod {
 
   constructor(private engine: Engine, readonly eye: { value: THREE.Vector3 }) {
     const make = (lod: 0 | 1) => [broadleafTree(0, lod), broadleafTree(1, lod), coniferTree(0, lod), coniferTree(1, lod)];
-    const L = TREE_LOD, b = L.blend;
+    const L = TREE_LOD[engine.qualityName], b = L.blend;
     const fades = [new THREE.Vector4(-2, -1, L.near, L.near + b), new THREE.Vector4(L.near, L.near + b, L.mid, L.mid + b)];
     this.geometry = make(0);
     const geos = [this.geometry, make(1)];
@@ -106,7 +110,7 @@ export class TreeLod {
       }
       m.toArray(e.b.m[species], i * 16);
       c.toArray(e.b.c[species], i * 3);
-      e.b.box.expandByPoint(_v.set(x - 4, y - 1, z - 4)).expandByPoint(_v.set(x + 4, y + 18, z + 4));
+      e.b.box.expandByPoint(_v.set(x - 8, y - 2, z - 8)).expandByPoint(_v.set(x + 8, y + 27, z + 8));
       return { block: e.b, species, i };
     });
     const made: Block[] = [];
@@ -135,7 +139,7 @@ export class TreeLod {
 
   /** Pick the blocks to draw this frame, and refill the shared meshes if they are not the same as last time. */
   update(): void {
-    const cam = this.engine.camera, o = this.engine.origin, L = TREE_LOD;
+    const cam = this.engine.camera, o = this.engine.origin, L = TREE_LOD[this.engine.qualityName];
     const eye = this.eye.value.copy(cam.position);
     this.frustum.setFromProjectionMatrix(this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), cam.coordinateSystem, cam.reversedDepth);
     const near = _near, mid = _mid;
@@ -150,6 +154,7 @@ export class TreeLod {
       if (d > r2) continue;
       // Close trees are kept even out of view: their shadows may not be.
       if (d < r1) {
+        if (!this.engine.quality.shadows && !this.frustum.intersectsBox(box)) continue;
         near.push(b);
         sig = (Math.imul(sig, 31) + b.id * 2) | 0;
         // Wholly inside the near ring: nothing of it at the middle level.

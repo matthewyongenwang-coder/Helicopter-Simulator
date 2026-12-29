@@ -1,8 +1,16 @@
 import { COVER } from '../data/world';
 import { airfieldOutside } from './bases';
-import { hash2 } from './rng';
+import { hash2, rand2 } from './rng';
 import { newSurface } from './terrain';
 import type { World } from './world';
+
+/** Continuous seed-locked patches across streaming cell boundaries. */
+export function patchDensity(x: number, z: number, seed: number): number {
+  const u = x / 11, v = z / 11, i = Math.floor(u), j = Math.floor(v);
+  const a = u - i, b = v - j;
+  return (1 - b) * ((1 - a) * rand2(i, j, seed) + a * rand2(i + 1, j, seed))
+    + b * ((1 - a) * rand2(i, j + 1, seed) + a * rand2(i + 1, j + 1, seed));
+}
 
 /** Floats per plant or stone: x, y, z (relative to the cell corner), yaw, scale, kind, and its ground's colour r, g, b. */
 export const COVER_STRIDE = 9;
@@ -36,12 +44,13 @@ export function buildCoverCell(world: World, cx: number, cz: number): Float32Arr
       const h2 = hash2(h, i, 77), v = (h2 & 1023) / 1023, yaw = ((h2 >>> 10) & 1023) / 163;
       // Grey stone and pale snow say how bare the ground is; blendCover has already mixed them into the colour.
       const grassy = green > 0.012 && y < COVER.grassTop;
+      const patch = grassy ? patchDensity(x, z, world.seed) : 0;
       if (roll < 0.012 || (!grassy && y > 4 && roll < 0.05)) {
         out.push(lx, y - 0.12, lz, yaw, 0.18 + 0.75 * v ** 3, CoverKind.Rock, 0.42, 0.4, 0.37);
-      } else if (grassy && roll < 0.012 + 0.03 * (0.4 + surf.trees)) {
+      } else if (grassy && roll < 0.012 + 0.06 * patch * (0.4 + surf.trees)) {
         out.push(lx, y - 0.1, lz, yaw, 0.7 + 0.8 * v, CoverKind.Bush, 0.33 + 0.08 * v, 0.41 + 0.06 * v, 0.2);
-      } else if (grassy && roll < 0.97) {
-        out.push(lx, y - 0.06, lz, yaw, 0.45 + 0.5 * v, CoverKind.Grass, surf.r, surf.g, surf.b);
+      } else if (grassy && roll < Math.min(0.98, 0.32 + patch * 1.12)) {
+        out.push(lx, y - 0.06, lz, yaw, 0.28 + 0.44 * v + 0.38 * patch, CoverKind.Grass, surf.r, surf.g, surf.b);
       }
     }
   }

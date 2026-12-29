@@ -215,10 +215,12 @@ class Builder {
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.P, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.N, 3));
+    // Unit normals and atlas UVs need far less than a float per component.
+    // Keep positions and linear colours full precision for subpixel twigs and dark bark.
+    g.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(this.N, n => Math.round(n * 127)), 3, true));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.C, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.U, 2));
-    g.setAttribute('leaf', new THREE.Float32BufferAttribute(this.L, 1));
+    g.setAttribute('uv', new THREE.BufferAttribute(Uint16Array.from(this.U, u => Math.round(u * 65535)), 2, true));
+    g.setAttribute('leaf', new THREE.Uint8BufferAttribute(this.L, 1));
     return g;
   }
 }

@@ -388,7 +388,7 @@ export class Game {
       },
       onForestRemove: (cx, cz) => this.trees.removeCell(cx, cz),
       isFelled: (key) => this.trees.felled.has(key),
-    }, this.terrain.shade);
+    }, this.terrain.shade, bounds => this.terrain.hides(bounds));
     this.cover = new GroundCover(this.engine, this.pool, this.props.eye);
     this.hangar = new Hangar(this.engine);
     this.rig = new CameraRig(this.engine, (x, z) => this.env.ground(x, z));
@@ -1830,13 +1830,18 @@ export class Game {
     const W = this.weather;
     if (h instanceof GroundVehicle && h.wet > 0.12 && simDt > 0) this.effects.wake(this.foam, p.x, p.z, Math.sin(h.att.heading), -Math.cos(h.att.heading), h.vel.x, h.vel.z, [h.data.body.length / 2, h.data.body.width / 2], simDt);
     if (simDt > 0) this.effects.weld(this.workshop.weld, simDt);
+    const rotorRadius = heli ? heli.rotor.diameter / 2 : h instanceof Jet && h.vtol > 0 ? 7 : 4;
+    const wash = heli && h.rotorOk ? Math.min(1.3, t.thrust / (t.mass * 9.81)) * Math.min(1, h.rotorN) : h instanceof Jet ? h.vtol : 0;
+    const nearGround = 1 - THREE.MathUtils.smoothstep((hubY - groundY) / rotorRadius, 0.55, 3.5);
+    this.cover.wash.value.set(hubX - this.engine.origin.x, hubZ - this.engine.origin.z, rotorRadius,
+      h.destroyed ? 0 : Math.max(0, wash) * nearGround);
     this.effects.update({
       dt: simDt,
       hubX, hubY, hubZ,
-      rotorRadius: heli ? heli.rotor.diameter / 2 : h instanceof Jet && h.vtol > 0 ? 7 : 4,
+      rotorRadius,
       groundY,
       surface: t.surfaceKind,
-      wash: heli && h.rotorOk ? Math.min(1.3, t.thrust / (t.mass * 9.81)) * Math.min(1, h.rotorN) : h instanceof Jet ? h.vtol : 0,
+      wash,
       dust: this.dust,
       exX, exY, exZ,
       velX: h.vel.x, velY: h.vel.y, velZ: h.vel.z,
@@ -2153,7 +2158,7 @@ export class Game {
       `SEED ${seedToString(this.world.seed)}  ${this.ready ? '' : 'GENERATING…'}`,
       `${this.aircraft.name}  ENG ${h.engine}  NR ${(t.rotorRpm * 100).toFixed(0)}%  TQ ${(t.torque * 100).toFixed(0)}%  mass ${t.mass.toFixed(0)}`,
       `IAS ${(t.airspeed / KTS).toFixed(0)} kt  ALT ${t.baroAlt.toFixed(0)}  RAD ${t.radarAlt.toFixed(1)}  VS ${t.verticalSpeed.toFixed(1)}  HDG ${(t.heading * RAD).toFixed(0)}`,
-      `${(1000 / this.frameMs).toFixed(0)} fps  cpu ${this.cpuMs.toFixed(1)} ms  nodes ${this.terrain.stats.shown}  tris ${(r.triangles / 1000).toFixed(0)}k  calls ${r.calls}  cells ${this.props.stats.structureCells}/${this.props.stats.forestCells}`,
+      `${(1000 / this.frameMs).toFixed(0)} fps  cpu ${this.cpuMs.toFixed(1)} ms  scale ${Math.round(100 * this.engine.resolution.scale)}%  nodes ${this.terrain.stats.shown}  tris ${(r.triangles / 1000).toFixed(0)}k  calls ${r.calls}  cells ${this.props.stats.structureCells}/${this.props.stats.forestCells}`,
     ].join('\n');
   }
 

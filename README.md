@@ -49,10 +49,16 @@ taken here: its password is asked for in the Hangar on every load.
 
 ## Picture settings
 
-Open **Settings → Picture and sound** to change graphics quality. Medium and High
-use two sun shadow cascades, screen-space ambient occlusion, volumetric clouds and
-low mist, HDR bloom, ACES filmic tone mapping and automatic resolution scaling.
-High increases shadow and reflection resolution and samples the mist more finely.
+Open **Settings → Picture and sound** to change graphics quality. On first run, devices
+reporting four or fewer logical processors or at most 4 GB of memory start on Low.
+Others start on Medium. Saved choices and explicit quality links take precedence.
+
+All three presets adapt resolution to frame time and limit the drawing buffer on
+high-density displays. Press the backtick key in flight to see frame rate, render
+scale and draw calls. Medium and High use depth-masked sun shafts, two sun shadow
+cascades, screen-space ambient occlusion, volumetric clouds, low mist, HDR bloom
+and ACES filmic tone mapping. High increases shadow and reflection resolution and
+samples the mist and sun shafts more finely.
 
 On Medium and High, procedural normal, roughness and occlusion maps add grain to
 the ground, roads, runways and motor pools. Rain darkens the surface and brings
@@ -63,7 +69,14 @@ leaf edges and the outline of armour.
 
 Low keeps the basic terrain relief, contact shade under trees and buildings,
 sky reflections and ACES tone mapping. It skips the shadow, cloud, planar
-reflection and post-processing passes.
+reflection and post-processing passes. Its smaller grass radius and simpler crowns
+reduce geometry without moving the trees that provide cover.
+
+Flying low bends grass and brush under the rotor and adds a rush of air to the
+synthesized wind. Exhaust pipes share a trim sheet with baked cavity shading,
+roughness and metalness. Beyond the physical forest, groups of trees use a
+single instanced batch of camera-facing cutouts with baked canopy lighting.
+Off-camera groves and those fully hidden behind terrain are skipped.
 
 On Medium and High, **Motion blur** softens fast motion near the edges of the outside
 flight view. The centre, cockpit, sights and HUD stay sharp. The switch takes effect

@@ -9,9 +9,12 @@ export interface GraphicsPreset {
   viewDistance: number;
   /** Cap on device pixel ratio. */
   pixelRatio: number;
+  /** Bound both MSAA storage and the cost of full-screen passes on high-DPI panels. */
+  maxPixels: number;
+  shaftSamples: number;
   /**
    * Size of the 3-D picture as a fraction of the canvas: where it starts, and how far it may
-   * move to hold the frame rate (it is sharpened up to the canvas; needs postfx).
+   * move to hold the frame rate (Low scales the drawing buffer directly).
    */
   renderScale: { start: number; min: number; max: number };
   antialias: boolean;
@@ -47,7 +50,9 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     splitFactor: 1.5,
     viewDistance: 12000,
     pixelRatio: 1,
-    renderScale: { start: 1, min: 1, max: 1 },
+    maxPixels: 1_440_000,
+    shaftSamples: 0,
+    renderScale: { start: 1, min: 0.6, max: 1 },
     antialias: false,
     shadows: false,
     shadowMapSize: 1024,
@@ -70,6 +75,8 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     splitFactor: 1.75,
     viewDistance: 18000,
     pixelRatio: 1.5,
+    maxPixels: 2_304_000,
+    shaftSamples: 24,
     renderScale: { start: 0.8, min: 0.55, max: 1 },
     antialias: true,
     shadows: true,
@@ -93,6 +100,8 @@ export const GRAPHICS: Record<'low' | 'medium' | 'high', GraphicsPreset> = {
     splitFactor: 2.0,
     viewDistance: 24000,
     pixelRatio: 2,
+    maxPixels: 4_147_200,
+    shaftSamples: 40,
     renderScale: { start: 0.75, min: 0.5, max: 1 },
     antialias: true,
     shadows: true,
@@ -125,3 +134,13 @@ export const TERRAIN_LOD = {
   rebaseDistance: 1536,
   rebaseSnap: 512,
 };
+
+/** Only a starting preset. Saved preferences and explicit quality links take priority. */
+export function initialQuality(cores?: number, memoryGB?: number): QualityName {
+  return (cores && cores <= 4) || (memoryGB && memoryGB <= 4) ? 'low' : 'medium';
+}
+
+export function drawingRatio(q: GraphicsPreset, width: number, height: number, dpr: number, scale: number): number {
+  const cap = Math.sqrt(q.maxPixels / Math.max(1, width * height));
+  return Math.min(dpr, q.pixelRatio, cap) * (q.postfx ? 1 : scale);
+}
