@@ -2,19 +2,21 @@
 // spread from 80 m to 7 km, through a local relay. Measures what they cost to draw (draw calls,
 // time a frame, the worst hitch as they appear) and checks they are where they should be.
 //
-//   RELAY=ws://localhost:8787 node tests/e2e/crowd.mjs [low|medium|high]
+//   RELAY=ws://127.0.0.1:18787 node tests/e2e/crowd.mjs [low|medium|high]
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launch } from './launch.mjs';
+import { AIRCRAFT_ORDER } from '../../src/data/aircraft.ts';
 import { encodePoseBytes, PROTOCOL, ROOM_LIMIT, VEHICLE_CODES } from '../../src/net/protocol.ts';
 
 const here = dirname(fileURLToPath(import.meta.url)), root = join(here, '..', '..'), out = join(here, 'out');
 mkdirSync(out, { recursive: true });
-const relay = process.env.RELAY ?? 'ws://localhost:8787', quality = process.argv[2] ?? 'low';
-if (!(await fetch(relay.replace(/^ws/, 'http') + '/').then((r) => r.ok, () => false))) {
-  console.log(`FAIL  relay not running at ${relay}: start it with \`npm run dev\` in relay/`);
+const relay = process.env.RELAY ?? 'ws://127.0.0.1:18787', quality = process.argv[2] ?? 'low';
+if (!(await fetch(relay.replace(/^ws/, 'http') + '/').then(async (r) =>
+  r.ok && (await r.text()).trim() === 'Helicopter Simulator relay', () => false))) {
+  console.log(`FAIL  simulator relay not found at ${relay}`);
   process.exit(1);
 }
 process.env.VITE_RELAY_URL = relay;
@@ -122,6 +124,42 @@ try {
   for (const b of bots) b.down = false;
   await page.waitForTimeout(1500);
   check((await page.evaluate(() => [...window.__net().peers.values()].filter((p) => p.view?.wreck).length)) === 0, 'and the pieces go when they respawn');
+
+  // Move one pilot of each helicopter type into and out of full-model range.
+  const helis = AIRCRAFT_ORDER.map((id) => bots.find((b) => b.a === id));
+  const types = helis.map((b) => ({ name: `Bot ${b.i + 1}`, id: b.a }));
+  function sendHelisTo(distance) {
+    helis.forEach((b, i) => {
+      const angle = (i - (helis.length - 1) / 2) * 0.11;
+      b.x = me.x + Math.sin(angle) * distance;
+      b.y = me.y - 2;
+      b.z = me.z - Math.cos(angle) * distance;
+    });
+  }
+  // The smallest helicopter must clear the full-model threshold at minimum render scale.
+  sendHelisTo(25);
+  const close = await page.waitForFunction((types) => {
+    const peers = [...window.__net().peers.values()];
+    return types.every(({ name, id }) => {
+      const view = peers.find((p) => p.name === name)?.view;
+      return view?.visible && view.aircraftId === id && view.full && view.model?.root.visible;
+    });
+  }, types, { timeout: 10000 }).then(() => true, () => false);
+  check(close, 'every helicopter draws its own full model up close');
+
+  sendHelisTo(800);
+  const distant = await page.waitForFunction((types) => {
+    const { fleet, peers } = window.__net();
+    const views = [...fleet.views].filter((v) => v.visible && !v.full && !v.wreck && fleet.types.has(v.aircraftId))
+      .sort((a, b) => b.px - a.px);
+    return fleet.far.visible && types.every(({ name, id }) => {
+      const view = [...peers.values()].find((p) => p.name === name)?.view;
+      const slot = fleet.farIds[views.indexOf(view)];
+      return view?.aircraftId === id && slot !== undefined && fleet.far.getVisibleAt(slot)
+        && fleet.far.getGeometryIdAt(slot) === fleet.geoIds.get(id);
+    });
+  }, types, { timeout: 10000 }).then(() => true, () => false);
+  check(distant, 'every helicopter draws its own low-detail mesh at a distance');
   check(errors.length === 0, 'no console errors', errors.slice(0, 3).join(' | '));
 } catch (err) {
   check(false, 'test ran', String(err?.stack ?? err));

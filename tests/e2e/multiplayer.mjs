@@ -1,9 +1,9 @@
 // Multiplayer end-to-end: two pilots in separate browsers on the same seed, through a relay
-// running locally (`npm run dev` in relay/). Checks they see each other, that a building brought
+// running locally. Checks they see each other, that a building brought
 // down by one falls for the other, that holes and lost top floors are the same for both, that a
 // late joiner finds all of it as it is, and saves a screenshot of one aircraft seen from the other.
 //
-//   RELAY=ws://localhost:8787 node tests/e2e/multiplayer.mjs
+//   RELAY=ws://127.0.0.1:18787 node tests/e2e/multiplayer.mjs
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,10 +15,11 @@ const root = join(here, '..', '..');
 const out = join(here, 'out');
 mkdirSync(out, { recursive: true });
 
-const relayWs = process.env.RELAY ?? 'ws://localhost:8787';
-const relay = await fetch(relayWs.replace(/^ws/, 'http') + '/').then((r) => r.ok, () => false);
+const relayWs = process.env.RELAY ?? 'ws://127.0.0.1:18787';
+const relay = await fetch(relayWs.replace(/^ws/, 'http') + '/').then(async (r) =>
+  r.ok && (await r.text()).trim() === 'Helicopter Simulator relay', () => false);
 if (!relay) {
-  console.log('FAIL  relay not running: start it with `npm run dev` in relay/');
+  console.log(`FAIL  simulator relay not found at ${relayWs}`);
   process.exit(1);
 }
 
@@ -36,15 +37,32 @@ const check = (ok, label, detail = '') => {
   if (!ok) failed = true;
 };
 
-async function pilot(name) {
+async function pilot(name, { aircraft = 'medium', delayWarmup = false } = {}) {
   // A context each, so each has its own saved settings (callsign).
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   await ctx.addInitScript((n) => localStorage.setItem('helisim.settings.v1', JSON.stringify({ callsign: n, quality: 'low' })), name);
   const page = await ctx.newPage();
+  if (delayWarmup) {
+    await page.route('**/src/render/engine.ts', async (route) => {
+      const response = await route.fetch();
+      // Hold the fleet's warmup promises open while actual shader compilation runs.
+      const body = (await response.text()) + `
+        {
+          const prepare = Engine.prototype.prepare;
+          const warmup = new Promise((resolve) => { window.__releaseFleetWarmup = resolve; });
+          Engine.prototype.prepare = async function (object) {
+            await prepare.call(this, object);
+            if (object.isGroup) await warmup;
+          };
+        }
+      `;
+      await route.fulfill({ response, body });
+    });
+  }
   const errors = [];
   page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto(url);
+  await page.goto(`${url}&aircraft=${aircraft}`);
   await page.waitForFunction(() => window.__game?.ready && window.__net()?.client.status === 'online', null, { timeout: 90000 });
   return { page, errors, ctx };
 }
@@ -52,8 +70,8 @@ async function pilot(name) {
 const peers = (p) => p.page.evaluate(() => [...window.__net().peers.values()].map((q) => ({ name: q.name, shown: q.shown, x: q.x, z: q.z })));
 
 try {
-  const a = await pilot('Alpha');
-  const b = await pilot('Bravo');
+  const a = await pilot('Alpha', { delayWarmup: true });
+  const b = await pilot('Bravo', { aircraft: 'medium' });
   check(true, 'two pilots load and connect');
 
   // Park Bravo 40 m in front of Alpha's nose, both hovering.
@@ -68,14 +86,36 @@ try {
   const seenByB = await peers(b);
   check(seenByA.length === 1 && seenByA[0].name === 'Bravo', 'Alpha sees Bravo', JSON.stringify(seenByA[0]?.name));
   check(seenByB.length === 1 && seenByB[0].name === 'Alpha', 'Bravo sees Alpha', JSON.stringify(seenByB[0]?.name));
-  await a.page.waitForTimeout(1500);
+  await a.page.waitForFunction(() => {
+    const p = [...window.__net().peers.values()].find((q) => q.name === 'Bravo');
+    const me = window.__game.sim.heli.pos;
+    return p?.shown && Math.abs(p.x - me.x) < 3 && Math.abs(p.z - me.z + 40) < 3;
+  }, null, { timeout: 10000 });
+  const nightjar = await a.page.waitForFunction(() => {
+    const p = [...window.__net().peers.values()].find((q) => q.name === 'Bravo');
+    return p?.view?.aircraftId === 'medium' && p.view.model?.root.visible;
+  }, null, { timeout: 5000 }).then(() => true, () => false);
+  check(nightjar, 'Bravo’s Nightjar has its full model while shader warmup is pending');
   const where = await a.page.evaluate(() => {
     const q = [...window.__net().peers.values()][0], g = window.__game;
-    return { dz: q.z - g.sim.heli.pos.z, dx: q.x - g.sim.heli.pos.x, mesh: !!q.view?.model.root.visible };
+    return { dz: q.z - g.sim.heli.pos.z, dx: q.x - g.sim.heli.pos.x, mesh: !!q.view?.model?.root.visible };
   });
   check(Math.abs(where.dz + 40) < 3 && Math.abs(where.dx) < 3 && where.mesh, 'Bravo is drawn where Bravo is', `dx ${where.dx.toFixed(1)} dz ${where.dz.toFixed(1)}`);
   await a.page.screenshot({ path: join(out, 'mp-alpha-sees-bravo.png') });
   check(await a.page.$eval('.marker.pilot span', (s) => s.textContent.startsWith('Bravo')).catch(() => false), 'name tag over Bravo');
+
+  await b.page.evaluate((s) => window.__game.setPose(s.x, s.z - 700, 62, 90, 0), at);
+  const distantNightjar = await a.page.waitForFunction(() => {
+    const { fleet, peers } = window.__net();
+    const peer = [...peers.values()].find((p) => p.name === 'Bravo');
+    const id = fleet.farIds[0];
+    return peer?.shown && !peer.view?.full && fleet.far.visible && id !== undefined
+      && fleet.far.getVisibleAt(id) && fleet.far.getGeometryIdAt(id) === fleet.geoIds.get('medium');
+  }, null, { timeout: 5000 }).then(() => true, () => false);
+  check(distantNightjar, 'Bravo’s Nightjar uses its low-detail mesh while shader warmup is pending');
+  await a.page.evaluate(() => window.__releaseFleetWarmup());
+  await b.page.evaluate((s) => window.__game.setPose(s.x, s.z - 40, 62, 180, 0), at);
+  await a.page.waitForFunction(() => [...window.__net().peers.values()].some((q) => q.view?.model?.root.visible));
 
   // In the menu, Bravo sits parked on a spawn pad: Alpha leaves it out of the world, so no
   // one spawning there flies into it. Back in the air, Bravo is there again.

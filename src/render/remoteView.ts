@@ -248,7 +248,6 @@ export class Fleet {
   private wait = 0;
   private far: THREE.BatchedMesh;
   private farIds: number[] = [];
-  private box: number;
   private discs: THREE.InstancedMesh;
   private lamps: THREE.InstancedMesh;
   private m = new THREE.Matrix4();
@@ -275,11 +274,7 @@ export class Fleet {
     this.far.sortObjects = false;
     this.far.frustumCulled = false;
     this.far.castShadow = this.far.receiveShadow = true;
-    // A type not built yet shows as a plain hull of its size for the moment it takes.
-    const hull = new THREE.BoxGeometry(1, 1, 1);
-    hull.deleteAttribute('uv');
-    hull.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(hull.attributes.position.count * 3).fill(0.08), 3));
-    this.box = this.far.addGeometry(hull);
+    this.far.visible = false;
     this.discs = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x15171a, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }), ROOM * 2);
     this.lamps = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial(), ROOM * 4);
     this.lamps.setColorAt(0, this.col.set(1, 1, 1));
@@ -288,12 +283,8 @@ export class Fleet {
       i.visible = false;
       i.frustumCulled = false;
     }
-    // Something in each, so their shaders are ready before the first player is.
-    this.farIds.push(this.far.addInstance(this.box));
-    this.far.setColorAt(this.farIds[0], this.col.set(1, 1, 1));
     engine.scene.add(this.far, this.discs, this.lamps);
-    for (const o of [this.far, this.discs, this.lamps]) void engine.prepare(o);
-    this.far.visible = false;
+    for (const o of [this.discs, this.lamps]) void engine.prepare(o);
   }
 
   add(v: RemoteAircraft): void {
@@ -312,13 +303,12 @@ export class Fleet {
   /** How many are drawn as full models and as coarse ones now. */
   get counts(): { full: number; far: number } {
     let full = 0, all = 0;
-    for (const v of this.views) if (v.visible) { all++; if (v.full) full++; }
+    for (const v of this.views) if (v.visible && this.types.has(v.aircraftId)) { all++; if (v.full) full++; }
     return { full, far: all - full };
   }
 
   /** Once a frame, after every view has its pose. `calm`: the player is not flying, so a hitch goes unseen. */
   update(dt: number, daylight: number, time: number, calm: boolean): void {
-    this.build(dt, calm);
     const e = this.engine, cam = e.camera;
     // Pixels a metre covers one metre away.
     const scale = (cam.projectionMatrix.elements[5] * e.renderer.domElement.height) / 2;
@@ -334,39 +324,39 @@ export class Fleet {
       v.px = (VEHICLES[v.aircraftId].body.length * scale) / Math.max(1, this.p.distanceTo(cam.position)) * (v.full ? 1 / BACK : 1);
       list.push(v);
     }
+    this.build(dt, calm);
     list.sort((a, b) => b.px - a.px);
     let full = MOST_FULL[e.qualityName], wrecks = full, n = 0, d = 0, l = 0, made = 0, broke = 0;
     for (const v of list) {
       const p = v.pose, type = this.types.get(v.aircraftId);
+      if (!type) {
+        v.hideFull();
+        continue;
+      }
       // Pieces stay until they respawn. Cutting a vehicle up takes a few milliseconds: one a frame.
-      if (type && p.destroyed && (v.wreck || (wrecks > 0 && v.px >= WRECK_PX && broke++ < 1))) {
+      if (p.destroyed && (v.wreck || (wrecks > 0 && v.px >= WRECK_PX && broke++ < 1))) {
         wrecks--;
         v.drawWreck(e, type, dt);
         continue;
       }
       // A new copy uploads and may compile: one a frame.
-      if (type && full > 0 && v.px >= FULL_PX && (v.model || made++ < 1)) {
+      if (full > 0 && v.px >= FULL_PX && (v.model || made++ < 1)) {
         full--;
         v.drawFull(e, type, dt, daylight, time);
         continue;
       }
       v.hideFull();
       if (n >= ROOM) continue;
-      if (n >= this.farIds.length) this.farIds.push(this.far.addInstance(this.box));
+      const geometry = this.geoIds.get(`${type.id}:${p.form}`) ?? this.geoIds.get(type.id)!;
+      if (n >= this.farIds.length) this.farIds.push(this.far.addInstance(geometry));
       const id = this.farIds[n++];
       e.toScene(p.x, p.y, p.z, this.p);
       this.q.set(p.qx, p.qy, p.qz, p.qw);
-      if (type) this.s.setScalar(1);
-      else {
-        const b = VEHICLES[v.aircraftId].body;
-        this.s.set(b.width * 0.6, b.height * 0.6, b.length * 0.8);
-      }
-      this.m.compose(this.p, this.q, this.s);
-      this.far.setGeometryIdAt(id, type ? this.geoIds.get(`${type.id}:${p.form}`) ?? this.geoIds.get(type.id)! : this.box);
+      this.m.compose(this.p, this.q, this.s.setScalar(1));
+      this.far.setGeometryIdAt(id, geometry);
       this.far.setMatrixAt(id, this.m);
       this.far.setColorAt(id, this.col.setScalar(p.destroyed ? 0.16 : 1));
       this.far.setVisibleAt(id, true);
-      if (!type) continue;
       if (type.rotorR && p.rotorOk && p.rotorN > 0.3 && !p.onWheels && p.form !== 'jet') for (const hub of type.hubs) {
         this.m2.compose(hub, this.none, this.s.setScalar(type.rotorR * Math.min(1, p.rotorN)));
         this.discs.setMatrixAt(d++, this.m2.premultiply(this.m));
@@ -404,13 +394,22 @@ export class Fleet {
     }
     const id = this.queue.splice(Math.max(0, next), 1)[0];
     const type = buildFleetType(VEHICLES[id]);
-    // Shaders are prepared in the background; until they are, it shows as a plain hull.
-    const sample = copyFleetModel(type);
-    this.samples.push(sample);
+    // Geometry can draw as soon as it is built. Shader warmup may finish later.
     const g = this.far.addGeometry(type.far);
     this.geoIds.set(id, g);
     for (const [form, geo] of Object.entries(type.farForms ?? {})) this.geoIds.set(`${id}:${form}`, this.far.addGeometry(geo));
-    void this.engine.prepare(sample.root).then(() => this.types.set(id, type));
+    if (!this.types.size) {
+      // Warm the batched shader with the real vertex data and per-instance tint.
+      const first = this.far.addInstance(g);
+      this.farIds.push(first);
+      this.far.setColorAt(first, this.col.setScalar(1));
+      this.far.setVisibleAt(first, false);
+      void this.engine.prepare(this.far);
+    }
+    this.types.set(id, type);
+    const sample = copyFleetModel(type);
+    this.samples.push(sample);
+    void this.engine.prepare(sample.root);
   }
 
   /** One copy of each type is kept, unseen, so its shaders stay ready when nobody near is in one. */

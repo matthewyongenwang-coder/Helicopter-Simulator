@@ -210,17 +210,36 @@ const DUST = new THREE.Color().setRGB(0.52, 0.45, 0.35, THREE.SRGBColorSpace);
 const SWATCH = 48;
 const swatches = new WeakMap<THREE.Texture, Float32Array | null>();
 function swatch(t: THREE.Texture): Float32Array | null {
-  let s = swatches.get(t);
-  if (s !== undefined) return s;
-  s = null;
-  const c = document.createElement('canvas');
-  c.width = c.height = SWATCH;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  if (g && t.image) {
-    g.drawImage(t.image as CanvasImageSource, 0, 0, SWATCH, SWATCH);
-    const px = g.getImageData(0, 0, SWATCH, SWATCH).data, col = new THREE.Color();
-    s = new Float32Array(SWATCH * SWATCH * 3);
-    for (let i = 0; i < SWATCH * SWATCH; i++) col.setRGB(px[i * 4] / 255, px[i * 4 + 1] / 255, px[i * 4 + 2] / 255, t.colorSpace === THREE.SRGBColorSpace ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace).toArray(s, i * 3);
+  const cached = swatches.get(t);
+  if (cached !== undefined) return cached;
+  let px: ArrayLike<number> | null = null;
+  let width = SWATCH, height = SWATCH;
+  if (t instanceof THREE.DataTexture) {
+    // The exhaust trim atlas stores RGBA bytes, so it can be read without a canvas.
+    if (t.format === THREE.RGBAFormat && t.type === THREE.UnsignedByteType) {
+      ({ data: px, width, height } = t.image);
+    }
+  } else if (t.image) {
+    const c = document.createElement('canvas');
+    c.width = c.height = SWATCH;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    if (g) {
+      g.drawImage(t.image as CanvasImageSource, 0, 0, SWATCH, SWATCH);
+      px = g.getImageData(0, 0, SWATCH, SWATCH).data;
+    }
+  }
+  if (!px) {
+    swatches.set(t, null);
+    return null;
+  }
+  const s = new Float32Array(SWATCH * SWATCH * 3), col = new THREE.Color();
+  const colorSpace = t.colorSpace === THREE.SRGBColorSpace ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
+  for (let y = 0; y < SWATCH; y++) {
+    const row = Math.floor((y + 0.5) * height / SWATCH) * width;
+    for (let x = 0; x < SWATCH; x++) {
+      const i = (row + Math.floor((x + 0.5) * width / SWATCH)) * 4;
+      col.setRGB(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255, colorSpace).toArray(s, (y * SWATCH + x) * 3);
+    }
   }
   swatches.set(t, s);
   return s;
@@ -249,7 +268,9 @@ function coarse(parts: { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMater
       if (col) c.setRGB(c.r * col.getX(i), c.g * col.getY(i), c.b * col.getZ(i));
       if (paint) {
         const u = uv.getX(i) * rep!.x, v = uv.getY(i) * rep!.y;
-        const t = (Math.floor((1 - (v - Math.floor(v))) * (SWATCH - 0.001)) * SWATCH + Math.floor((u - Math.floor(u)) * (SWATCH - 0.001))) * 3;
+        const row = v - Math.floor(v);
+        const imageV = mat.map!.flipY ? 1 - row : row;
+        const t = (Math.floor(imageV * (SWATCH - 0.001)) * SWATCH + Math.floor((u - Math.floor(u)) * (SWATCH - 0.001))) * 3;
         c.setRGB(c.r * paint[t], c.g * paint[t + 1], c.b * paint[t + 2]);
       }
       c.multiplyScalar(shade).lerp(DUST, tint.dust);
