@@ -451,8 +451,9 @@ driver flies drones by camera (`src/game/drone.ts`, `src/game/dronePilot.ts`, `s
 - The GateGuard hook blocks the first write of every new file until its facts are stated.
 - The full `npm run e2e` takes over ten minutes because of the cruise, playtest and leak
   checks. `--cruise=0 --playtest=0 --world=0` gives a quick run.
-- Performance has only been measured on an Apple M3 Pro. The main-thread budget suggests a
-  mid-range laptop will manage, but the low preset is the fallback if it does not.
+- Performance has only been measured on an Apple M3 Pro. Playtesters on Windows reported
+  low frame rates; the relief steps and the earlier shader compiling (see README, Picture
+  settings) answer that, but their effect on a real Windows machine is not measured yet.
 - Cloud edges show some fine grain at grazing angles (a short ray march without temporal
   accumulation).
 - Rain and snow do not yet stop under bridges or roofs.

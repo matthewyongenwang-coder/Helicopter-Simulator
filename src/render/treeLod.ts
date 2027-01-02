@@ -53,6 +53,8 @@ export class TreeLod {
   readonly geometry: THREE.BufferGeometry[];
   readonly fallMaterial: THREE.Material;
   count = 0;
+  /** The simple crowns throw the shadow of trees at least this far off: of every tree, once leaf shadows are shed (Engine.relief). */
+  readonly crownsFrom = { value: 0 };
 
   constructor(private engine: Engine, readonly eye: { value: THREE.Vector3 }) {
     const make = (lod: 0 | 1) => [broadleafTree(0, lod), broadleafTree(1, lod), coniferTree(0, lod), coniferTree(1, lod)];
@@ -140,6 +142,9 @@ export class TreeLod {
   /** Pick the blocks to draw this frame, and refill the shared meshes if they are not the same as last time. */
   update(): void {
     const cam = this.engine.camera, o = this.engine.origin, L = TREE_LOD[this.engine.qualityName];
+    const leafShadows = this.engine.quality.shadows && this.engine.relief < 1;
+    this.crownsFrom.value = leafShadows ? L.near + L.blend / 2 : 0;
+    for (const m of this.meshes[0]) m.castShadow = leafShadows;
     const eye = this.eye.value.copy(cam.position);
     this.frustum.setFromProjectionMatrix(this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), cam.coordinateSystem, cam.reversedDepth);
     const near = _near, mid = _mid;
@@ -154,7 +159,7 @@ export class TreeLod {
       if (d > r2) continue;
       // Close trees are kept even out of view: their shadows may not be.
       if (d < r1) {
-        if (!this.engine.quality.shadows && !this.frustum.intersectsBox(box)) continue;
+        if (!leafShadows && !this.frustum.intersectsBox(box)) continue;
         near.push(b);
         sig = (Math.imul(sig, 31) + b.id * 2) | 0;
         // Wholly inside the near ring: nothing of it at the middle level.

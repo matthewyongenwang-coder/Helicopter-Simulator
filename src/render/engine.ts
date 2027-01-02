@@ -11,6 +11,9 @@ import { PostFX } from './postfx';
 installAtmosphere();
 installNukeWarp();
 
+/** Macs run every effect at full speed: nothing is ever shed there. */
+const MAC = /Macintosh|Mac OS X/.test(globalThis.navigator?.userAgent ?? '');
+
 /**
  * Renderer, scene, camera and the floating origin.
  *
@@ -50,6 +53,8 @@ export class Engine {
   /** How much of the canvas's resolution the 3-D picture is drawn at. */
   resolution!: DynamicResolution;
   private lastRender = 0;
+  /** Main-thread time of a frame lately, ms (set by the game). */
+  cpuMs = 0;
   /** Share of the screen-space ambient occlusion to draw (less inside a closed compartment). */
   aoAmount = 1;
   motionBlur = true;
@@ -117,7 +122,17 @@ export class Engine {
     }
     this.hdrGain.value = want ? 1.9 : 1.1;
     const S = q.renderScale;
-    this.resolution = new DynamicResolution(S.start, S.min, S.max);
+    this.resolution = new DynamicResolution(S.start, S.min, S.max, want && !MAC ? 3 : 0);
+  }
+
+  /**
+   * Costly effects shed by a machine still late at the smallest picture:
+   * 1 water mirrors only the sky, shadows reach half as far and trees throw plain ones;
+   * 2 also softer edges (2× MSAA) and no ambient occlusion; 3 also no cloud layer, mist or
+   * sun shafts. Always 0 on a Mac.
+   */
+  get relief(): number {
+    return this.resolution.relief;
   }
 
   resize(): void {
@@ -166,6 +181,34 @@ export class Engine {
     await done.catch(() => {});
   }
 
+  /**
+   * Compile the whole world's shaders in the background while the menu is up. Direct3D takes far
+   * longer over them than Metal, and would hold up the first frame of the flight.
+   */
+  warm(): void {
+    this.postfx?.compile();
+    void this.prepare(this.scene);
+    if (!this.quality.reflectionScale) return;
+    // The water's mirror image is cut off at the surface, which makes every shader a second version.
+    const r = this.renderer, planes = r.clippingPlanes;
+    r.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)];
+    void this.prepare(this.scene);
+    r.clippingPlanes = planes;
+  }
+
+  /**
+   * Draw the player's own vehicle and its cabin before the ground behind them, so the ground's
+   * costly shader is skipped there. (Three goes by material, oldest first: the ground.) Apple's
+   * chips leave out hidden pixels by themselves, so Macs keep their order.
+   */
+  drawFirst(root: THREE.Object3D): void {
+    if (MAC) return;
+    root.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (m && o.renderOrder === 0 && (Array.isArray(m) ? m : [m]).every((k) => !k.transparent)) o.renderOrder = -1;
+    });
+  }
+
   /** Does the picture go through the pass that shows `flash`? (Not at low quality, nor through the goggles or a sensor.) */
   get showsFlash(): boolean {
     return !!this.postfx && !this.sensor.on && !this.nightVision.enabled;
@@ -178,7 +221,7 @@ export class Engine {
     const flash = this.flash;
     // Real time between frames, not the game's clamped step.
     const now = performance.now();
-    if (this.resolution.frame((now - this.lastRender) / 1000) && !this.postfx) this.resize();
+    if (this.resolution.frame((now - this.lastRender) / 1000, this.cpuMs) && !this.postfx) this.resize();
     this.lastRender = now;
     const scale = this.postfx ? this.resolution.scale : 1;
     this.flash *= Math.exp(-dt * 4);
@@ -216,6 +259,7 @@ export class Engine {
       flash,
       ao: this.aoAmount,
       scale,
+      relief: this.relief,
     });
   }
 }

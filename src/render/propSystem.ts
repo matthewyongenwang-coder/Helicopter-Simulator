@@ -636,10 +636,11 @@ float bBand(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo
     this.mTreeDepth = new THREE.MeshDepthMaterial();
     this.mTreeDepth.onBeforeCompile = (sh) => {
       sh.uniforms.uEye = eye;
+      sh.uniforms.uCrownsFrom = this.near.crownsFrom;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uEye;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 uEye;\nuniform float uCrownsFrom;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-          transformed *= vec3(0.86, 0.95, 0.86) * step(${(lod.near + lod.blend / 2).toFixed(1)}, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, uEye));`);
+          transformed *= vec3(0.86, 0.95, 0.86) * step(uCrownsFrom, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, uEye));`);
     };
     nukeProof(this.mTreeDepth, Warp.Topple);
     this.near = new TreeLod(engine, this.eye);

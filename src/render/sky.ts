@@ -227,7 +227,7 @@ export class Sky {
     if (this.sun.castShadow) {
       const q = this.engine.quality;
       const steps = Math.round(Math.log2(1 + Math.max(0, heightAboveGround) * 2 / q.shadowNear) * 4);
-      const range = Math.min(q.shadowFar, q.shadowNear * 2 ** (steps / 4));
+      const range = Math.min(q.shadowFar, q.shadowNear * 2 ** (steps / 4)) * (this.engine.relief >= 1 ? 0.5 : 1);
       this.sun.shadow.camera.far = range;
       this.sun.shadow.normalBias = 0.018 + 0.45 * range / q.shadowMapSize;
     }

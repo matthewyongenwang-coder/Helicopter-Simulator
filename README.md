@@ -50,12 +50,23 @@ taken here: its password is asked for in the Hangar on every load.
 ## Picture settings
 
 Open **Settings → Picture and sound** to change graphics quality. On first run, devices
-reporting four or fewer logical processors or at most 4 GB of memory start on Low.
-Others start on Medium. Saved choices and explicit quality links take precedence.
+reporting four or fewer logical processors or at most 4 GB of memory start on Low, and
+so do Windows machines drawing with the graphics built into their processor. Others
+start on Medium. Saved choices and explicit quality links take precedence.
 
 All three presets adapt resolution to frame time and limit the drawing buffer on
 high-density displays. Press the backtick key in flight to see frame rate, render
-scale and draw calls. Medium and High use depth-masked sun shafts, two sun shadow
+scale, relief and draw calls. Except on Macs, Medium and High also shed their costliest
+effects when a machine is still late at the smallest picture, up to three steps (the
+`relief` figure), and try them again once there is room: first water reflections and leaf
+shadows, then ambient occlusion and half the edge smoothing, last the cloud layer, mist and
+sun shafts.
+
+On Windows, Chrome draws everything on one graphics chip, on laptops usually the
+slower built-in one. To use the other, turn on `chrome://flags/#force-high-performance-gpu`
+and restart Chrome.
+
+Medium and High use depth-masked sun shafts, two sun shadow
 cascades, screen-space ambient occlusion, volumetric clouds, low mist, HDR bloom
 and ACES filmic tone mapping. High increases shadow and reflection resolution and
 samples the mist and sun shafts more finely.

@@ -51,6 +51,8 @@ export interface PostOptions {
   mistSteps: number;
 }
 
+// Inside a loop, textures are read with textureLod. Direct3D's compiler unrolls any loop that picks
+// a mip level, which takes it far longer; these textures have only the one level anyway.
 const VERT = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -142,7 +144,7 @@ const SHAFT_BLUR_FRAG = /* glsl */ `
     float decay = 1.0;
     vec3 acc = vec3(0.0);
     for (int i = 0; i < N; i++) {
-      acc += texture2D(tSrc, uv).rgb * decay;
+      acc += textureLod(tSrc, uv, 0.0).rgb * decay;
       decay *= falloff;
       uv -= delta;
     }
@@ -198,7 +200,7 @@ const AO_FRAG = /* glsl */ `
       float a = float(i) * 2.3999632 + spin;
       vec2 off = vec2(cos(a), sin(a)) * t * rPx * uTexel;
       vec2 uv = vUv + off;
-      float dq = texture2D(tDepth, uv).r;
+      float dq = textureLod(tDepth, uv, 0.0).r;
       if (isSky(dq)) continue;
       vec3 v = viewPos(uv, dq) - P;
       float vv = dot(v, v);
@@ -222,7 +224,7 @@ const AO_BLUR_FRAG = /* glsl */ `
     float sum = c.r, wsum = 1.0;
     for (int i = -4; i <= 4; i++) {
       if (i == 0) continue;
-      vec2 s = texture2D(tSrc, vUv + uStep * float(i)).rg;
+      vec2 s = textureLod(tSrc, vUv + uStep * float(i), 0.0).rg;
       float w = exp(-float(i * i) * 0.08) * max(0.0, 1.0 - abs(s.g - c.g) / (0.04 * c.g + 0.05));
       sum += s.r * w;
       wsum += w;
@@ -239,7 +241,7 @@ const LUM_FRAG = /* glsl */ `
     float s = 0.0;
     for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
       vec2 o = (vec2(float(x), float(y)) - 1.5) * 0.25 * uTexel;
-      vec3 c = texture2D(tSrc, vUv + o).rgb;
+      vec3 c = textureLod(tSrc, vUv + o, 0.0).rgb;
       s += log(max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4));
     }
     vec2 fromC = (vUv - 0.5) * vec2(1.4, 1.0);
@@ -255,7 +257,7 @@ const ADAPT_FRAG = /* glsl */ `
   void main() {
     vec2 acc = vec2(0.0);
     for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
-      acc += texture2D(tSrc, (vec2(float(x), float(y)) + 0.5) / 16.0).rg;
+      acc += textureLod(tSrc, (vec2(float(x), float(y)) + 0.5) / 16.0, 0.0).rg;
     }
     float avg = exp(acc.x / max(acc.y, 1e-4));
     // Inside the dead zone the scene is as lit; beyond it the eye corrects part of the difference.
@@ -403,7 +405,7 @@ const COMPOSITE_FRAG = /* glsl */ `
       float vis = 0.0;
       for (int i = 0; i < 5; i++) {
         vec2 o = vec2(i == 1 ? 1.0 : i == 2 ? -1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? -1.0 : 0.0) * 0.006;
-        vis += dot(texture2D(tShaftMask, uSun + o).rgb, vec3(0.333));
+        vis += dot(textureLod(tShaftMask, uSun + o, 0.0).rgb, vec3(0.333));
       }
       vis = clamp(vis / 5.0 * 1.4, 0.0, 1.0);
       col += lensFlare(vUv, asp) * uShaftColor * uFlare * vis;
@@ -452,6 +454,8 @@ export interface PostFrame {
   ao?: number;
   /** Size of the scene's picture as a fraction of the canvas (default 1); the composite scales it up. */
   scale?: number;
+  /** Costly effects to leave out (default none), see Engine.relief. */
+  relief?: number;
 }
 
 /**
@@ -497,7 +501,7 @@ export class PostFX {
     this.hasHistory = false;
   }
 
-  constructor(private renderer: THREE.WebGLRenderer, opts: PostOptions) {
+  constructor(private renderer: THREE.WebGLRenderer, private opts: PostOptions) {
     const rt = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
     const aoOn = opts.aoSamples > 0;
     this.target = new THREE.WebGLRenderTarget(1, 1, {
@@ -612,6 +616,18 @@ export class PostFX {
     this.resetMotion();
   }
 
+  /** Start compiling every pass, so the first frame does not wait for them. */
+  compile(): void {
+    const r = this.renderer, was = r.getRenderTarget();
+    for (const m of [this.down, this.up, this.mask, this.blur, this.lumMat, this.adaptMat, this.ao, this.aoBlur, this.comp]) {
+      if (!m) continue;
+      this.quad.material = m;
+      r.setRenderTarget(m === this.comp ? null : this.mips[0]);
+      r.compile(this.scene, this.camera);
+    }
+    r.setRenderTarget(was);
+  }
+
   private resize(scale: number): void {
     this.renderer.getDrawingBufferSize(this.size).multiplyScalar(scale).floor();
     const w = Math.max(1, this.size.x), h = Math.max(1, this.size.y);
@@ -648,6 +664,12 @@ export class PostFX {
   render(scene: THREE.Scene, camera: THREE.Camera, f: PostFrame): void {
     const r = this.renderer;
     this.resize(f.scale ?? 1);
+    const relief = f.relief ?? 0;
+    const samples = relief >= 2 ? Math.min(2, this.opts.samples) : this.opts.samples;
+    if (this.target.samples !== samples) {
+      this.target.samples = samples;
+      this.target.dispose(); // made again, with these, when next drawn into
+    }
     this.time += f.dt;
     const autoClear = r.autoClear;
 
@@ -656,7 +678,8 @@ export class PostFX {
     r.autoClear = false;
 
     // Ambient occlusion from the depth, at half resolution, then blurred along each axis.
-    if (this.ao && this.aoBlur && this.aoA && this.aoB) {
+    const aoOn = relief < 2;
+    if (aoOn && this.ao && this.aoBlur && this.aoA && this.aoB) {
       const a = this.ao.uniforms;
       a.uProjInv.value.copy(camera.projectionMatrixInverse);
       a.uTexel.value.set(1 / this.aoA.width, 1 / this.aoA.height);
@@ -705,7 +728,7 @@ export class PostFX {
     this.pass(this.adaptMat, this.adapt[this.adaptIndex]);
 
     // Sun shafts and the lens flare, only while the sun is up and roughly in view.
-    const shafts = f.sunAmount > 0.01;
+    const shafts = f.sunAmount > 0.01 && relief < 3;
     if (shafts) {
       this.mask.uniforms.tSrc.value = this.target.texture;
       this.mask.uniforms.uSun.value.copy(f.sunUv);
@@ -719,7 +742,7 @@ export class PostFX {
     const c = this.comp.uniforms;
     c.uMistDensity.value = 0;
     c.uProjInv.value.copy(camera.projectionMatrixInverse);
-    if (f.mist && scene.fog && camera.position.y < 700) {
+    if (f.mist && scene.fog && camera.position.y < 700 && relief < 3) {
       c.uMistDensity.value = f.mist.density;
       c.uMistEye.value.copy(camera.position);
       c.uMistEye.value.x += f.mist.offset.x;
@@ -750,7 +773,7 @@ export class PostFX {
     c.uExposure.value = f.exposure;
     c.uTime.value = this.time;
     c.uFlash.value = f.flash;
-    if (this.ao) c.uAO.value = POST.aoStrength * (f.ao ?? 1);
+    if (this.ao) c.uAO.value = aoOn ? POST.aoStrength * (f.ao ?? 1) : 0;
     c.uRes.value.copy(this.size);
     c.tAdapt.value = this.adapt[this.adaptIndex].texture;
     this.pass(this.comp, null);

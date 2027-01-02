@@ -231,10 +231,15 @@ export class Clouds {
     }
   }
 
+  /** Is the layer drawn? (Not when a struggling machine has shed it.) */
+  get shown(): boolean {
+    return this.enabled && this.engine.relief < 3;
+  }
+
   /** How deep in cloud the camera is (0 clear … cover inside the layer). */
   inside(y: number): number {
     const u = this.uniforms;
-    if (!this.enabled || y < u.uCloudBase.value || y > u.uCloudTop.value) return 0;
+    if (!this.shown || y < u.uCloudBase.value || y > u.uCloudTop.value) return 0;
     // Ease into the deck rather than switching the entire view to fog
     // the instant the camera crosses a boundary.
     const edge = Math.min(y - u.uCloudBase.value, u.uCloudTop.value - y);
@@ -247,8 +252,8 @@ export class Clouds {
     u.uCloudOrigin.value.set(this.engine.origin.x, this.engine.origin.z);
     const size = this.engine.quality.viewDistance * 3.2;
     const [base, top] = this.planes;
-    base.visible = this.enabled && cam.y < u.uCloudTop.value && u.uCover.value > 0.02;
-    top.visible = this.enabled && cam.y > u.uCloudBase.value && u.uCover.value > 0.02;
+    base.visible = this.shown && cam.y < u.uCloudTop.value && u.uCover.value > 0.02;
+    top.visible = this.shown && cam.y > u.uCloudBase.value && u.uCover.value > 0.02;
     base.position.set(cam.x, u.uCloudBase.value, cam.z);
     top.position.set(cam.x, u.uCloudTop.value, cam.z);
     base.scale.set(size, 1, size);

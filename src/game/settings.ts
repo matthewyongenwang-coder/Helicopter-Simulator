@@ -1,6 +1,6 @@
 import { DEFAULT_BINDINGS, type Action } from '../data/controls';
 import { isAdminVehicle, VEHICLES } from '../data/vehicles';
-import { initialQuality, type QualityName } from '../data/graphics';
+import { initialQuality, slowWindowsGpu, type QualityName } from '../data/graphics';
 import { WEATHER } from '../data/weather';
 
 export interface Settings {
@@ -50,12 +50,31 @@ export function defaultSettings(): Settings {
   };
 }
 
+/** The graphics chip by name, asked for on Windows only: there a laptop's built-in one is far slower than a Mac's. */
+function windowsGpu(): string {
+  if (!/Windows/.test(globalThis.navigator?.userAgent ?? '')) return '';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return '';
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return name;
+  } catch {
+    return '';
+  }
+}
+
 /** Read saved settings, falling back to defaults for anything missing or malformed. */
 export function loadSettings(): Settings {
   const s = defaultSettings();
+  let chosen = false;
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    if (raw.quality === 'low' || raw.quality === 'medium' || raw.quality === 'high') s.quality = raw.quality;
+    if (raw.quality === 'low' || raw.quality === 'medium' || raw.quality === 'high') {
+      s.quality = raw.quality;
+      chosen = true;
+    }
     if (typeof raw.motionBlur === 'boolean') s.motionBlur = raw.motionBlur;
     if (typeof raw.volume === 'number') s.volume = Math.min(1, Math.max(0, raw.volume));
     if (typeof raw.aircraft === 'string' && Object.hasOwn(VEHICLES, raw.aircraft) && !isAdminVehicle(raw.aircraft)) s.aircraft = raw.aircraft;
@@ -75,6 +94,7 @@ export function loadSettings(): Settings {
   } catch {
     // Unreadable or blocked storage: defaults are fine.
   }
+  if (!chosen && slowWindowsGpu(windowsGpu())) s.quality = 'low';
   return s;
 }
 

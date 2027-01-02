@@ -140,6 +140,14 @@ export function initialQuality(cores?: number, memoryGB?: number): QualityName {
   return (cores && cores <= 4) || (memoryGB && memoryGB <= 4) ? 'low' : 'medium';
 }
 
+/** Does WebGL's renderer name say graphics built into a Windows processor, or none at all (drawn in software)? */
+export function slowWindowsGpu(gpu: string): boolean {
+  if (/SwiftShader|Basic Render/i.test(gpu)) return true;
+  if (!/Direct3D|D3D/i.test(gpu)) return false;
+  // Intel's Arc A and B cards and AMD's RX cards are separate ones.
+  return (/Intel/i.test(gpu) && !/Arc\(TM\) [AB]\d/i.test(gpu)) || /AMD Radeon[^,]* Graphics/i.test(gpu) || /Adreno/i.test(gpu);
+}
+
 export function drawingRatio(q: GraphicsPreset, width: number, height: number, dpr: number, scale: number): number {
   const cap = Math.sqrt(q.maxPixels / Math.max(1, width * height));
   return Math.min(dpr, q.pixelRatio, cap) * (q.postfx ? 1 : scale);

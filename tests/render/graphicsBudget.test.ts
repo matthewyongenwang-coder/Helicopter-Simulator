@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { drawingRatio, GRAPHICS, initialQuality } from '../../src/data/graphics';
+import { drawingRatio, GRAPHICS, initialQuality, slowWindowsGpu } from '../../src/data/graphics';
 import { DistantForest } from '../../src/render/distantForest';
 import { DynamicResolution } from '../../src/render/dynamicResolution';
 import type { Engine } from '../../src/render/engine';
@@ -16,6 +16,13 @@ describe('device budgets', () => {
     expect(initialQuality(4)).toBe('low');
     expect(initialQuality()).toBe('medium');
     expect(initialQuality(8, 8)).toBe('medium');
+  });
+
+  it('tells graphics built into a Windows processor from separate cards and Macs', () => {
+    const d3d = (n: string) => `ANGLE (X, ${n} (0x00001234) Direct3D11 vs_5_0 ps_5_0, D3D11)`;
+    for (const n of ['Intel(R) UHD Graphics 620', 'Intel(R) Iris(R) Xe Graphics', 'Intel(R) Arc(TM) Graphics', 'Intel(R) Arc(TM) 140V GPU (16GB)', 'AMD Radeon(TM) Graphics', 'AMD Radeon(TM) 780M Graphics', 'AMD Radeon(TM) Vega 8 Graphics', 'Microsoft Basic Render Driver']) expect(slowWindowsGpu(d3d(n)), n).toBe(true);
+    for (const n of ['NVIDIA GeForce RTX 4060 Laptop GPU', 'NVIDIA GeForce GTX 1650', 'AMD Radeon RX 6600M', 'AMD Radeon RX 7800 XT', 'Intel(R) Arc(TM) A770 Graphics', 'Intel(R) Arc(TM) B580 Graphics']) expect(slowWindowsGpu(d3d(n)), n).toBe(false);
+    for (const n of ['', 'ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)', 'ANGLE (Intel Inc., ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics, Unspecified Version)']) expect(slowWindowsGpu(n), n).toBe(false);
   });
 
   it('bounds drawing buffers and applies scaling only once', () => {

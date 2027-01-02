@@ -179,7 +179,7 @@ export class Water {
    * the surface is clipped away, and the shadow maps from the main frame are reused.
    */
   private renderReflection(): void {
-    const e = this.engine, scale = e.quality.reflectionScale;
+    const e = this.engine, scale = e.relief >= 1 ? 0 : e.quality.reflectionScale;
     const cam = e.camera, u = this.uniforms;
     const on = scale > 0 && this.mesh.visible && cam.position.y > 0.5;
     u.uReflectOn.value = on ? 1 : 0;

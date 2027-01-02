@@ -669,6 +669,7 @@ export class Game {
     );
     this.input.attach(this.sim, () => this.sim.actions.releaseAll());
     this.model = buildVehicleModel(data);
+    this.engine.drawFirst(this.model.root);
     this.hangar.show(data);
     this.engine.scene.add(this.model.root);
     this.fit(data, at.heading);
@@ -1022,6 +1023,7 @@ export class Game {
     this.frameInner(dt);
     const ms = performance.now() - t0;
     this.cpuMs += (ms - this.cpuMs) * 0.05;
+    this.engine.cpuMs = this.cpuMs;
     this.cpuPeak = Math.max(this.cpuPeak, ms);
   }
 
@@ -1167,11 +1169,19 @@ export class Game {
     this.updateEnvironmentMap(dt);
     this.onFrame?.(dt);
     // The world keeps streaming in round the start point behind the menu, so flying starts at once.
-    if (this.mode === 'menu') this.hangar.render(dt, this.sky.daylight);
-    else e.render(dt, this.sky.daylight, live && this.rig.mode !== 'cockpit' && !this.rig.foot
+    if (this.mode === 'menu') {
+      this.hangar.render(dt, this.sky.daylight);
+      if (this.ready && !this.warmed) {
+        this.warmed = true;
+        this.engine.warm();
+      }
+    } else e.render(dt, this.sky.daylight, live && this.rig.mode !== 'cockpit' && !this.rig.foot
       && !this.rig.drone && !this.rig.freeAim && this.rig.bombDip === null);
     if (this.frames % 6 === 0 && this.hud.classList.contains('on')) this.drawDebug();
   }
+
+  /** The world's shaders have been sent off to compile. */
+  private warmed = false;
 
   private animateModel(dt: number): void {
     const h = this.sim.body, m = this.model;
@@ -1713,7 +1723,7 @@ export class Game {
     sky.hemi.intensity += W.flash * 2.2;
     sky.sun.intensity *= 1 - 0.35 * cur.cover * (1 - cur.overcast);
     this.nukeView.shine(this.rig.world, dt);
-    this.terrain.cloudShadow.value = this.nukeView.lit ? 0 : (1 - cur.overcast) * Math.min(1, cur.cover * 2.5);
+    this.terrain.cloudShadow.value = this.nukeView.lit || !this.clouds.shown ? 0 : (1 - cur.overcast) * Math.min(1, cur.cover * 2.5);
     this.clouds.update(sky.daylight, sky.fog.density, cur.lightning > 0 ? cur.precip : 0, W.flash);
     this.water.setWind(W.windX, W.windZ, cur.chop * (0.7 + W.windSpeed / 14));
   }
@@ -2158,7 +2168,7 @@ export class Game {
       `SEED ${seedToString(this.world.seed)}  ${this.ready ? '' : 'GENERATING…'}`,
       `${this.aircraft.name}  ENG ${h.engine}  NR ${(t.rotorRpm * 100).toFixed(0)}%  TQ ${(t.torque * 100).toFixed(0)}%  mass ${t.mass.toFixed(0)}`,
       `IAS ${(t.airspeed / KTS).toFixed(0)} kt  ALT ${t.baroAlt.toFixed(0)}  RAD ${t.radarAlt.toFixed(1)}  VS ${t.verticalSpeed.toFixed(1)}  HDG ${(t.heading * RAD).toFixed(0)}`,
-      `${(1000 / this.frameMs).toFixed(0)} fps  cpu ${this.cpuMs.toFixed(1)} ms  scale ${Math.round(100 * this.engine.resolution.scale)}%  nodes ${this.terrain.stats.shown}  tris ${(r.triangles / 1000).toFixed(0)}k  calls ${r.calls}  cells ${this.props.stats.structureCells}/${this.props.stats.forestCells}`,
+      `${(1000 / this.frameMs).toFixed(0)} fps  cpu ${this.cpuMs.toFixed(1)} ms  scale ${Math.round(100 * this.engine.resolution.scale)}%  relief ${this.engine.relief}  nodes ${this.terrain.stats.shown}  tris ${(r.triangles / 1000).toFixed(0)}k  calls ${r.calls}  cells ${this.props.stats.structureCells}/${this.props.stats.forestCells}`,
     ].join('\n');
   }
 
