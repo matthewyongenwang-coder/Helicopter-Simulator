@@ -46,7 +46,7 @@ export class Chat {
 
   constructor(private ui: HTMLElement, private o: { send: (text: string) => void; onOpenChange: (open: boolean) => void }) {
     this.log = el('div', { class: 'chat-log', role: 'log', 'aria-label': 'Chat' });
-    this.input = el('input', { class: 'chat-input', type: 'text', maxlength: CHAT_MAX, 'aria-label': 'Message to everyone', placeholder: 'Message everyone', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', tabindex: -1 }) as HTMLInputElement;
+    this.input = el('input', { class: 'chat-input', type: 'text', maxlength: CHAT_MAX, 'aria-label': 'Message to everyone', placeholder: 'Message everyone', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'send', tabindex: -1 }) as HTMLInputElement;
     this.root = el('div', { class: 'chat' }, this.log, el('div', { class: 'chat-entry' }, this.input, el('kbd', {}, 'Return')));
     ui.append(this.root);
     this.input.addEventListener('keydown', (e) => {

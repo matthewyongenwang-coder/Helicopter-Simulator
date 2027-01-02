@@ -1,4 +1,5 @@
 import type { Combat } from '../game/combat';
+import { TOUCH } from '../game/device';
 import { el } from './menu';
 import type { Minimap } from './minimap';
 
@@ -18,6 +19,7 @@ export interface FireMapHost {
 }
 
 const SALVOS = [1, 2, 3, 6];
+const PICK = TOUCH ? 'Tap the map to pick a target.' : 'Click the map to pick a target.';
 
 /**
  * The fire map for rocket artillery: the whole battlefield (or everything in
@@ -39,7 +41,7 @@ export class FireMap {
   private center: { x: number; z: number } | null = null;
   private hover: { x: number; z: number } | null = null;
   private readonly targetLine = el('div', { class: 'fm-big num' }, '—');
-  private readonly targetSub = el('div', { class: 'fm-sub' }, 'Click the map to pick a target.');
+  private readonly targetSub = el('div', { class: 'fm-sub' }, PICK);
   private readonly status = el('div', { class: 'fm-status' });
   private readonly rocketCount = el('span', { class: 'num' });
   private readonly heavyCount = el('span', { class: 'num' });
@@ -72,31 +74,70 @@ export class FireMap {
       el('div', { class: 'panel-title' }, 'In flight'),
       this.inFlight,
       el('div', { class: 'fm-foot' },
-        el('span', { class: 'tip' }, 'Scroll to zoom · F rockets · G heavy · Esc close'),
+        el('span', { class: 'tip' }, TOUCH ? 'Pinch the map to zoom' : 'Scroll to zoom · F rockets · G heavy · Esc close'),
         el('button', { class: 'btn', onclick: () => this.close() }, 'Close'),
       ),
     );
     this.scrim = el('div', { class: 'fm-scrim', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Fire mission map' }, this.wrap, panel);
     this.overlay.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      if (e.pointerType === 'touch') {
+        this.touches.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+        if (this.touches.size > 1) this.pinched = true;
+        return;
+      }
       const w = this.pick(e);
       this.host.combat.setArtyTarget(w.x, w.z);
       this.render();
     });
-    this.overlay.addEventListener('pointermove', (e) => (this.hover = this.pick(e)));
+    this.overlay.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') this.pinch(e);
+      else this.hover = this.pick(e);
+    });
+    for (const t of ['pointerup', 'pointercancel'] as const) this.overlay.addEventListener(t, (e) => {
+      if (!this.touches.delete(e.pointerId)) return;
+      // One finger down and up again picks the target; two were only moving the map.
+      if (t === 'pointerup' && !this.pinched) {
+        const w = this.pick(e);
+        this.host.combat.setArtyTarget(w.x, w.z);
+        this.render();
+      }
+      if (!this.touches.size) this.pinched = false;
+    });
     this.overlay.addEventListener('pointerleave', () => (this.hover = null));
     this.overlay.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const before = this.pick(e);
-      this.zoom = Math.max(1, Math.min(6, this.zoom * (e.deltaY < 0 ? 1.25 : 0.8)));
-      // Keep the point under the cursor where it is.
-      const r = this.baseView().radius / this.zoom;
-      const rect = this.overlay.getBoundingClientRect();
-      const fx = (e.clientX - rect.left) / rect.width - 0.5, fz = (e.clientY - rect.top) / rect.height - 0.5;
-      this.center = this.zoom === 1 ? null : { x: before.x - fx * 2 * r, z: before.z - fz * 2 * r };
+      this.zoomTo(this.zoom * (e.deltaY < 0 ? 1.25 : 0.8), this.pick(e), e);
     }, { passive: false });
     window.addEventListener('resize', () => this.isOpen && this.layout());
     root.append(this.scrim);
+  }
+
+  /** Zoom, with the point `at` of the world under this point of the screen. */
+  private zoomTo(zoom: number, at: { x: number; z: number }, e: { clientX: number; clientY: number }): void {
+    this.zoom = Math.max(1, Math.min(6, zoom));
+    const r = this.baseView().radius / this.zoom;
+    const rect = this.overlay.getBoundingClientRect();
+    const fx = (e.clientX - rect.left) / rect.width - 0.5, fz = (e.clientY - rect.top) / rect.height - 0.5;
+    this.center = this.zoom === 1 ? null : { x: at.x - fx * 2 * r, z: at.z - fz * 2 * r };
+  }
+
+  /** Fingers on the map, and whether there has been more than one since the first came down. */
+  private readonly touches = new Map<number, { clientX: number; clientY: number }>();
+  private pinched = false;
+
+  /** Two fingers: the map stays under them as they part, close and move. */
+  private pinch(e: PointerEvent): void {
+    const mine = this.touches.get(e.pointerId);
+    if (!mine) return;
+    const other = [...this.touches].find(([id]) => id !== e.pointerId)?.[1];
+    if (!other) return;
+    const mid = (a: typeof mine) => ({ clientX: (a.clientX + other.clientX) / 2, clientY: (a.clientY + other.clientY) / 2 });
+    const wide = (a: typeof mine) => Math.max(20, Math.hypot(a.clientX - other.clientX, a.clientY - other.clientY));
+    const at = this.pick(mid(mine)), was = wide(mine), now = { clientX: e.clientX, clientY: e.clientY };
+    this.touches.set(e.pointerId, now);
+    this.zoomTo((this.zoom * wide(now)) / was, at, mid(now));
+    this.render();
   }
 
   private pick(e: { clientX: number; clientY: number }): { x: number; z: number } {
@@ -133,6 +174,8 @@ export class FireMap {
     this.isOpen = true;
     this.zoom = 1;
     this.center = null;
+    this.touches.clear();
+    this.pinched = false;
     this.scrim.classList.add('open');
     this.layout();
     this.host.onOpenChange(true);
@@ -146,7 +189,11 @@ export class FireMap {
   }
 
   private layout(): void {
-    const size = Math.max(280, Math.floor(Math.min(window.innerHeight - 48, window.innerWidth - 400)));
+    const W = window.innerWidth, H = window.innerHeight;
+    const size = TOUCH
+      // A phone held upright has the map on top and the panel under it.
+      ? Math.max(220, Math.floor(W < H ? Math.min(W - 32, H * 0.48) : Math.min(H - 32, W - 380)))
+      : Math.max(280, Math.floor(Math.min(H - 48, W - 400)));
     this.size = size;
     this.host.map.resize(size);
     this.overlay.width = this.overlay.height = Math.round(size * this.dpr);
@@ -299,7 +346,7 @@ export class FireMap {
       this.fireHeavy.disabled = !hv.ok || !!q;
     } else {
       this.targetLine.textContent = '—';
-      this.targetSub.textContent = 'Click the map to pick a target.';
+      this.targetSub.textContent = PICK;
       this.fireRockets.disabled = this.fireHeavy.disabled = true;
     }
     let st = 'Launcher stowed', state = '';

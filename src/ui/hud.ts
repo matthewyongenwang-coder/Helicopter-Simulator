@@ -2,6 +2,7 @@ import { isFoot, isGround, isHeli, kindOf, type VehicleSpec } from '../data/vehi
 import { TUNING } from '../data/tuning';
 import { LOADOUTS } from '../data/weapons';
 import { KTS } from '../sim/math';
+import { TOUCH } from '../game/device';
 import { Warn, type EngineState, type Telemetry } from '../sim/types';
 import type { Helipad } from '../world/structures';
 import type { WorkerPool } from '../world/workerPool';
@@ -97,6 +98,20 @@ function hidpi(w: number, h: number, cls: string): [HTMLCanvasElement, CanvasRen
   const ctx = c.getContext('2d')!;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return [c, ctx];
+}
+
+/** One thing worth knowing now, for thumbs. */
+function touchHint(s: HudState, kind: ReturnType<typeof kindOf>): [string, string][] {
+  const t = s.tel, flying = 'Drag anywhere to look and aim';
+  const say = s.destroyed ? ''
+    : s.drone === 'flying' ? 'Push the left joystick up to fly where you look'
+    : kind === 'foot' ? 'Left thumb walks, right thumb looks'
+    : kind === 'ground' ? (isGround(s.aircraft) && s.aircraft.class === 'mlrs' ? 'Tap Fire map to pick a target' : 'Left thumb drives, right thumb aims')
+    : kind === 'jet' ? (!t.onGround ? flying : t.airspeed < 30 ? 'Push the right joystick up for power' : 'Pull the left joystick back to take off')
+    : s.engine === 'starting' ? 'Wait for the rotor'
+    : t.onGround && t.rotorRpm >= TUNING.engine.greenMin ? 'Push the right joystick up to lift off'
+    : t.onGround ? '' : flying;
+  return say ? [['', say]] : [];
 }
 
 const pad2 = (n: number) => String(Math.floor(n)).padStart(2, '0');
@@ -274,6 +289,7 @@ export class Hud {
     else if (s.tel.onGround && s.tel.rotorRpm >= TUNING.engine.greenMin) hint = [[k.collectiveUp, 'Hold to lift off'], [k.autohoverToggle, 'Autohover']];
     else if (!s.mouseLook) hint = [['Click', 'Look around'], [k.cameraNext, 'Camera'], [k.toggleControls, 'Controls']];
     else hint = [[k.freeLook, 'Centre view'], [k.cameraNext, 'Camera'], [k.toggleControls, 'Controls']];
+    if (TOUCH) hint = touchHint(s, kind);
     const hs = JSON.stringify(hint);
     if (hs !== this.lastHint) {
       this.lastHint = hs;

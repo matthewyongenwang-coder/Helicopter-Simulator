@@ -94,6 +94,17 @@ flight view. The centre, cockpit, sights and HUD stay sharp. The switch takes ef
 immediately and remembers your choice. Its initial value follows your device's
 reduced-motion setting.
 
+## Phones and tablets
+
+On a phone or tablet the game shows its own controls: the left joystick flies, drives or walks, the right one climbs and
+turns an aircraft, and a few round buttons shoot. Drag anywhere else to look and aim; the dots in the top corner hold the
+rest. Helicopters start with Hover on, so letting go of the joystick stops them. Settings > Controls switches flying
+between the joystick and tilting the device (an iPhone or iPad asks for its motion sensors then). Graphics start on Low,
+drawn at up to twice the usual sharpness. Nothing changes on a computer; `?touch=1` shows the touch controls there.
+
+Buttons, layout and the how-to-play text are in `src/data/touch.ts`, tilt in `src/game/tilt.ts`, and every style for small
+screens in `src/ui/touch.css`, under `html.touch`.
+
 ## Jets
 
 Fly-by-wire: the stick commands a pitch and roll rate inside the g and angle-of-attack

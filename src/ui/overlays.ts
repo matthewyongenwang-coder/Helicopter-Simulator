@@ -1,5 +1,7 @@
 import { ACTION_LABELS, DEFAULT_BINDINGS, type Action } from '../data/controls';
 import { GUIDE, MARKS, MODES, type GuideId, type GuidePage, type GuideRow } from '../data/guide';
+import { TOUCH_GUIDE } from '../data/touch';
+import { TOUCH } from '../game/device';
 import { keyLabel } from '../game/settings';
 import { soldier } from './combatHud';
 import { el } from './menu';
@@ -97,8 +99,10 @@ export class ControlsOverlay {
       el('div', { class: 'guide-head' }, el('h2', {}, 'Controls'), this.tabs),
       this.body,
       el('div', { class: 'foot' },
-        el('span', { class: 'tip' }, 'Click any key button to change it.'),
-        el('button', { class: 'btn', onclick: () => this.reset() }, 'Reset to defaults'),
+        ...(TOUCH ? [] : [
+          el('span', { class: 'tip' }, 'Click any key button to change it.'),
+          el('button', { class: 'btn', onclick: () => this.reset() }, 'Reset to defaults'),
+        ]),
         el('button', { class: 'btn primary', onclick: () => this.close() }, 'Done'),
       ),
     );
@@ -250,6 +254,13 @@ export class ControlsOverlay {
     const p = this.page;
     this.tabs.replaceChildren(...GUIDE.map((g) => el('button', { role: 'tab', 'aria-selected': String(g === p), tabindex: g === p ? 0 : -1, onclick: () => this.show(g.id) }, g.tab)));
     this.body.setAttribute('aria-label', p.tab);
+    if (TOUCH) {
+      // No keys to show or change: what each thumb does, and the marks on the screen.
+      this.body.replaceChildren(el('div', { class: 'binds' },
+        el('section', {}, ...TOUCH_GUIDE[p.id].map(([name, text]) => el('div', { class: 'legend plain' }, el('div', { class: 'what' }, el('span', { class: 'name' }, name), el('span', { class: 'why' }, text))))),
+        ...(p.pad ? [] : this.goals())));
+      return;
+    }
     this.body.replaceChildren(
       el('ol', { class: 'first' }, ...p.steps.map((s) => el('li', {}, el('p', {}, ...this.words(s))))),
       ...(p.pad ? [this.board(p.pad)] : []),

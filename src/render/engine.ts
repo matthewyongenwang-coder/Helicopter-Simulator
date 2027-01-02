@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { drawingRatio, GRAPHICS, TERRAIN_LOD, type GraphicsPreset, type QualityName } from '../data/graphics';
+import { drawingRatio, presetFor, TERRAIN_LOD, type GraphicsPreset, type QualityName } from '../data/graphics';
+import { TOUCH } from '../game/device';
 import { installAtmosphere } from './atmosphere';
 import { installNukeWarp } from './nukeWarp';
 import { DynamicResolution } from './dynamicResolution';
@@ -11,8 +12,8 @@ import { PostFX } from './postfx';
 installAtmosphere();
 installNukeWarp();
 
-/** Macs run every effect at full speed: nothing is ever shed there. */
-const MAC = /Macintosh|Mac OS X/.test(globalThis.navigator?.userAgent ?? '');
+/** Macs run every effect at full speed: nothing is ever shed there. (An iPhone or iPad says it is like one.) */
+const MAC = !TOUCH && /Macintosh|Mac OS X/.test(globalThis.navigator?.userAgent ?? '');
 
 /**
  * Renderer, scene, camera and the floating origin.
@@ -75,7 +76,7 @@ export class Engine {
   constructor(canvas: HTMLCanvasElement, quality: QualityName) {
     this.canvas = canvas;
     this.qualityName = quality;
-    this.quality = GRAPHICS[quality];
+    this.quality = presetFor(quality, TOUCH);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: this.quality.antialias,
@@ -102,7 +103,7 @@ export class Engine {
 
   setQuality(name: QualityName): void {
     this.qualityName = name;
-    this.quality = GRAPHICS[name];
+    this.quality = presetFor(name, TOUCH);
     this.renderer.shadowMap.enabled = this.quality.shadows;
     this.setupPost();
     this.resize();

@@ -135,9 +135,14 @@ export const TERRAIN_LOD = {
   rebaseSnap: 512,
 };
 
+/** A preset for this device. Phones start on Low: its effects, but as sharp as their dense screens need. */
+export function presetFor(name: QualityName, touch: boolean): GraphicsPreset {
+  return touch && name === 'low' ? { ...GRAPHICS.low, pixelRatio: 2 } : GRAPHICS[name];
+}
+
 /** Only a starting preset. Saved preferences and explicit quality links take priority. */
-export function initialQuality(cores?: number, memoryGB?: number): QualityName {
-  return (cores && cores <= 4) || (memoryGB && memoryGB <= 4) ? 'low' : 'medium';
+export function initialQuality(cores?: number, memoryGB?: number, touch = false): QualityName {
+  return touch || (cores && cores <= 4) || (memoryGB && memoryGB <= 4) ? 'low' : 'medium';
 }
 
 /** Does WebGL's renderer name say graphics built into a Windows processor, or none at all (drawn in software)? */

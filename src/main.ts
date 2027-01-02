@@ -22,6 +22,11 @@ import { ControlsOverlay, SettingsOverlay } from './ui/overlays';
 import { FireMap } from './ui/fireMap';
 import { Minimap } from './ui/minimap';
 import './ui/styles.css';
+import './ui/touch.css';
+import { TOUCH } from './game/device';
+import { askMotion, screenTurned, Tilt, tiltStick } from './game/tilt';
+import { flies, TOUCH_NAMES, type TouchButton } from './data/touch';
+import { TouchControls } from './ui/touch';
 import { randomSeed, seedFromString, seedToString } from './world/rng';
 import { Multiplayer, type Peer } from './game/multiplayer';
 import { NetClient } from './net/netClient';
@@ -39,6 +44,8 @@ import { PilotTags } from './ui/pilotTags';
 import { DOOR_DELAY, DOOR_TRAVEL } from './render/hangar';
 import { Jet } from './sim/jet';
 import { GroundVehicle } from './sim/ground';
+import { Helicopter } from './sim/helicopter';
+import { KTS } from './sim/math';
 
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
@@ -99,7 +106,8 @@ const audio = new FlightAudio();
 audio.setVolume(settings.volume);
 audio.setAircraft(game.aircraft, game.visual);
 const unlock = () => audio.unlock();
-window.addEventListener('pointerdown', unlock);
+// (On a phone only the end of a tap counts as one.)
+for (const t of ['pointerdown', 'pointerup', 'click']) window.addEventListener(t, unlock);
 window.addEventListener('keydown', unlock);
 document.addEventListener('visibilitychange', () => audio.setMuted(document.hidden));
 game.weather.onStrike = (d) => audio.thunder(d);
@@ -109,6 +117,9 @@ game.onSpawn = () => {
   audio.setAircraft(game.aircraft, game.visual);
   lastImpacts = game.sim.body.tel.impactCount;
   wasDestroyed = false;
+  // Two thumbs have enough to do: on a phone a helicopter holds itself still when the joystick is let go.
+  const b = game.sim.body;
+  if (TOUCH && b instanceof Helicopter && !b.autohover.engaged) b.autohover.toggle();
 };
 
 game.onReshape = () => audio.setAircraft(game.aircraft, game.visual, true);
@@ -146,6 +157,11 @@ const loadOf = (id: string): SpawnLoad => {
 /** First key bound to each action, for on-screen hints. */
 const keyLabels = (): Record<string, string> => {
   const out: Record<string, string> = {};
+  if (TOUCH) {
+    for (const a of Object.keys(settings.bindings) as Action[]) out[a] = TOUCH_NAMES[a] ?? '';
+    if (game.kind === 'jet') out.autohoverToggle = 'Land';
+    return out;
+  }
   for (const [a, codes] of Object.entries(settings.bindings)) out[a] = codes.length ? keyLabel(codes[0]) : '—';
   return out;
 };
@@ -257,6 +273,7 @@ function startFlying(): void {
   launching = false;
   game.setMode('fly');
   menu.close();
+  tilt.centre(seconds());
   ui.classList.add('on');
   canvas.focus();
   captureMouse();
@@ -266,6 +283,7 @@ function startFlying(): void {
 function launch(): void {
   menu.close();
   launching = true;
+  readyPhone();
   // Capture the mouse now, while the Fly click still counts as a user gesture.
   captureMouse();
   game.hangar.launch(() => {
@@ -337,7 +355,10 @@ menu = new Menu(menuRoot, {
     game.deploy(VEHICLES[id], start ?? game.findSpawn(kindOf(VEHICLES[id])));
     launch();
   },
-  resume: () => startFlying(),
+  resume: () => {
+    readyPhone();
+    startFlying();
+  },
   reseed: (text) => reload(text && text.trim() ? text.trim() : seedToString(randomSeed())),
   setQuality: (quality: QualityName) => {
     settings.quality = quality;
@@ -349,6 +370,12 @@ menu = new Menu(menuRoot, {
   saveSettings: () => {
     game.engine.motionBlur = settings.motionBlur;
     saveSettings(settings);
+  },
+  setTilt: async (on) => {
+    if (on && !(await startTilt())) return false;
+    settings.tilt = on;
+    saveSettings(settings);
+    return true;
   },
   setWeather: (id) => game.weather.setMode(id, true),
   setHour: (h) => game.weather.setHour(h < 0 ? DAY_CYCLE.defaultHour : h),
@@ -700,7 +727,7 @@ function combatPills(): [string, string][] {
   if (c.incoming > 0) out.push(['warning blink', c.loadout.autoDispense ? 'Missile · flares auto' : `Missile · ${k.flares} flares`]);
   else if (c.samLocking) out.push(['caution', 'SAM radar lock']);
   if (c.threats.length > 0 && c.incoming === 0) out.push(['caution', 'Under fire']);
-  const work = game.kind === 'foot' ? null : game.workshop.text ?? game.aid.text;
+  const work = game.kind === 'foot' ? (TOUCH ? game.aid.text : null) : game.workshop.text ?? game.aid.text;
   if (work) out.push(['info', work]);
   const uav = game.drones.picture;
   if (uav && truckHit > 0) out.push(['warning blink', 'Truck under attack']);
@@ -784,6 +811,119 @@ const noticed = (p: Peer): boolean => {
   return Math.hypot(p.x - w.x, p.y - w.y, p.z - w.z) < 180 && game.combat.sight(w.x, w.y, w.z, p.x, p.y + 0.5, p.z);
 };
 
+// ---- Phones and tablets -----------------------------------------------------------------
+
+/** How the device is held, when it steers. */
+const tilt = new Tilt();
+const seconds = () => performance.now() / 1000;
+let tiltOn = false;
+
+/** Ask for the motion sensors (an iPhone asks the player, and only on a tap) and start reading them. */
+async function startTilt(): Promise<boolean> {
+  if (!(await askMotion())) return false;
+  if (!tiltOn) window.addEventListener('deviceorientation', (e) => tilt.sample(e.beta, e.gamma, screenTurned(), seconds()));
+  tiltOn = true;
+  return true;
+}
+
+/** On the tap that starts a flight: the sensors again (a new page has to ask anew), and on Android the whole screen, held sideways. */
+function readyPhone(): void {
+  if (!TOUCH) return;
+  if (settings.tilt && !tiltOn) void startTilt();
+  // Flying by tilt touches nothing for minutes on end: the screen stays lit.
+  navigator.wakeLock?.request('screen').catch(() => {});
+  if (!/Android/.test(navigator.userAgent) || document.fullscreenElement) return;
+  const side = screen.orientation as unknown as { lock?: (o: string) => Promise<void> };
+  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => side.lock?.('landscape')).catch(() => {});
+}
+
+const touch = TOUCH ? new TouchControls(titleRoot, {
+  press: (a) => game.sim.press(a),
+  look: (dx, dy) => game.rig.lookBy(dx, dy),
+  chat: () => chat.open(),
+  level: () => tilt.centre(seconds()),
+  onLayout: (l) => {
+    hud.minimap.resize(Math.round(l.map.w));
+    const set = (k: string, v: number) => ui.style.setProperty(k, `${Math.round(v)}px`);
+    set('--map-x', l.map.x);
+    set('--map-y', l.map.y);
+    set('--top', l.top);
+    set('--words-x', l.words.x);
+    set('--words-y', l.words.y);
+    set('--words-w', l.words.w);
+  },
+}) : null;
+if (TOUCH) {
+  document.documentElement.classList.add('touch');
+  // A phone settles on its new size a moment after it has turned.
+  window.addEventListener('orientationchange', () => setTimeout(() => window.dispatchEvent(new Event('resize')), 350));
+  // Pinching is for the map, not the page.
+  for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+  // Put away in flight: alone, the world waits behind the menu.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && session === 'single' && game.mode === 'fly' && !game.sim.body.destroyed) openMenu();
+  });
+}
+
+const percent = (v: number) => `${Math.round(v * 100)}%`;
+
+/** The touch controls for this moment: which buttons, what they say, and what the instruments read. */
+function updateTouch(dt: number): void {
+  if (!touch) return;
+  game.sim.actions.touch = touch.input;
+  const h = game.sim.body, t = h.tel, c = game.combat, L = c.loadout, H = c.hands, drone = game.drones.on, kind = game.kind;
+  const scene = { kind, loadout: L, drone, fbw: h instanceof Jet && !!h.data.handling.fbwToggle, shapes: !!game.sim.shape, chat: !!mp };
+  const on = game.mode === 'fly' && !h.destroyed && !game.paused && !chat.isOpen && !controls.isOpen && !fireMap.isOpen && !settingsSheet.isOpen;
+  const now = seconds(), air = flies(scene) && !drone;
+  const lean = settings.tilt && air ? tilt.read(now) : null;
+  // A jet that lands or circles by itself gives the controls back at the least movement: not to a tilt.
+  const alone = h instanceof Jet && (h.autoland.engaged || h.orbit.engaged);
+  const notes: Partial<Record<Action, string>> = {}, lit = new Set<Action>(), prompts: TouchButton[] = [];
+  const readout: [string, string, boolean?][] = [], health: [string, string, boolean?] = ['Health', percent(Math.max(0, t.health)), t.health < 0.4];
+  if (H && game.foot.body) {
+    const b = game.foot.body, mag = H.mags[H.i], spare = H.spares[H.i];
+    notes.fireGun = `${mag}`;
+    notes.switchAmmo = H.arm.short;
+    notes.fireMissile = `${H.bag[0]}`;
+    notes.flares = `${H.bag[1]}`;
+    if (b.kneeling) lit.add('autohoverToggle');
+    if (game.foot.aim > 0.5) lit.add('yawLeft');
+    if (c.lock.locked) lit.add('fireGun');
+    readout.push(['Health', percent(Math.max(0, b.health)), b.health < 0.4], [H.arm.name, H.reloading > 0 ? 'Loading' : `${mag} / ${spare}`, mag <= H.arm.mag * 0.2], ['Breath', percent(b.stamina)]);
+    const at = game.foot.riding ? 'Get out' : game.foot.offer?.text;
+    if (at) prompts.push({ action: 'getInOut', label: at });
+  } else {
+    const gun = L.cannon ? c.shellsLeft[c.shell] : L.battery ? c.batteryAmmo[c.gunSel] : L.gun ? c.gunAmmo : L.missile ? c.missilesLeft : undefined;
+    if (gun !== undefined && !drone) notes.fireGun = `${gun}`;
+    if (!drone) notes.fireMissile = L.cannon ? `${c.gunAmmo}` : L.battery || !L.missile ? '' : L.missile.infinite ? '∞' : `${c.missilesLeft}`;
+    notes.flares = `${c.flaresLeft}`;
+    notes.dropBomb = `${c.bombsLeft}`;
+    notes.switchAmmo = L.cannon ? L.cannon.shells[c.shell].short : L.battery ? L.battery[c.gunSel].short : c.bomb?.short ?? '';
+    if (c.lock.locked) lit.add('fireMissile');
+    if (h.autohover.engaged) lit.add('autohoverToggle');
+    if (game.landingLightOn) lit.add('landingLight');
+    if (h.brake) lit.add('wheelBrake');
+    if (h instanceof Jet && h.gearDown) lit.add('gearToggle');
+    if (h.engine === 'running') lit.add('engineToggle');
+    const fuel: [string, string, boolean] = ['Fuel', percent(t.fuelFraction), t.fuelFraction < 0.12];
+    if (drone) readout.push(['Truck', percent(Math.max(0, t.health)), t.health < 0.4]);
+    else if (kind === 'ground') readout.push(['km/h', `${Math.round(t.groundSpeed * 3.6)}`], fuel, health);
+    else readout.push(['knots', `${Math.round(t.airspeed / KTS)}`], ['Height m', `${t.onGround ? 0 : Math.round(Math.max(0, t.radarAlt))}`, !t.onGround && t.radarAlt < 25 && t.verticalSpeed < -4], h instanceof Jet ? ['Power', percent(h.throttle)] : ['Lift', percent(t.collective)], fuel, health);
+    if (!drone) {
+      if (h.engine === 'off' && kind !== 'ground') prompts.push({ action: 'engineToggle', label: 'Start engine' });
+      if (h.engine === 'running' && h.brake && t.onGround && kind !== 'heli') prompts.push({ action: 'wheelBrake', label: 'Release brake' });
+      if (game.transport.status.press) prompts.push({ action: 'troops', label: 'Squad' });
+      if (game.foot.canLeave && t.groundSpeed < 0.5) prompts.push({ action: 'getInOut', label: 'Get out' });
+    }
+  }
+  if (game.nightVision) lit.add('nightVision');
+  touch.update({
+    on, scene, notes, lit, prompts, readout,
+    tilt: lean && (alone ? { roll: 0, pitch: 0 } : tiltStick(lean, h.att, kind === 'jet')),
+    leverText: drone ? 'Up, down' : kind === 'jet' ? 'Power, rudder' : 'Climb, turn',
+  }, dt);
+}
+
 let footfalls = 0;
 /** The display and sounds of someone on foot. */
 function updateFoot(): void {
@@ -804,12 +944,13 @@ function updateFoot(): void {
 }
 
 game.onFrame = (dt) => {
+  updateTouch(dt);
   loading.classList.toggle('on', !game.ready);
   if (fireMap.isOpen) {
     if (game.mode !== 'fly' || !hasArtillery() || game.sim.body.destroyed) fireMap.close();
     else fireMap.render();
   }
-  game.rig.looking = mouseLooking() || dragging;
+  game.rig.looking = mouseLooking() || dragging || !!touch?.looking;
   truckHit = game.combatEvents.some((e) => e.type === 'playerHit') ? 4 : truckHit - dt;
   const h = game.sim.body, t = h.tel, W = game.weather;
   // Free the cursor for the crash banner's buttons.
@@ -1017,7 +1158,7 @@ const mouseLooking = () => mouseCaptured() || (lockRefused && hovering && game.m
 let hovering = false;
 canvas.addEventListener('pointerleave', () => (hovering = false));
 function captureMouse(): void {
-  if (mouseCaptured() || (game.mode !== 'fly' && !launching) || !canvas.requestPointerLock) return;
+  if (TOUCH || mouseCaptured() || (game.mode !== 'fly' && !launching) || !canvas.requestPointerLock) return;
   try {
     const p = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
     p?.catch?.(() => {});

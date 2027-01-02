@@ -158,7 +158,8 @@ export class FlightAudio {
   /** Audio can only start after a user gesture. */
   unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      // (An iPhone also calls it "interrupted", after a call or another app.)
+      if (this.ctx.state !== 'running') void this.ctx.resume();
       return;
     }
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;

@@ -8,6 +8,7 @@ import { perksOf } from '../data/perks';
 import { GRAPHICS, type QualityName } from '../data/graphics';
 import { WEATHER, WEATHER_ORDER } from '../data/weather';
 import type { StartPoint } from '../game/game';
+import { TOUCH } from '../game/device';
 import type { Settings } from '../game/settings';
 import { renderNuke, renderThumbnails } from '../render/thumbnails';
 import { deriveAircraft } from '../sim/derive';
@@ -60,6 +61,8 @@ export interface MenuHost {
   /** Start hour, or −1 for the default morning start. */
   setHour(hour: number): void;
   setVolume(v: number): void;
+  /** Phones and tablets: steer aircraft by tilting. False when the device would not let its motion be read. */
+  setTilt(on: boolean): Promise<boolean>;
   /** Copy a link that brings someone here. */
   copyInvite(): void;
   /** The callsign changed (reconnect if online, so others see it). */
@@ -166,9 +169,9 @@ const KIND_COPY: Record<VehicleKind, { start: string; supply: string; team: stri
 type PageId = 'deploy' | 'hangar' | 'online' | 'settings';
 const ALL_PAGES: { id: PageId; label: string; sub: string; icon: IconName }[] = [
   { id: 'deploy', label: 'Deploy', sub: 'Where to start and what to carry.', icon: 'deploy' },
-  { id: 'hangar', label: 'Hangar', sub: 'Point at a vehicle to see its details. Click to choose it.', icon: 'hangar' },
+  { id: 'hangar', label: 'Hangar', sub: TOUCH ? 'Tap a vehicle to choose it.' : 'Point at a vehicle to see its details. Click to choose it.', icon: 'hangar' },
   { id: 'online', label: 'Match', sub: 'Who is here, and the code to bring others in.', icon: 'online' },
-  { id: 'settings', label: 'Settings', sub: 'World, picture, sound and keys.', icon: 'settings' },
+  { id: 'settings', label: 'Settings', sub: TOUCH ? 'World, picture, sound and controls.' : 'World, picture, sound and keys.', icon: 'settings' },
 ];
 const LEAVE = { single: 'Main menu', open: 'Leave world', multi: 'Leave match' } as const;
 /** Pages for this session: alone there is no page about the others, and in an open world it is about its players. */
@@ -422,9 +425,27 @@ export class Menu {
       ),
       el('div', { class: 'panel' },
         el('div', { class: 'panel-title' }, 'Controls'),
-        row('Key bindings', el('button', { class: 'btn', onclick: () => host.openControls() }, 'Edit keys')),
+        ...(TOUCH ? this.touchSettings(row) : [row('Key bindings', el('button', { class: 'btn', onclick: () => host.openControls() }, 'Edit keys'))]),
       ),
     );
+  }
+
+  /** Phones and tablets: joystick or tilt for aircraft, and how to play. */
+  private touchSettings(row: (label: string, control: HTMLElement) => HTMLElement): HTMLElement[] {
+    const host = this.host, note = el('p', { class: 'net-status', role: 'status' });
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Fly with' });
+    const show = () => {
+      for (const b of seg.children) b.setAttribute('aria-pressed', String((b.textContent === 'Tilt') === host.settings.tilt));
+      note.textContent = host.settings.tilt ? 'Helicopters and jets lean the way you tilt. Hold the device as you like and press Level to start from there.' : '';
+    };
+    // Straight from the tap: an iPhone asks for its motion sensors only then.
+    const pick = (on: boolean) => void host.setTilt(on).then((ok) => {
+      show();
+      if (!ok) note.textContent = 'This device did not let the game read its motion, so the joystick stays. On an iPhone or iPad, close this page, open it again and allow it.';
+    });
+    seg.append(el('button', { onclick: () => pick(false) }, 'Joystick'), el('button', { onclick: () => pick(true) }, 'Tilt'));
+    show();
+    return [row('Fly with', seg), note, row('How to play', el('button', { class: 'btn', onclick: () => host.openControls() }, 'Show'))];
   }
 
   // ---- Multiplayer ---------------------------------------------------------------------

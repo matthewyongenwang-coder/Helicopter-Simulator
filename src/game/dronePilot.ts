@@ -62,8 +62,8 @@ export class DronePilot {
     g.sim.hold = this.on;
     const m = this.flown, spec = m?.spec;
     if (!m?.alive || !spec) return;
-    const A = g.sim.actions, ax = (a: Parameters<typeof A.isHeld>[0], b: Parameters<typeof A.isHeld>[0]) => (A.isHeld(a) ? 1 : 0) - (A.isHeld(b) ? 1 : 0);
-    droneStick(spec, g.rig.aimYaw, g.rig.aimPitch, ax('pitchDown', 'pitchUp'), ax('rollRight', 'rollLeft'), ax('collectiveUp', 'collectiveDown'), g.combat.droneStick);
+    const A = g.sim.actions;
+    droneStick(spec, g.rig.aimYaw, g.rig.aimPitch, A.axis('pitchDown', 'pitchUp'), A.axis('rollRight', 'rollLeft'), A.axis('collectiveUp', 'collectiveDown'), g.combat.droneStick);
   }
 
   /** The buttons, each frame. True to launch one now. */

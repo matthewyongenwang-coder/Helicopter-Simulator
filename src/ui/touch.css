@@ -1,0 +1,557 @@
+/*
+ * Phones and tablets. Every rule here hangs on `html.touch` (or on the touch controls themselves, which
+ * exist nowhere else), so that nothing changes on a computer. Where the controls go is worked out in
+ * data/touch.ts; this file says what they look like, and folds the menus to fit a small screen.
+ */
+
+html.touch {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  -webkit-text-size-adjust: 100%;
+}
+/* The page itself never scrolls, bounces, zooms or offers to copy; lists inside it scroll by one finger. */
+html.touch,
+html.touch body {
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  -webkit-touch-callout: none;
+}
+html.touch body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+}
+html.touch #view {
+  touch-action: none;
+}
+/* Smaller text than this makes an iPhone zoom in on the box. */
+html.touch input:not([type='range']),
+html.touch select {
+  font-size: 16px !important;
+}
+
+/* ---- The controls ---- */
+
+#touch {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  box-sizing: border-box;
+  /* Only read by the script, to keep clear of a notch and the bar at the bottom. */
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--text);
+}
+.t-zone,
+.t-map,
+.t-stick,
+.t-btn,
+.t-read,
+.t-prompt {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+}
+.t-stick {
+  pointer-events: none;
+  border-radius: 50%;
+  border: 2px solid rgba(246, 243, 234, 0.4);
+  background: rgba(14, 12, 8, 0.28);
+}
+.t-stick.held {
+  border-color: var(--accent);
+}
+.t-stick > i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
+  border-radius: 50%;
+  background: rgba(246, 243, 234, 0.72);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.t-stick.held > i {
+  background: var(--accent);
+}
+.t-lever {
+  pointer-events: auto;
+}
+.t-lever > b {
+  position: absolute;
+  border: 5px solid transparent;
+}
+.t-lever > .n { left: 50%; top: 2px; margin-left: -5px; border-bottom-color: var(--text); }
+.t-lever > .s { left: 50%; bottom: 2px; margin-left: -5px; border-top-color: var(--text); }
+.t-lever > .w { top: 50%; left: 2px; margin-top: -5px; border-right-color: var(--text); }
+.t-lever > .e { top: 50%; right: 2px; margin-top: -5px; border-left-color: var(--text); }
+.t-lever.held > span {
+  display: none;
+}
+.t-lever > span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 9px;
+  line-height: 1.1;
+  font-weight: 700;
+  text-align: center;
+  color: #1b1810;
+  pointer-events: none;
+}
+
+.t-main {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.t-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid rgba(246, 243, 234, 0.42);
+  background: rgba(14, 12, 8, 0.5);
+  pointer-events: auto;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.05;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+.t-btn small {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.t-btn small:empty {
+  display: none;
+}
+.t-btn.big {
+  border-color: var(--accent);
+  background: rgba(92, 66, 12, 0.62);
+  font-size: 15px;
+}
+.t-btn.big small {
+  font-size: 13px;
+}
+.t-btn.lit {
+  border-color: var(--ok);
+  color: #c9f7d5;
+}
+.t-btn.none {
+  opacity: 0.45;
+}
+.t-btn.down {
+  background: var(--accent);
+  color: var(--accent-ink);
+  text-shadow: none;
+}
+.t-level {
+  border-style: dashed;
+  font-size: 13px;
+}
+.t-corner {
+  border-radius: 10px;
+}
+.t-bars {
+  width: 14px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 0 solid var(--text);
+  border-width: 0 5px;
+}
+.t-dots,
+.t-dots::before,
+.t-dots::after {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.t-dots {
+  position: relative;
+}
+.t-dots::before,
+.t-dots::after {
+  content: '';
+  position: absolute;
+  top: 0;
+}
+.t-dots::before { left: -9px; }
+.t-dots::after { left: 9px; }
+
+.t-tray {
+  position: absolute;
+  width: 246px;
+  box-sizing: border-box;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  background: rgba(20, 16, 11, 0.92);
+}
+.t-tray[hidden] {
+  display: none;
+}
+.t-item {
+  position: static;
+  min-height: 46px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.t-prompt {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.t-wide {
+  position: static;
+  flex: 0 1 auto;
+  min-width: 72px;
+  padding: 0 12px;
+  border-radius: 22px;
+  border-color: var(--accent);
+  font-size: 13px;
+}
+
+/* The instruments in a line: a number and what it is. */
+.t-read {
+  display: flex;
+  justify-content: center;
+  gap: 4px 12px;
+  overflow: hidden;
+  pointer-events: none;
+  text-shadow: var(--halo);
+}
+.t-read div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+}
+.t-read b {
+  font-size: 17px;
+  line-height: 1.15;
+  font-weight: 680;
+}
+.t-read span {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.t-read .warn {
+  color: var(--warn);
+}
+
+/* ---- The display under them ---- */
+
+/* The read-out, the buttons and the prompts above say all of this in less room. */
+html.touch :is(.hud-shade, .hud-sky, .hud-seed, .hud-top, .hud-flight, .hud-engine, .hud-weapons, .hud-forms, .hud-map .cap, .foot-gun, .foot-body, .foot-prompt, .seat-exit, .chat-entry kbd) {
+  display: none !important;
+}
+html.touch .hud-map {
+  display: block;
+  left: var(--map-x, 14px);
+  top: var(--map-y, 8px);
+  right: auto;
+}
+html.touch #ui .hud-topstack,
+html.touch #ui .match-hud {
+  top: var(--top, 8px);
+}
+html.touch #ui:has(.match-hud) .hud-topstack {
+  top: calc(var(--top, 8px) + 54px);
+}
+html.touch #ui:has(.mh-obj:not(:empty)) .hud-topstack {
+  top: calc(var(--top, 8px) + 82px);
+}
+html.touch #ui .hud-topstack .hud-panel {
+  min-width: 190px;
+}
+html.touch #ui .hud-hint,
+html.touch #ui.on-foot .hud-hint {
+  display: flex;
+  justify-content: center;
+  left: var(--words-x, 50%);
+  top: calc(var(--words-y, 50%) + 34px);
+  width: var(--words-w, auto);
+  right: auto;
+  bottom: auto;
+  transform: none;
+  font-size: 13px;
+  text-align: center;
+}
+html.touch #ui .hud-hint.old {
+  opacity: 0;
+}
+html.touch #ui .chat:not(.on) {
+  left: var(--words-x, 12px);
+  top: auto;
+  bottom: calc(100% - var(--words-y, 50%) - 30px);
+  width: var(--words-w, 200px);
+  box-sizing: border-box;
+}
+html.touch .chat:not(.on) .chat-log {
+  max-height: 54px;
+}
+/* Typing: at the top, where the phone's keyboard leaves room. */
+html.touch #ui .chat.on {
+  left: calc(var(--safe-l) + 12px);
+  top: calc(var(--safe-t) + 8px);
+  width: min(440px, calc(100vw - 24px - var(--safe-l) - var(--safe-r)));
+  box-sizing: border-box;
+}
+html.touch .chat.on .chat-log {
+  max-height: 72px;
+}
+html.touch .banner {
+  min-width: min(300px, calc(100vw - 32px));
+  box-sizing: border-box;
+  top: 46%;
+}
+html.touch .mh-end {
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+}
+
+/* ---- Menus: kept clear of the notch, and big enough to tap ---- */
+
+html.touch #menu {
+  box-sizing: border-box;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+}
+html.touch #menu .page {
+  pointer-events: auto;
+}
+html.touch :is(.btn, .link-btn, .seg button, .guide-tabs button, .mode) {
+  min-height: 40px;
+}
+html.touch .seg button {
+  padding-inline: 0.9rem;
+}
+html.touch :is(.scrim, .fm-scrim) {
+  box-sizing: border-box;
+  padding: calc(8px + var(--safe-t)) calc(8px + var(--safe-r)) calc(8px + var(--safe-b)) calc(8px + var(--safe-l));
+}
+html.touch .sheet {
+  width: min(760px, 100%);
+  height: auto;
+  max-height: 100%;
+  box-sizing: border-box;
+}
+html.touch .guide-sheet {
+  height: 100%;
+}
+html.touch #title {
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: calc(20px + var(--safe-t)) calc(24px + var(--safe-r)) calc(20px + var(--safe-b)) calc(24px + var(--safe-l));
+}
+/* The shade stays put while the list scrolls. */
+html.touch .title-shade {
+  position: fixed;
+}
+html.touch .title-panel {
+  flex: none;
+}
+
+/* A phone held upright. */
+@media (max-width: 760px) {
+  html.touch #title {
+    justify-content: flex-start;
+    align-items: stretch;
+    gap: 24px;
+  }
+  html.touch .title-col {
+    flex: none;
+    margin: auto 0;
+    gap: 28px;
+  }
+  html.touch .title-panel {
+    width: 100%;
+    max-height: none;
+  }
+  html.touch .fm-scrim {
+    justify-content: flex-start;
+  }
+  html.touch .fm-panel {
+    max-height: none;
+    flex: none;
+  }
+}
+
+/* Any phone: one bar of pages on top, and the page under it scrolls as one. */
+@media (max-width: 760px), (max-height: 500px) {
+  html.touch #menu {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  html.touch #menu .rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--m-line);
+  }
+  html.touch #menu .pages {
+    grid-column: 1;
+  }
+  html.touch :is(.brand, .summary, .page-head p) {
+    display: none;
+  }
+  html.touch .nav {
+    flex-direction: row;
+  }
+  html.touch .nav-item {
+    width: auto;
+  }
+  html.touch .nav-item span:not(.ico) {
+    display: none;
+  }
+  html.touch .rail-foot {
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 0 auto;
+  }
+  html.touch .go {
+    flex-direction: row-reverse;
+  }
+  html.touch #menu .go .btn.wide {
+    width: auto;
+    padding: 0.55rem 1.1rem;
+    font-size: 1rem;
+  }
+  html.touch .link-btn {
+    margin: 0;
+  }
+  html.touch #menu .page {
+    gap: 12px;
+    padding: 12px 14px 16px;
+    overflow-y: auto;
+  }
+  html.touch .page-head h2 {
+    font-size: 1.375rem;
+  }
+  html.touch :is(.deploy, .settings, .online) {
+    flex: none;
+    overflow: visible;
+    width: min(520px, 100%);
+  }
+  html.touch #menu .panel.grow {
+    flex: none;
+  }
+  html.touch #menu .rows {
+    max-height: 220px;
+  }
+  /* The hangar fills what is left: the vehicles scroll, and so do the details. */
+  html.touch #menu .page-hangar {
+    overflow: hidden;
+  }
+  html.touch .hangar {
+    overflow: hidden;
+    gap: 10px;
+  }
+  html.touch .cards {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  }
+  html.touch .sheet {
+    padding: 12px 14px;
+  }
+  html.touch .sheet .lede,
+  html.touch .sheet .foot .tip {
+    display: none;
+  }
+  html.touch .guide-head {
+    flex-wrap: nowrap;
+    padding-bottom: 8px;
+  }
+  html.touch .guide-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  html.touch .guide-tabs button {
+    flex: none;
+  }
+}
+@media (max-width: 760px) {
+  html.touch .hangar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 42%);
+  }
+}
+
+/* A phone held sideways: wide and very low. */
+@media (max-height: 500px) and (min-width: 561px) {
+  html.touch .hangar {
+    grid-template-columns: minmax(0, 1fr) 270px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  html.touch .det-thumb {
+    height: 64px;
+  }
+  html.touch #title {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 20px;
+    padding-block: calc(10px + var(--safe-t)) calc(10px + var(--safe-b));
+  }
+  html.touch .title-col {
+    flex: 1 1 250px;
+    width: auto;
+    margin: auto 0;
+    gap: 10px;
+  }
+  html.touch .title-brand h1 {
+    font-size: 2rem;
+  }
+  html.touch .title-brand p {
+    margin-top: 8px;
+    font-size: 0.8125rem;
+  }
+  html.touch .title-item {
+    min-height: 44px;
+    justify-content: center;
+    padding-block: 4px;
+  }
+  html.touch .title-item-sub {
+    display: none;
+  }
+  html.touch .title-item.title-item .title-item-name {
+    font-size: 1.125rem;
+  }
+  html.touch .title-panel {
+    flex: 0 1 380px;
+    width: auto;
+    max-height: none;
+    padding: 14px 16px;
+  }
+  html.touch .fm-scrim {
+    flex-direction: row;
+    justify-content: center;
+    overflow: hidden;
+  }
+  html.touch .fm-panel {
+    flex: 0 1 320px;
+    width: auto;
+    max-height: 100%;
+    padding: 12px 14px;
+  }
+}

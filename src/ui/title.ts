@@ -1,4 +1,5 @@
 import { GAME_MODES, MODE_ORDER, parseMatchRoom, parseOpenRoom, type GameModeId } from '../data/modes';
+import { TOUCH } from '../game/device';
 import type { Settings } from '../game/settings';
 import { ROOM_LIMIT, type LobbyInfo } from '../net/protocol';
 import { el } from './menu';
@@ -62,7 +63,7 @@ export class TitleScreen {
       this.spBtn,
       this.mpBtn,
       item('Settings', 'World, picture, sound.', () => host.openSettings()),
-      item('Controls', 'How to play, and every key.', () => host.openControls()),
+      item('Controls', TOUCH ? 'How to play with your thumbs.' : 'How to play, and every key.', () => host.openControls()),
     );
     const brand = el('header', { class: 'title-brand' },
       el('h1', {}, 'Combined Arms'),
@@ -202,6 +203,8 @@ export class TitleScreen {
     this.spBtn.setAttribute('aria-expanded', String(which === 'solo'));
     this.mpBtn.setAttribute('aria-expanded', String(which === 'multi'));
     this.root.classList.toggle('wide', !!which);
+    // On a phone the panel opens under the list, out of sight.
+    if (TOUCH && which) (which === 'solo' ? this.solo : this.panel).scrollIntoView({ block: 'start' });
     if (which === 'multi') this.poll();
     else this.stopPoll();
     // Return twice is all it takes to be in the world as before.

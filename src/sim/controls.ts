@@ -1,4 +1,5 @@
 import { DEFAULT_BINDINGS, type Action, type FlightAction } from '../data/controls';
+import { TOUCH_AXIS, type TouchInput } from './touchInput';
 import type { ControlInput } from './types';
 
 export type Bindings = Record<Action, string[]>;
@@ -13,6 +14,8 @@ export class ActionState {
   private heldCodes = new Set<string>();
   private held = new Map<Action, number>();
   private pressed: Action[] = [];
+  /** Fingers on the screen, on a phone or tablet. */
+  touch: TouchInput | null = null;
 
   constructor(bindings: Bindings = DEFAULT_BINDINGS) {
     this.bindings = bindings;
@@ -73,7 +76,7 @@ export class ActionState {
   }
 
   isHeld(action: Action): boolean {
-    return this.held.has(action);
+    return this.held.has(action) || !!this.touch?.held.has(action);
   }
 
   /** Actions pressed since the last call. Clears the queue. */
@@ -86,11 +89,16 @@ export class ActionState {
 
   /** Fill the continuous axes of a ControlInput from the held flight actions. */
   readAxes(out: ControlInput): void {
-    const ax = (pos: FlightAction, neg: FlightAction) => (this.held.has(pos) ? 1 : 0) - (this.held.has(neg) ? 1 : 0);
-    out.pitch = ax('pitchDown', 'pitchUp');
-    out.roll = ax('rollRight', 'rollLeft');
-    out.yaw = ax('yawRight', 'yawLeft');
-    out.collective = ax('collectiveUp', 'collectiveDown');
+    out.pitch = this.axis('pitchDown', 'pitchUp');
+    out.roll = this.axis('rollRight', 'rollLeft');
+    out.yaw = this.axis('yawRight', 'yawLeft');
+    out.collective = this.axis('collectiveUp', 'collectiveDown');
+  }
+
+  /** A pair of keys as one axis, −1 to 1. With neither down, the touch stick's. */
+  axis(pos: FlightAction, neg: FlightAction): number {
+    const keys = (this.isHeld(pos) ? 1 : 0) - (this.isHeld(neg) ? 1 : 0), stick = TOUCH_AXIS[pos];
+    return keys || !this.touch || !stick ? keys : this.touch[stick];
   }
 }
 

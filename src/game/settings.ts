@@ -1,11 +1,14 @@
 import { DEFAULT_BINDINGS, type Action } from '../data/controls';
 import { isAdminVehicle, VEHICLES } from '../data/vehicles';
 import { initialQuality, slowWindowsGpu, type QualityName } from '../data/graphics';
+import { TOUCH } from './device';
 import { WEATHER } from '../data/weather';
 
 export interface Settings {
   quality: QualityName;
   motionBlur: boolean;
+  /** Phones and tablets: fly by tilting the device instead of with the joystick. */
+  tilt: boolean;
   bindings: Record<Action, string[]>;
   /** Master volume 0–1. */
   volume: number;
@@ -32,8 +35,9 @@ const KEY = 'helisim.settings.v1';
 
 export function defaultSettings(): Settings {
   return {
-    quality: initialQuality(globalThis.navigator?.hardwareConcurrency, (globalThis.navigator as { deviceMemory?: number })?.deviceMemory),
+    quality: initialQuality(globalThis.navigator?.hardwareConcurrency, (globalThis.navigator as { deviceMemory?: number })?.deviceMemory, TOUCH),
     motionBlur: typeof matchMedia !== 'function' || !matchMedia('(prefers-reduced-motion: reduce)').matches,
+    tilt: false,
     bindings: structuredClone(DEFAULT_BINDINGS),
     volume: 0.7,
     aircraft: 'medium',
@@ -76,6 +80,7 @@ export function loadSettings(): Settings {
       chosen = true;
     }
     if (typeof raw.motionBlur === 'boolean') s.motionBlur = raw.motionBlur;
+    if (typeof raw.tilt === 'boolean') s.tilt = raw.tilt;
     if (typeof raw.volume === 'number') s.volume = Math.min(1, Math.max(0, raw.volume));
     if (typeof raw.aircraft === 'string' && Object.hasOwn(VEHICLES, raw.aircraft) && !isAdminVehicle(raw.aircraft)) s.aircraft = raw.aircraft;
     if (typeof raw.fuel === 'number') s.fuel = Math.min(1, Math.max(0.1, raw.fuel));
